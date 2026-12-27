@@ -698,11 +698,11 @@ public class SettingsGroupStrip : Control
         }
         _divider.BeginAnimation(
             UIElement.OpacityProperty,
-            new DoubleAnimation(from, target, DividerFadeDuration)
+            DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(from, target, DividerFadeDuration)
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop
-            },
+            }),
             HandoffBehavior.SnapshotAndReplace);
     }
 
@@ -778,10 +778,10 @@ public class SettingsGroupStrip : Control
 
         StopJump();
         _isJumping = true;
-        var jump = new DoubleAnimation(target.VerticalOffset, destination, JumpDuration)
+        var jump = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(target.VerticalOffset, destination, JumpDuration)
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
-        };
+        });
         jump.Completed += (_, _) =>
         {
             if (!_isJumping || !ReferenceEquals(target, Target)) return;

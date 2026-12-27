@@ -36,6 +36,16 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
 
     private readonly StackPanel[] _modeSections;
     private readonly SliderGesture _sliderGesture = new();
+    private readonly System.Windows.Threading.DispatcherTimer _wheelEnd = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private Slider? _wheelTarget;
+
+    private void StopWheelEdit()
+    {
+        if (_wheelTarget == null) return;
+        _wheelEnd.Stop();
+        _wheelTarget = null;
+        History.End();
+    }
     private string _currentSectionName = string.Empty;
     private bool _isSubscribed;
     private SettingsPreviewState _previewState;
@@ -84,6 +94,18 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         };
         HoverGroup.GotKeyboardFocus += (_, _) => HoverSample.IsChecked = true;
         IdleGroup.GotKeyboardFocus += (_, _) => IdleSample.IsChecked = true;
+        _wheelEnd.Tick += (_, _) => StopWheelEdit();
+        PageRoot.PreviewMouseWheel += (_, e) =>
+        {
+            if (Keyboard.FocusedElement is not Slider slider || !slider.IsMouseOver || e.Delta == 0) return;
+            if (_wheelTarget != slider) StopWheelEdit();
+            _wheelTarget = slider;
+            History.Begin(Scope);
+            _wheelEnd.Stop();
+            _wheelEnd.Start();
+        };
+        PageRoot.PreviewMouseDown += (_, _) => StopWheelEdit();
+        PageRoot.PreviewKeyDown += (_, _) => StopWheelEdit();
         PageRoot.AddHandler(Keyboard.KeyUpEvent, new KeyEventHandler((_, e) =>
         {
             if (_sliderGesture.Release(SliderInputBehavior.ReleasedKey(e))) History.End();
@@ -103,6 +125,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         }), true);
         PageRoot.LostKeyboardFocus += (_, e) =>
         {
+            if (e.OldFocus == _wheelTarget) StopWheelEdit();
             if (e.OldFocus is Slider && _sliderGesture.LoseFocus()) History.End();
         };
 
@@ -164,6 +187,8 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         if (!_isSubscribed)
             return;
 
+        StopWheelEdit();
+        ViewModel.DiscardSolidDraft();
         History.Edited -= UpdateEditorActions;
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         Preview.PropertyChanged -= OnPreviewPropertyChanged;
@@ -213,7 +238,10 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             or nameof(DisplayModesViewModel.IsFloatingBallMode))
         {
             if (e.PropertyName == nameof(DisplayModesViewModel.SelectedMode))
+            {
+                ViewModel.DiscardSolidDraft();
                 EndSurfaceEdit();
+            }
             ApplyModeSection();
             UpdateEditorActions();
         }
@@ -225,6 +253,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
                 or nameof(DisplayModesViewModel.CapsuleFrostedIntensityPercent)
                 or nameof(DisplayModesViewModel.CapsuleAlbumOpacityPercent)
                 or nameof(DisplayModesViewModel.CapsuleSolidColorHex)
+                or nameof(DisplayModesViewModel.DesktopSolidHex)
                 or nameof(DisplayModesViewModel.CapsuleSolidOpacityPercent)
                 or nameof(DisplayModesViewModel.CapsuleRimLightEnabled))
         {
@@ -235,19 +264,17 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
 
     private void UpdateCapsuleSolidSwatchSelection()
     {
-        if (CapsuleSolidSwatchPanel is null)
-            return;
+        SelectSwatch(CapsuleSolidSwatchPanel, ViewModel.EffectiveSolidHex);
+        SelectSwatch(DesktopSolidSwatches, ViewModel.DesktopSolidHex);
+    }
 
-        string activeHex = (ViewModel.CapsuleSolidColorHex ?? string.Empty).Trim();
-        foreach (var child in CapsuleSolidSwatchPanel.Children)
-        {
-            if (child is System.Windows.Controls.Button { CommandParameter: string swatchHex } button)
-            {
-                button.Tag = string.Equals(swatchHex, activeHex, StringComparison.OrdinalIgnoreCase)
-                    ? "Selected"
-                    : null;
-            }
-        }
+    internal static void SelectSwatch(Panel? panel, string? hex)
+    {
+        if (panel is null) return;
+        string? selected = ColorHex.TryParse(hex, out var color) ? ColorHex.Format(color) : null;
+        foreach (var item in panel.Children)
+            if (item is Button { CommandParameter: string value } button)
+                Selector.SetIsSelected(button, string.Equals(selected, value, StringComparison.OrdinalIgnoreCase));
     }
 
     private void TogglePreview_Click(object sender, RoutedEventArgs e)
@@ -462,7 +489,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     // Use the same material rules as the large preview. Do not resample the album on slider or layout changes.
     private void RefreshMaterialSamples(bool dark, bool lightText)
     {
-        var next = (dark, ViewModel.CapsuleFrostedIntensityPercent, ViewModel.CapsuleSolidColorHex,
+        var next = (dark, ViewModel.CapsuleFrostedIntensityPercent, CapsuleSolidColorHex: ViewModel.EffectiveSolidHex,
             ViewModel.CapsuleSolidOpacityPercent, HighContrast: PreviewHighContrast, SettingsManager.Current.Appearance.PlayerForegroundMode);
         if (next != _materialInput)
         {
@@ -472,7 +499,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             foreach (var sample in new[] { SampleTransparent, SampleFrosted, SampleAlbumColor, SampleSolidColor })
                 sample.Visibility = next.HighContrast ? Visibility.Collapsed : Visibility.Visible;
             var frost = TaskBarMediaControl.ResolveFrostedCapsuleStyle(!lightText, next.CapsuleFrostedIntensityPercent, true, false);
-            var solid = TaskBarMediaControl.ResolveSolidCapsuleStyle(next.CapsuleSolidColorHex, next.CapsuleSolidOpacityPercent, true, false);
+            var solid = TaskBarMediaControl.ResolveSolidCapsuleStyle(next.CapsuleSolidColorHex, next.CapsuleSolidOpacityPercent, true, false, CapsuleContrastPolicy.ReferenceTaskbar(dark));
             static void SetSample(Control control, Color fill, Color edge, Color text)
             {
                 control.Background = PreviewBrush(fill);
@@ -640,8 +667,8 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             case CapsuleBackgroundMode.SolidColor:
                 if (hovered)
                 {
-                    var solid = TaskBarMediaControl.ResolveSolidCapsuleStyle(ViewModel.CapsuleSolidColorHex,
-                        ViewModel.CapsuleSolidOpacityPercent, true, true);
+                    var solid = TaskBarMediaControl.ResolveSolidCapsuleStyle(ViewModel.EffectiveSolidHex,
+                        ViewModel.CapsuleSolidOpacityPercent, true, true, CapsuleContrastPolicy.ReferenceTaskbar(dark));
                     fill = PreviewBrush(solid.FillColor);
                     edge = PreviewBrush(solid.BorderStart);
                     text = PreviewBrush(CapsuleContrastPolicy.SolidInk(solid.FillColor, CapsuleContrastPolicy.ReferenceTaskbar(dark), mode));
@@ -1240,6 +1267,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
 
     private void EndSurfaceEdit()
     {
+        StopWheelEdit();
         _sliderGesture.Reset();
         History.End();
         ResetNotice.Visibility = Visibility.Collapsed;

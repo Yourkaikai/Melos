@@ -1,0 +1,262 @@
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
+using System.Windows.Threading;
+using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Settings;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+[TestClass, DoNotParallelize]
+public sealed class LocalLyricsFolderTests
+{
+    private DirectoryInfo _folder = null!;
+    private AppSettings _previous = null!;
+    private static readonly LyricsRequest Track = new("测试样本", "测试员", "Album", 120, null, SourceAppId: "Spotify.exe");
+    private const string Text = "[00:01.00]本地样本一\n[00:08.20]本地样本二";
+
+    [TestInitialize]
+    public void Init()
+    {
+        _folder = Directory.CreateTempSubdirectory("Melos-LRC-");
+        _previous = SettingsManager.Current;
+        SettingsManager.Current = new AppSettings { LyricsFolder = _folder.FullName };
+    }
+
+    [TestCleanup]
+    public void Finish()
+    {
+        SettingsManager.Current = _previous;
+        _folder.Delete(true);
+    }
+
+    private string Add(string name, string content = Text, Encoding? encoding = null)
+    {
+        var path = Path.Combine(_folder.FullName, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content, encoding ?? Encoding.UTF8);
+        return path;
+    }
+
+    [TestMethod]
+    [DataRow("cloudmusic.exe", "测试员 - 测试样本.lrc")]
+    [DataRow("Spotify.exe", "测试样本 - 测试员.LRC")]
+    [DataRow("QQMusic.exe", "测试样本.lrc")]
+    [DataRow("AppleMusic.exe", "测试员—测试样本.lrc")]
+    [DataRow("iTunes.exe", "测试员-测试样本.lrc")]
+    [DataRow("chrome.exe", "测试员 - 测试样本.lrc")]
+    [DataRow("Kugou.exe", "测试员 - 测试样本.lrc")]
+    [DataRow("SodaMusic.exe", "测试员 - 测试样本.lrc")]
+    [DataRow("MusicBee.exe", "测试员 - 测试样本.lrc")]
+    [DataRow("MyPlayerGO.exe", "测试员 - 测试样本.lrc")]
+    [DataRow("MusicPlayer2.exe", "测试员 - 测试样本.lrc")]
+    [DataRow("AIMP.exe", "测试员 - 测试样本.lrc")]
+    [DataRow("lx-music-desktop.exe", "测试员 - 测试样本.lrc")]
+    public async Task FolderLookupPrecedesOnlineSearchAcrossPlayers(string app, string name)
+    {
+        Add(Path.Combine("合集", name), "[ar:测试员]\n[ti:测试样本]\n" + Text);
+        var provider = new SongLyricsChoiceTests.Provider(LyricsSourceCatalog.QQMusic, _ => Task.FromResult<LyricsResult?>(null));
+        var result = await new LyricsService(provider).GetLyricsAsync(Track with { SourceAppId = app }, default);
+        Assert.IsNotNull(result);
+        Assert.AreEqual("本地样本一", result.Document.Lines[0].Text);
+        Assert.AreEqual(0, provider.Calls);
+        Assert.IsFalse(result.TimingKey!.Contains(_folder.Name));
+    }
+
+    [TestMethod]
+    public async Task ConflictInvalidFilesAndDeletedDirectoriesContinueToOnlineLookup()
+    {
+        Add("测试员 - 测试样本.lrc", "[ar:别的歌手]\n" + Text);
+        Add("测试样本.lrc", "[ti:同名现场版]\n" + Text);
+        Add("测试样本 - 测试员.lrc", "broken");
+        var provider = new SongLyricsChoiceTests.Provider(LyricsSourceCatalog.QQMusic, _ => Task.FromResult<LyricsResult?>(null));
+        SettingsManager.Current.LyricsSource = new([LyricsSourceCatalog.QQMusic]);
+        var service = new LyricsService(provider);
+        Assert.IsNull(await service.GetLyricsAsync(Track, default));
+        Assert.AreEqual(1, provider.Calls);
+        SettingsManager.Current.LyricsFolder = Path.Combine(_folder.FullName, "missing");
+        Assert.IsNull(await service.GetLyricsAsync(Track, default));
+        Assert.AreEqual(2, provider.Calls);
+        Assert.IsFalse(LocalLyricsFolder.CanRead(@"\\server\music"));
+        Assert.IsFalse(LocalLyricsFolder.CanRead(@"C:\"));
+        Assert.IsFalse(LocalLyricsFolder.CanRead(@"..\music"));
+    }
+
+    [TestMethod]
+    public async Task DistinctRecordingsRequireChoiceAndRestoreWithoutDisclosingNames()
+    {
+        Add(@"甲\测试员 - 测试样本.lrc");
+        var later = Add(@"乙\测试样本.lrc", "[ar:测试员]\n" + Text.Replace("一", "三"), Encoding.Unicode);
+        var service = new LyricsService();
+        Assert.IsNull(await service.GetLyricsAsync(Track, default));
+        var choices = await service.FindAlternativesAsync(Track, default);
+        Assert.AreEqual(2, choices.Count);
+        var settings = SettingsManager.Current;
+        Assert.IsTrue(SongLyricsChoice.Remember(settings, Track, choices.Single(x => x.LocalName!.StartsWith("乙"))));
+        var serialized = JsonSerializer.Serialize(settings.SongLyricsChoices);
+        Assert.IsFalse(serialized.Contains(_folder.FullName));
+        SettingsManager.Current = settings.Clone();
+        var restored = await new LyricsService().GetLyricsAsync(Track, default);
+        Assert.AreEqual("本地样本三", restored?.Document.Lines[0].Text);
+        File.Delete(later);
+        Assert.AreEqual("本地样本一", (await service.GetLyricsAsync(Track, default))?.Document.Lines[0].Text);
+        SettingsManager.Current.LyricsFolder = null;
+        Assert.IsNull(await service.GetLyricsAsync(Track, default));
+    }
+
+    [TestMethod]
+    public async Task ArtistMatchBeatsTitleOnlyAndFolderChangeInvalidatesTheIndex()
+    {
+        Add("测试样本.lrc");
+        var file = Add(@"新版\测试员-测试样本.lrc", Text.Replace("一", "四"), CodePagesEncodingProvider.Instance.GetEncoding(936)!);
+        var service = new LyricsService();
+        Assert.AreEqual("本地样本四", (await service.GetLyricsAsync(Track, default))?.Document.Lines[0].Text);
+        SettingsManager.Current.LyricsFolder = Path.GetDirectoryName(file);
+        Assert.AreEqual(1, (await service.FindAlternativesAsync(Track, default)).Count);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsExceptionAsync<OperationCanceledException>(() => service.GetLyricsAsync(Track, cts.Token));
+    }
+
+    [TestMethod]
+    [DataRow(12000)]
+    [DataRow(12001)]
+    [DataRow(54936)]
+    public async Task Bug1027_UnicodeLocalFilesPreserveSupplementaryCharacters(int encoding)
+    {
+        var codec = encoding == 54936 ? CodePagesEncodingProvider.Instance.GetEncoding(encoding)! : Encoding.GetEncoding(encoding);
+        Add("测试样本.lrc", "[00:01]本地𠀀样本\n[00:03]下一行", codec);
+        var result = await new LyricsService().GetLyricsAsync(Track, default);
+        Assert.AreEqual("本地𠀀样本", result?.Document.Lines[0].Text);
+    }
+
+    [TestMethod]
+    public async Task Bug1028_SameTimestampKeepsTheOriginalAndRomanization()
+    {
+        Add("测试样本.lrc", "[00:01]样本甲\n[00:01]sample A\n[00:03]テスト\n[00:03]tesuto\n[00:03]测试");
+        var lines = (await new LyricsService().GetLyricsAsync(Track, default))!.Document.Lines;
+        Assert.AreEqual(2, lines.Count);
+        Assert.AreEqual("样本甲", lines[0].Text);
+        Assert.AreEqual("sample A", lines[0].Translation);
+        Assert.AreEqual("テスト", lines[1].Text);
+        Assert.AreEqual("测试", lines[1].Translation);
+        Assert.AreEqual("tesuto", lines[1].Romanization);
+    }
+
+    [STATestMethod]
+    public void Bug1037_SodaFooterOnlyPlaybackReachesTheFolderAndDropsOldLyrics()
+    {
+        Add("测试员 - 测试样本.lrc");
+        using var source = new SodaMusicMediaProvider(new LyricsService());
+        MediaSnapshot? raw = null;
+        source.SnapshotChanged += (_, track) => raw = track;
+        source.Observe(new SodaClientReading("测试样本", "测试员", 12, 120, true), DateTimeOffset.UtcNow);
+        Assert.IsNotNull(raw);
+        var result = source.EnrichSelected(raw);
+        var until = Environment.TickCount64 + 3000;
+        while (result.Lyrics is null && Environment.TickCount64 < until)
+        {
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => frame.Continue = false));
+            Dispatcher.PushFrame(frame);
+            Thread.Sleep(5);
+            result = source.EnrichSelected(raw!);
+        }
+        Assert.AreEqual("本地样本一", result.Lyrics?.Document.Lines[0].Text);
+        source.Observe(new SodaClientReading("切换后的样本", "测试员", 13, 120, true), DateTimeOffset.UtcNow);
+        Assert.IsNull(source.EnrichSelected(raw!).Lyrics);
+    }
+
+    [TestMethod]
+    public async Task Bug1038_ReplacingLyricsCanRefreshAndKeepTheOriginalTimingKey()
+    {
+        string path = Add("测试样本.lrc");
+        var service = new LyricsService();
+        var first = await service.GetLyricsAsync(Track, default);
+        File.WriteAllText(path, Text.Replace("一", "六"));
+        service.RefreshLocalFolder();
+        var changed = await service.GetLyricsAsync(Track, default);
+        Assert.AreEqual("本地样本六", changed?.Document.Lines[0].Text);
+        Assert.AreEqual(first?.TimingKey, changed?.TimingKey);
+    }
+
+    [STATestMethod]
+    public void Bug1240_FolderMissPublishesNativePreviewOnTheCallerDispatcher()
+    {
+        var prior = SynchronizationContext.Current;
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        int thread = Environment.CurrentManagedThreadId, observed = -1;
+        var provider = new SongLyricsChoiceTests.Provider(LyricsSourceCatalog.QQMusic,
+            _ => Task.FromResult<LyricsResult?>(new(LyricsSourceCatalog.QQMusic, LyricsTextParser.Parse(Text))));
+        var second = new SongLyricsChoiceTests.Provider(LyricsSourceCatalog.Kugou, _ => Task.FromResult<LyricsResult?>(null));
+        SettingsManager.Current.LyricsSource = new([LyricsSourceCatalog.QQMusic, LyricsSourceCatalog.Kugou]);
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+            var task = new LyricsService(provider, second).GetLyricsAsync(Track with { SourceAppId = "QQMusic.exe" },
+                default, _ => observed = Environment.CurrentManagedThreadId);
+            long deadline = Environment.TickCount64 + 5000;
+            while (!task.IsCompleted && Environment.TickCount64 < deadline)
+            {
+                var frame = new DispatcherFrame();
+                dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => frame.Continue = false));
+                Dispatcher.PushFrame(frame);
+                Thread.Sleep(1);
+            }
+            Assert.IsTrue(task.IsCompletedSuccessfully);
+            Assert.AreEqual(thread, observed);
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(prior); }
+    }
+
+    [TestMethod]
+    public async Task Bug1241_LocalChoiceTracksDuetsAndDistinguishesEditedFiles()
+    {
+        var request = Track with { Artist = "A-Lin / Bee", ArtistSeparators = ["/", "&"] };
+        var file = Add("Bee & A-Lin — 测试样本.lrc", "[ar:A-Lin & Bee]\n" + Text);
+        var folder = new LocalLyricsFolder();
+        var first = (await folder.FindAsync(_folder.FullName, request, default, true)).Single();
+        var same = (await folder.FindAsync(_folder.FullName, request, default, true)).Single();
+        Assert.IsTrue(same.IsPlaying(first.Lyrics));
+        File.WriteAllText(file, Text.Replace("一", "替换"));
+        var revised = (await folder.FindAsync(_folder.FullName, request, default, true)).Single();
+        Assert.IsFalse(revised.IsPlaying(first.Lyrics));
+    }
+
+    [TestMethod]
+    public async Task Bug1244_ThreeRowsUsePinyinAsRomanization()
+    {
+        Add("测试样本.lrc", "[00:01]样本甲\n[00:01]yàng běn jiǎ\n[00:01]sample A");
+        var line = (await new LyricsService().GetLyricsAsync(Track, default))!.Document.Lines.Single();
+        Assert.AreEqual("sample A", line.Translation);
+        Assert.AreEqual("yàng běn jiǎ", line.Romanization);
+    }
+
+    [DataTestMethod]
+    [DataRow("周杰倫", "晴天", "周杰伦 - 晴天.lrc", "[ar:周杰伦]\n[ti:晴天]\n")]
+    [DataRow("测试员", "İstanbul", "istanbul.lrc", "[ti:İstanbul]\n")]
+    [DataRow("测试员", "ışık", "IŞIK.lrc", "[ti:ışık]\n")]
+    [DataRow("测试员", "Straße", "STRASSE.lrc", "[ti:STRAẞE]\n")]
+    [DataRow("AC/DC", "What's Going On?", "AC_DC - What's Going On.lrc", "[ar:AC/DC]\n")]
+    [DataRow("测试员", "Re:Zero", "Re_Zero.lrc", "[ti:Re:Zero]\n")]
+    [DataRow("测试员", "Re:Zero", "Re Zero.lrc", "[ti:Re:Zero]\n")]
+    public async Task Bug1270_MatchesWindowsFilenamesAcrossOrthographies(string artist, string title, string filename, string tags)
+    {
+        Add(filename, tags + Text);
+        var hits = await new LocalLyricsFolder().FindAsync(_folder.FullName,
+            Track with { Artist = artist, Title = title }, default, true);
+        Assert.AreEqual(filename, hits.Single().LocalName);
+    }
+
+    [TestMethod]
+    public async Task Bug1270_StillRejectsUnrelatedNamesAndConflictingLabels()
+    {
+        Add("A_B.lrc");
+        Add("AB.lrc", "[ar:其他歌手]\n" + Text);
+        var hits = await new LocalLyricsFolder().FindAsync(_folder.FullName, Track with { Title = "AB" }, default, true);
+        Assert.AreEqual(0, hits.Count);
+    }
+}

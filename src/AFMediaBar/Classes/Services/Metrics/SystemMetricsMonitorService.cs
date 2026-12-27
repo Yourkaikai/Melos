@@ -85,7 +85,7 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
     {
         if (_disposed || _displaySuspended || _subscriptions.Count == 0) return;
         var now = DateTime.UtcNow;
-        var due = _subscriptions.Where(item => ReferenceEquals(item, force) || item.NextDueUtc <= now).ToArray();
+        var due = _subscriptions.Where(item => ReferenceEquals(item, force) || item.NextDueUtc <= now || item.NextDueUtc - now > item.Interval).ToArray();
         if (due.Length == 0) return;
 
         // 防止 PDH GPU 查询在慢速驱动上叠加重入，同时将阻塞采集彻底移出 WPF UI 线程。

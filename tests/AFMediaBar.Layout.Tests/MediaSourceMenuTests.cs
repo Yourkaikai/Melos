@@ -59,7 +59,7 @@ public sealed class MediaSourceMenuTests
         for (int i = 0; i < Sessions.Length; i++)
         {
             var item = (MenuItem)menu.Items[i];
-            Assert.AreEqual(Sessions[i].DisplayName, item.Header);
+            Assert.AreEqual(Sessions[i].DisplayName, ((System.Windows.Controls.TextBlock)item.Header).Text);
             Assert.IsNull(item.ToolTip);
             Assert.IsTrue(item.IsCheckable);
             Assert.AreEqual(Sessions[i].IsSelected, item.IsChecked);

@@ -109,7 +109,11 @@ public partial class TaskbarFullPanelWindow
         var languageMode = LyricLanguagePresentationPolicy.OutsideCapsule(SettingsManager.Current.LyricsLanguageMode);
         var melodyMode = PanelMelodyPolicy.ResolveMode(
             _snapshot.IsConnected, PanelPreferences.LyricsVisible, document, line, position, _snapshot.Duration, out _melodyInterval);
-        bool preview = melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
+        if (PanelPreferences.InterludeStyle == PanelMelodyStyle.Off && melodyMode == PanelMelodyStageMode.Outro &&
+            line is null && document is { Lines.Count: > 0 })
+            line = document.Lines.LastOrDefault(candidate => !string.IsNullOrWhiteSpace(candidate.Text));
+        bool preview = PanelPreferences.InterludeStyle != PanelMelodyStyle.Off &&
+            melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
         bool animateCue = preview && PanelPreferences.InterludeStyle != PanelMelodyStyle.Off &&
             ResolvePanelMotion().UseContinuousMotion && PanelMotionStrength > 0 && !SystemParameters.HighContrast;
         // Measure the glide against the preview's final position. Neighbouring lines stay put.
@@ -157,7 +161,7 @@ public partial class TaskbarFullPanelWindow
         if (changed)
         {
             var rows = inlineOutro ? ResolveOutroRows(document!) :
-                ResolveContextLyricLines(document, update.CurrentLine, position);
+                ResolveContextLyricLines(document, line ?? update.CurrentLine, position);
             bool forwardAdjacent = !interrupted && !languageChanged && !preview && !EmphasizesNextLyric && step >= -0.35 &&
                 line is not null && line == _panelLyricRows.Next && line != _panelLyricLine;
             bool leavingPreviewIntoNext = !interrupted && !languageChanged && !preview && EmphasizesNextLyric &&

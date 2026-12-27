@@ -11,6 +11,7 @@
     <SolidColorBrush x:Key="HiFiTrack" Color="#28FFFFFF" />
     <SolidColorBrush x:Key="HiFiDivider" Color="#24FFFFFF" />
     <SolidColorBrush x:Key="HiFiAccent" Color="#B3C0CD" />
+    <SolidColorBrush x:Key="HiFiThumbStroke" Color="#B8FFFFFF" />
     <SolidColorBrush x:Key="HiFiAccentSoft" Color="#E4EBF5" />
     <SolidColorBrush x:Key="HiFiThumbGlow" Color="#B3C0CD" />
 
@@ -197,7 +198,7 @@
         <Setter Property="Width" Value="12" /><Setter Property="Height" Value="12" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
             <Grid Background="Transparent">
-                <Ellipse Width="7" Height="7" Fill="{DynamicResource HiFiThumbFill}" Stroke="#90FFFFFF" StrokeThickness="0.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <Ellipse Width="7" Height="7" Fill="{DynamicResource HiFiThumbFill}" Stroke="{DynamicResource HiFiThumbStroke}" StrokeThickness="0.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Grid>
         </ControlTemplate></Setter.Value></Setter>
     </Style>
@@ -231,7 +232,7 @@
             <Grid x:Name="ThumbSurface" RenderTransformOrigin="0.5,0.5" Opacity="0" Background="Transparent">
                 <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
                 <Ellipse x:Name="ThumbHalo" Margin="-3" Fill="{DynamicResource HiFiHeroAuraBrush}" Opacity="0" IsHitTestVisible="False" />
-                <Ellipse Width="6.5" Height="6.5" Fill="{DynamicResource HiFiThumbFill}" Stroke="#B8FFFFFF" StrokeThickness="0.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <Ellipse Width="6.5" Height="6.5" Fill="{DynamicResource HiFiThumbFill}" Stroke="{DynamicResource HiFiThumbStroke}" StrokeThickness="0.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Grid>
         </ControlTemplate></Setter.Value></Setter>
     </Style>
@@ -298,7 +299,7 @@
         <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Focusable" Value="True" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
             <Border x:Name="LineHit" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
                 <Grid HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">

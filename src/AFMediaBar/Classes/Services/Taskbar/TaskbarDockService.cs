@@ -76,18 +76,11 @@ public class TaskbarDockService : ITaskbarDockService
         if (error == accessDenied && TryAlignPastFlyout(binding, after, area, move))
             return true;
 
-        // If Explorer has already yielded its topmost band, the capsule must yield as well.
-        // Never raise above a protected foreground surface intersecting the tray.
-        // Recover a lost topmost band only when the rejected neighbour is clear.
-        if (error == accessDenied && (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) != 0 &&
-            (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) == 0 &&
-            GetWindow(binding.Tray, Previous) == after && GetWindowRect(binding.Tray, out var tray) &&
-            IsClearOfTray(after, tray) && binding.IsCurrent)
-            return PositionPopup(binding.Child, -1, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top,
-                PopupPositionFlags | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE));
+        // A move can still be committed without touching Z order. An order-only
+        // repair of a visible popup must not claim success if the tray still covers it.
         bool demote = (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != 0 &&
                       (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) == 0;
-        if (!move && !demote) return true;
+        if (!move && !demote) return false;
         return PositionPopup(binding.Child, demote ? -2 : 0, area.Left, area.Top,
             area.Right - area.Left, area.Bottom - area.Top,
             PopupPositionFlags | (demote ? 0 : SWP_NOZORDER) | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE)) &&
@@ -103,21 +96,50 @@ public class TaskbarDockService : ITaskbarDockService
 
     private static bool TryAlignPastFlyout(DockBinding binding, nint rejected, RECT area, bool move)
     {
-        if (!IsWindowVisible(binding.Child) || GetWindow(binding.Tray, Previous) != rejected ||
-            !GetWindowRect(binding.Tray, out var tray) || !IsClearOfTray(rejected, tray)) return false;
-
-        // One alternative reference in the same band. Never pin the popup, promote
-        // a normal window, or retry recursively against a chain of protected surfaces.
-        var anchor = GetWindow(rejected, Previous);
+        if (!GetWindowRect(binding.Tray, out var tray)) return false;
         int band = GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost;
-        if (anchor == rejected || anchor == binding.Tray ||
-            (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != band ||
-            (anchor != 0 && (GetWindowLong(anchor, GWL_EXSTYLE) & Topmost) != band) ||
-            !binding.IsCurrent || !IsWindowVisible(binding.Tray) || GetWindow(binding.Tray, Previous) != rejected)
-            return false;
-        if (anchor == binding.Child) return !move;
-        return PositionPopup(binding.Child, anchor, area.Left, area.Top, area.Right - area.Left,
-            area.Bottom - area.Top, PopupPositionFlags | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE));
+        // HWND_TOP never demotes a topmost window. Force that transition through
+        // HWND_NOTOPMOST in the caller. Promotion is safe only past clear neighbors.
+        if (band == 0 && (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != 0) return false;
+        bool StillCurrent() => binding.IsCurrent && IsWindowVisible(binding.Tray) &&
+            GetWindow(binding.Tray, Previous) == rejected && (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) == band;
+
+        int Place(nint anchor)
+        {
+            if (!StillCurrent()) return 1400;
+            if (anchor == binding.Child && !move) return 0;
+            uint flags = PopupPositionFlags | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE);
+            if (anchor == binding.Child) flags |= SWP_NOZORDER;
+            return PositionPopup(binding.Child, anchor, area.Left, area.Top,
+                area.Right - area.Left, area.Bottom - area.Top, flags) ? 0 : Math.Max(1, Marshal.GetLastPInvokeError());
+        }
+
+        return AlignPastClearWindows(rejected, binding.Tray, band != 0,
+            h => GetWindow(h, Previous), h => (GetWindowLong(h, GWL_EXSTYLE) & Topmost) == band,
+            h => IsClearOfTray(h, tray), Place);
+    }
+
+    // Denied ShellHost/Start/Search references can be stacked. A visible overlap
+    // is an absolute stop: never jump straight to TOPMOST past that surface.
+    internal static bool AlignPastClearWindows(nint rejected, nint tray, bool topmost,
+        Func<nint, nint> previous, Func<nint, bool> sameBand, Func<nint, bool> clear, Func<nint, int> place)
+    {
+        const int accessDenied = 5;
+        Span<nint> skipped = stackalloc nint[6];
+        for (int i = 0; i < skipped.Length; i++)
+        {
+            if (rejected == 0 || rejected == tray || !sameBand(rejected) || !clear(rejected)) return false;
+            skipped[i] = rejected;
+            nint anchor = previous(rejected);
+            if (anchor == tray || skipped[..(i + 1)].Contains(anchor)) return false;
+            // A normal window must stay below the topmost band.
+            if (anchor == 0 || !sameBand(anchor))
+                return (anchor == 0 || !topmost) && place(topmost ? -1 : 0) == 0;
+            int error = place(anchor);
+            if (error != accessDenied) return error == 0;
+            rejected = anchor;
+        }
+        return false;
     }
 
     private readonly IDisplayMonitorService _displayMonitorService;
@@ -253,10 +275,9 @@ public class TaskbarDockService : ITaskbarDockService
         if (secondHwnd != IntPtr.Zero)
             return secondHwnd;
 
-        // 在选定的监视器上未找到任务栏；回退到主任务栏
-        // No taskbar found on the selected monitor; fall back to the main taskbar.
-        isMainTaskbarSelected = true;
-        return mainHwnd;
+        // An existing secondary display may temporarily lack a tray. Its host
+        // must not rebind to the primary host's window during shell recovery.
+        return selectedMonitor.IsPrimary ? mainHwnd : IntPtr.Zero;
     }
 
     /// <summary>

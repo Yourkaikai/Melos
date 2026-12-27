@@ -70,7 +70,10 @@ internal static class LuxuryResizeCursorFactory
     /// </summary>
     internal static Cursor GetCursor(LuxuryResizeCursorKind kind, double dpiScale)
     {
-        int pixelSize = ResolveCursorPixelSize(dpiScale);
+        if (SystemParameters.HighContrast) return FallbackFor(kind);
+        var dpi = (uint)Math.Round(96 * (double.IsFinite(dpiScale) ? Math.Clamp(dpiScale, 1, 8) : 1));
+        const int smCxCursor = 13;
+        int pixelSize = Math.Max(ResolveCursorPixelSize(dpiScale), NativeMethods.GetSystemMetricsForDpi(smCxCursor, dpi));
         return Cache.GetOrAdd((kind, pixelSize), static key => BuildCursorOrFallback(key.Kind, key.PixelSize));
     }
 
@@ -157,20 +160,18 @@ internal static class LuxuryResizeCursorFactory
         byte[] bgra = new byte[stride * pixelSize];
         rtb.CopyPixels(bgra, stride, 0);
 
-        // Un-premultiply alpha for Win32 32-bit ARGB cursor clarity (prevents dark fringes on bright white glass)
-        for (int i = 0; i < bgra.Length; i += 4)
-        {
-            byte a = bgra[i + 3];
-            if (a is > 0 and < 255)
-            {
-                double inv = 255.0 / a;
-                bgra[i] = (byte)Math.Min(255, Math.Round(bgra[i] * inv));
-                bgra[i + 1] = (byte)Math.Min(255, Math.Round(bgra[i + 1] * inv));
-                bgra[i + 2] = (byte)Math.Min(255, Math.Round(bgra[i + 2] * inv));
-            }
-        }
-
         return bgra;
+    }
+
+    internal static byte[] BuildCursorMask(byte[] bgra, int size)
+    {
+        int stride = ((size + 15) / 16) * 2;
+        var mask = new byte[stride * size];
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+            if (bgra[(y * size + x) * 4 + 3] < 128)
+                mask[y * stride + x / 8] |= (byte)(0x80 >> (x & 7));
+        return mask;
     }
 
     private static RenderTargetBitmap RenderCursorSurface(LuxuryResizeCursorKind kind, int pixelSize)
@@ -275,8 +276,7 @@ internal static class LuxuryResizeCursorFactory
 
             Marshal.Copy(bgraPixels, 0, bitsPtr, bgraPixels.Length);
 
-            int maskStrideBytes = ((size + 15) / 16) * 2;
-            byte[] maskBytes = new byte[maskStrideBytes * size];
+            byte[] maskBytes = BuildCursorMask(bgraPixels, size);
             var maskPin = GCHandle.Alloc(maskBytes, GCHandleType.Pinned);
             try
             {

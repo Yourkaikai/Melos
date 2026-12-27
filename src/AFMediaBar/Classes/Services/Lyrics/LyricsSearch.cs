@@ -17,11 +17,11 @@ public static class LyricsSearch
 {
     private static readonly Regex TitleNoiseRegex = new(
         @"\s*[\(\[（【](?:feat\.|ft\.|with\b|Live|Remix|Cover|伴奏|纯音乐|电影|大电影|动画电影|电视剧|网剧|网络剧|动漫|动画片|动画|番剧|国漫|剧场版|游戏|手游|纪录片|综艺|广播剧|片尾|片头|主题曲|插曲|推广曲|宣传曲|概念曲|角色曲|印象曲|人物曲|原声|《[^》]+》)[^\)\]）】]*[\)\]）】]",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex TrailingNoiseRegex = new(
         @"\s*[-–—]\s*(?:Live|Remix|Cover|伴奏|纯音乐|主题曲|片尾曲|片头曲|插曲|推广曲|宣传曲|概念曲|角色曲|印象曲|人物曲|原声|电影|大电影|动画电影|电视剧|网剧|网络剧|动漫|动画片|动画|番剧|国漫|剧场版|游戏|手游|纪录片|综艺|广播剧|《[^》]+》).*",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     // 未配置分隔符时的内置回退：与 ArtistSeparatorSettings.Default 保持同一组字符。
     // The built-in fallback when no configured separators are given: the same characters as ArtistSeparatorSettings.Default.
@@ -158,15 +158,14 @@ public static class LyricsSearch
         TrackMetadata track, Func<string, Task<List<ISearchResult>?>> search, CompareHelper.MatchType minimumMatch,
         CancellationToken cancellationToken, IReadOnlyList<string>? artistSeparators = null, bool includeAliases = true,
         TimeSpan? hedgeDelay = null, TimeSpan? searchBudget = null, TimeSpan? fallbackBudget = null,
-        Func<string, CancellationToken, Task<List<ISearchResult>?>>? cancelableSearch = null)
+        Func<string, CancellationToken, Task<List<ISearchResult>?>>? cancelableSearch = null, bool boundedArtwork = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(track.Title))
             return null;
 
-        // Artwork intentionally uses a looser match and a separate timing budget. Do not
-        // change its behavior just to improve provider fallback during lyric retrieval.
-        var boundedRecordingSearch = includeAliases && minimumMatch >= CompareHelper.MatchType.High;
+        // Title-only artwork lacks the artist evidence required for recording-aware matching.
+        var boundedRecordingSearch = boundedArtwork || includeAliases && minimumMatch >= CompareHelper.MatchType.High;
         using var searchWindow = boundedRecordingSearch
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
             : null;
@@ -192,14 +191,14 @@ public static class LyricsSearch
             }
         }
 
-        Task<List<ISearchResult>?> StartRaw(string query)
+        Task<List<ISearchResult>?> StartRaw(string query, CancellationToken token)
         {
             try
             {
                 // The SDK has no transport cancellation. Observe late faults without waiting
                 // beyond our window, and never free a slot just because its hedge timer fired.
                 LyricifyHttpTimeoutConfig.EnsureConfigured();
-                var raw = cancelableSearch is null ? search(query) : cancelableSearch(query, searchToken);
+                var raw = cancelableSearch is null ? search(query) : cancelableSearch(query, token);
                 LyricifyHttpTimeoutConfig.ObserveFault(raw);
                 return raw;
             }
@@ -212,7 +211,7 @@ public static class LyricsSearch
         void StartNext(CancellationToken token)
         {
             var plan = plans[nextIndex++];
-            var raw = StartRaw(plan.Keyword);
+            var raw = StartRaw(plan.Keyword, token);
             pending.Add(new PendingQuery(plan, raw, ObserveAsync(raw, token)));
         }
 
@@ -223,7 +222,7 @@ public static class LyricsSearch
                 foreach (var plan in plans)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var candidates = await ObserveAsync(StartRaw(plan.Keyword), cancellationToken).ConfigureAwait(false);
+                    var candidates = await ObserveAsync(StartRaw(plan.Keyword, cancellationToken), cancellationToken).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (candidates is null)
                         continue;
@@ -269,7 +268,7 @@ public static class LyricsSearch
                     return null;
                 if (best is null)
                     continue;
-                if (!HasConflictingAlbum(track, best) || best.MatchType > CompareHelper.MatchType.High)
+                if (boundedArtwork || !HasConflictingAlbum(track, best) || best.MatchType > CompareHelper.MatchType.High)
                     return best;
 
                 // Compilations can contain the same recording. Keep this as a Balanced fallback
@@ -284,15 +283,20 @@ public static class LyricsSearch
             // query a short bounded rescue window rather than returning empty.
             if (tentative.Count == 0 && !string.IsNullOrWhiteSpace(track.Album))
             {
+                using var rescueWindow = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                rescueWindow.CancelAfter(fallbackBudget ?? AlbumFreeFallbackBudget);
                 var inFlightAlbumFree = pending.FirstOrDefault(static item => !item.Plan.IncludesAlbum);
                 Task<List<ISearchResult>?>? rescueRaw = inFlightAlbumFree.RawTask;
+                if (rescueRaw is not null && cancelableSearch is not null && searchToken.IsCancellationRequested &&
+                    !rescueRaw.IsCompletedSuccessfully)
+                    rescueRaw = StartRaw(inFlightAlbumFree.Plan.Keyword, rescueWindow.Token);
                 if (rescueRaw is null)
                 {
                     for (var i = nextIndex; i < plans.Length; i++)
                     {
                         if (!plans[i].IncludesAlbum)
                         {
-                            rescueRaw = StartRaw(plans[i].Keyword);
+                            rescueRaw = StartRaw(plans[i].Keyword, rescueWindow.Token);
                             break;
                         }
                     }
@@ -300,8 +304,6 @@ public static class LyricsSearch
 
                 if (rescueRaw is not null)
                 {
-                    using var rescueWindow = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    rescueWindow.CancelAfter(fallbackBudget ?? AlbumFreeFallbackBudget);
                     var rescueCandidates = await ObserveAsync(rescueRaw, rescueWindow.Token).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (rescueCandidates is not null)
@@ -338,7 +340,7 @@ public static class LyricsSearch
         TrackMetadata track, IEnumerable<ISearchResult> candidates, CompareHelper.MatchType minimumMatch,
         out bool ambiguous, IReadOnlyList<string>? artistSeparators = null)
     {
-        // OnlineArtworkService asks for Low and also supports title-only searches.
+        // Artwork permits a low minimum for title-only requests.
         var recordingRequired = minimumMatch >= CompareHelper.MatchType.High;
         long DurationDelta(ISearchResult candidate) => track.DurationMs is > 0 && candidate.DurationMs is > 0
             ? Math.Abs((long)track.DurationMs.Value - candidate.DurationMs.Value) : long.MaxValue;

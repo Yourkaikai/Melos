@@ -278,7 +278,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         {
             var outer = clippedPaintRect.IsEmpty ? new RectangleGeometry(Rect.Empty) : new RectangleGeometry(clippedPaintRect);
             var outside = new CombinedGeometry(GeometryCombineMode.Exclude, outer,
-                new RectangleGeometry(shellBounds, radius, radius));
+                new RectangleGeometry(shellBounds, Math.Min(radius, HostCornerRadius), Math.Min(radius, HostCornerRadius)));
             outside.Freeze();
             _outsideClip = outside;
             _outsideClipSize = RenderSize;
@@ -725,7 +725,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double strokeScale = _lastCometStrokeScale;
         double headOpacity = _headSpotOpacity * (IsDarkTheme ? 0.78 : 0.86);
         double span = Math.Clamp(_headFootprint.RadiusX * 1.35, 3.5, 11.0);
-        var headArc = _headArc.Update(headAlong - span, headAlong + span * 0.55, straight, radius, vertical);
+        var headArc = _headArc.Update(this, headAlong - span, headAlong + span * 0.55, straight, radius, vertical);
         if (headArc is not null && headOpacity > 0.005)
         {
             Color headColor = IsDarkTheme ? Colors.FloralWhite : _tint.Color;
@@ -810,7 +810,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double maxHalfLoop = straight + Math.PI * radius * 0.82;
         double primarySpan = Math.Clamp(wakeLength * (0.50 + 0.50 * open), 6.0, maxHalfLoop);
         double headLead = Math.Min(12.0, Math.Max(2.5, primarySpan * 0.2));
-        var primaryGeo = _primaryArc.Update(headAlong - primarySpan, headAlong + headLead, straight, radius, vertical);
+        var primaryGeo = _primaryArc.Update(this, headAlong - primarySpan, headAlong + headLead, straight, radius, vertical);
         var tailPoint = SampleShellEdge(headAlong - primarySpan, straight, radius, vertical, out _, out _, out _, out _);
         double tailChord = (headPoint - tailPoint).Length;
         double primaryFadeRadius = Math.Max(4.0, Math.Min(primarySpan * 0.98, Math.Max(12.0, tailChord * 0.96)));
@@ -847,7 +847,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             Color secColor = _secondaryTint.Color.A > 0 ? _secondaryTint.Color : tintColor;
             double counterSpan = Math.Clamp(counterWakeLength * (0.48 + 0.52 * open), 5.0, maxHalfLoop);
             double counterLead = Math.Min(6.0, Math.Max(2.0, counterSpan * 0.11));
-            counterGeo = _counterArc.Update(counterHeadAlong - counterSpan, counterHeadAlong + counterLead, straight, radius, vertical);
+            counterGeo = _counterArc.Update(this, counterHeadAlong - counterSpan, counterHeadAlong + counterLead, straight, radius, vertical);
             var counterHeadPt = SampleShellEdge(counterHeadAlong, straight, radius, vertical, out _, out _, out _, out _);
             var counterTailPt = SampleShellEdge(counterHeadAlong - counterSpan, straight, radius, vertical, out _, out _, out _, out _);
             double counterRadius = Math.Max(4.0, Math.Min(counterSpan * 0.98, Math.Max(10.0, (counterHeadPt - counterTailPt).Length * 0.96)));
@@ -1034,8 +1034,9 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         private double _lastStraight = double.NaN;
         private double _lastRadius = double.NaN;
         private bool _lastVertical;
+        private double _lastCorner;
 
-        public Geometry? Update(double startAlong, double endAlong, double straight, double radius, bool vertical)
+        public Geometry? Update(CapsuleRimLight owner, double startAlong, double endAlong, double straight, double radius, bool vertical)
         {
             double span = endAlong - startAlong;
             if (span <= 0.25 || radius <= 0)
@@ -1045,7 +1046,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             }
 
             if (_cachedGeometry is not null &&
-                _lastVertical == vertical &&
+                _lastVertical == vertical && _lastCorner == owner.HostCornerRadius &&
                 Math.Abs(straight - _lastStraight) < 0.05 &&
                 Math.Abs(radius - _lastRadius) < 0.05 &&
                 Math.Abs(startAlong - _lastStart) < 0.15 &&
@@ -1059,16 +1060,17 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             _lastStraight = straight;
             _lastRadius = radius;
             _lastVertical = vertical;
+            _lastCorner = owner.HostCornerRadius;
 
             int steps = Math.Clamp((int)Math.Ceiling(span / 5.0), 3, 36);
             var geo = new StreamGeometry();
             using (var ctx = geo.Open())
             {
-                ctx.BeginFigure(SampleShellEdge(startAlong, straight, radius, vertical, out _, out _, out _, out _), isFilled: false, isClosed: false);
+                ctx.BeginFigure(owner.SampleShellEdge(startAlong, straight, radius, vertical, out _, out _, out _, out _), isFilled: false, isClosed: false);
                 for (int i = 1; i <= steps; i++)
                 {
                     double s = startAlong + span * (i / (double)steps);
-                    ctx.LineTo(SampleShellEdge(s, straight, radius, vertical, out _, out _, out _, out _), isStroked: true, isSmoothJoin: true);
+                    ctx.LineTo(owner.SampleShellEdge(s, straight, radius, vertical, out _, out _, out _, out _), isStroked: true, isSmoothJoin: true);
                 }
             }
             geo.Freeze();
@@ -1150,7 +1152,50 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         brush.GradientStops[3].Color = Color.FromArgb(a3, baseColor.R, baseColor.G, baseColor.B);
     }
 
-    private static Point SamplePerimeter(double along, double straight, double radius, out Vector tangent, out double cap)
+    // Keep the existing lyric phase and rail endpoints. Map the turn's distance
+    // onto two quarter circles and the short straight between them.
+    private static Point RoundedEnd(double distance, double straight, double radius, double corner, bool reverse,
+        out Vector tangent, out double cap)
+    {
+        double margin = radius - corner;
+        double quarter = Math.PI * corner / 2;
+        double half = 2 * margin + quarter;
+        double s = distance * (2 * half) / (Math.PI * radius);
+        bool lower = s > half;
+        if (lower) s = 2 * half - s;
+
+        double x, y;
+        if (s <= margin)
+        {
+            x = s;
+            y = 0;
+            tangent = new Vector(1, 0);
+        }
+        else if (s < margin + quarter)
+        {
+            double angle = (s - margin) / corner;
+            tangent = new Vector(Math.Cos(angle), Math.Sin(angle));
+            x = margin + corner * tangent.Y;
+            y = corner * (1 - tangent.X);
+        }
+        else
+        {
+            x = radius;
+            y = corner + s - margin - quarter;
+            tangent = new Vector(0, 1);
+        }
+        if (lower)
+        {
+            y = 2 * radius - y;
+            tangent.X = -tangent.X;
+        }
+        cap = .65 + .35 * tangent.Y * tangent.Y;
+        if (!reverse) return new Point(straight + radius + x, y);
+        tangent = -tangent;
+        return new Point(radius - x, 2 * radius - y);
+    }
+
+    internal static Point SamplePerimeter(double along, double straight, double radius, double corner, out Vector tangent, out double cap)
     {
         double turn = Math.PI * radius;
         double perimeter = 2 * (straight + turn);
@@ -1168,6 +1213,8 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         }
         if (along < straight + turn)
         {
+            if (corner < radius)
+                return RoundedEnd(along - straight, straight, radius, corner, false, out tangent, out cap);
             double a = (along - straight) / radius;
             tangent = new Vector(Math.Cos(a), Math.Sin(a));
             cap = 0.65 + 0.35 * tangent.Y * tangent.Y;
@@ -1182,6 +1229,8 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             cap = 0.65 * (startNear + endNear - startNear * endNear);
             return new Point(straight + radius - u, 2 * radius);
         }
+        if (corner < radius)
+            return RoundedEnd(along - 2 * straight - turn, straight, radius, corner, true, out tangent, out cap);
         double angle = (along - 2 * straight - turn) / radius;
         tangent = new Vector(-Math.Cos(angle), -Math.Sin(angle));
         cap = 0.65 + 0.35 * tangent.Y * tangent.Y;

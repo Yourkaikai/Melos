@@ -57,7 +57,7 @@ public partial class TaskBarMediaControl
         var theme = preferences.VisualTheme;
         var experience = SurfaceExperience;
         var bgMode = experience.CapsuleBackgroundMode;
-        bool follow = theme == PlayerVisualTheme.Default || preferences.GetMaterial().FollowArtwork;
+        bool follow = !preferences.HasShaderMaterial || preferences.GetMaterial().FollowArtwork;
         if (_currentMode != WindowMode.Taskbar || !_isConnected || SystemParameters.HighContrast ||
             (follow && _snapshot.Artwork is null) ||
             (follow && !BitmapHelper.UseAlbumArtAsAccentColor && bgMode != CapsuleBackgroundMode.AlbumColor))
@@ -84,7 +84,7 @@ public partial class TaskBarMediaControl
         var secondary = album ? CapsuleGlowPolicy.ExtractArtworkProgressColors(art)?.Secondary
             : useArtForCapsule && art is not null ? _displayArtworkProgressColors?.Secondary : null;
         secondary ??= BlendColor(accent, PanelArtworkPalettePolicy.ResolveAccent(accent).Highlight, 0.45);
-        var field = PanelColorFieldPolicy.Resolve(art, accent, secondary, useArtForCapsule, useAlbumLights: theme == PlayerVisualTheme.Default);
+        var field = PanelColorFieldPolicy.Resolve(art, accent, secondary, useArtForCapsule, useAlbumLights: !preferences.HasShaderMaterial);
 
         field = CapsulePalette.Resolve(field, accent, secondary.Value, focus, _taskbarBackdropIsDark, ink, album, opacity);
         bool lightSurface = field.IsLightSurface;

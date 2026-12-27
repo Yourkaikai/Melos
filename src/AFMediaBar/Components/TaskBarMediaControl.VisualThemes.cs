@@ -67,7 +67,8 @@ public partial class TaskBarMediaControl
             _isConnected,
             _currentMode == AFMediaBar.Classes.Models.Layout.WindowMode.Taskbar,
             SystemParameters.HighContrast);
-        CapsuleGradFlow.Opacity = _capsuleField is { } field ? (field.IsLightSurface ? 0.14 : 0.28) : 1;
+        CapsuleGradFlow.Opacity = _capsuleField is { } field ? (field.IsLightSurface ? 0.14 : 0.28) : 0;
+        if (_capsuleField is null) effectiveTheme = PlayerVisualTheme.Default;
         CapsuleGradFlow.Configure(effectiveTheme,
             _snapshot.Artwork is null ? null : GetEffectiveAccentColor(), true, CurrentMotion.UseTransitions && IsVisible,
             preferences.GetMaterial(), UsesFocusPalette);

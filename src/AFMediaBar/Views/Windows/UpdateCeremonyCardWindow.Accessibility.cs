@@ -30,8 +30,8 @@ public partial class UpdateCeremonyCardWindow
     private void FitCard(Rect work)
     {
         // Leave the unscaled shadow margins (60 DIP total) and 8 DIP on each edge.
-        CardRoot.Measure(new Size(SurfaceWidth + 60, double.PositiveInfinity));
-        var previous = CardRoot.LayoutTransform.Value.M11;
+        var previous = Math.Max(0.1, CardRoot.LayoutTransform.Value.M11);
+        CardRoot.Measure(new Size(SurfaceWidth * previous + 60, double.PositiveInfinity));
         var scale = FitScale(work.Size, (CardRoot.DesiredSize.Height - 60) / previous);
         if (Math.Abs(previous - scale) > 0.001)
         {
@@ -64,7 +64,9 @@ public partial class UpdateCeremonyCardWindow
             foreach (var (key, brush) in _paperBrushes) Resources[key] = brush;
             _paperBrushes.Clear();
         }
-        Waveform.SetInk((Brush)Resources["UpdateArrow"], (Brush)Resources["UpdateQuiet"],
+        if (highContrast)
+            Waveform.SetInk(SystemColors.HighlightBrush, SystemColors.GrayTextBrush, SystemColors.WindowTextBrush);
+        else Waveform.SetInk((Brush)Resources["UpdateArrow"], (Brush)Resources["UpdateQuiet"],
             (Brush)Resources["UpdateHeading"]);
         CardDitherVeil.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
         CardVessel.BorderBrush = highContrast ? SystemColors.WindowTextBrush : null;

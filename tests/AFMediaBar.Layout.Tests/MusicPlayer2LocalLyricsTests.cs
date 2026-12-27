@@ -86,6 +86,7 @@ public sealed class MusicPlayer2LocalLyricsTests
 
     [TestMethod]
     [DataRow("甲/乙", "甲/乙")]
+    [DataRow("甲/乙", "甲 & 乙")]
     [DataRow("甲 / 乙", "甲 / 乙")]
     [DataRow("甲/乙/丙", "甲、乙、丙")]
     [DataRow("甲/乙", "甲, 乙")]
@@ -306,6 +307,15 @@ public sealed class MusicPlayer2LocalLyricsTests
         Assert.AreEqual(1.15d, result!.Document.Lines[0].Start);
         Assert.IsNotNull(result.TimingKey);
         Assert.AreEqual("Second phrase", result.Document.Lines[1].Text);
+        Assert.AreEqual(0, _online.Calls);
+    }
+
+    [TestMethod]
+    public async Task Bug1029_PlayerCanHoldAWriteHandleWhileEmbeddedLyricsAreRead()
+    {
+        MakeRecording("[00:01.00]One\n[00:04.00]Two");
+        using var held = File.Open(Audio, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+        Assert.AreEqual("LocalEmbedded", (await Service.GetLyricsAsync(Track, default))?.Source);
         Assert.AreEqual(0, _online.Calls);
     }
 

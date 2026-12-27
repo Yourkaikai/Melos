@@ -183,7 +183,8 @@ public partial class TaskBarMediaControl
         _lastSpectrumInputForeground = foreground;
         if (foreground is SolidColorBrush text)
         {
-            var tint = _capsuleField?.LyricPeak ?? text.Color;
+            var tint = SurfaceExperience.CapsuleBackgroundMode is CapsuleBackgroundMode.Transparent or CapsuleBackgroundMode.SolidColor
+                ? text.Color : _capsuleField?.LyricPeak ?? text.Color;
             SongVoiceprint.SetTint(Color.FromArgb(_isDarkAppearance ? (byte)42 : (byte)32, tint.R, tint.G, tint.B));
         }
         Brush brush;

@@ -43,7 +43,8 @@ namespace Melos.Development
                     found = window;
                     return true;
                 }, IntPtr.Zero);
-                if (!complete || found == IntPtr.Zero || host.HasExited || !Matches(found, host.Id)) return false;
+                if (found == IntPtr.Zero) continue;
+                if (!complete || host.HasExited || !Matches(found, host.Id)) return false;
                 return PostMessageW(found, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
             }
             return false;

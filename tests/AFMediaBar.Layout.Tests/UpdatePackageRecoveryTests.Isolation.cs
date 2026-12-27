@@ -26,15 +26,12 @@ public sealed partial class UpdatePackageRecoveryTests
     public void Bug389_ProfileOverrideRestrictsOnlyTheDefaultUpdateStore(bool installed, bool explicitStore, bool recover)
     {
         const string profile = SettingsPersistenceService.DataDirectoryEnvironmentVariable;
-        const string url = UpdateManifestClient.ManifestUrlOverrideVariable;
         var oldProfile = Environment.GetEnvironmentVariable(profile);
-        var oldUrl = Environment.GetEnvironmentVariable(url);
         var previous = SettingsManager.Current.Clone();
         var defaults = SettingsManager.UserDefaults;
         try
         {
             Environment.SetEnvironmentVariable(profile, _directory);
-            Environment.SetEnvironmentVariable(url, "https://example.invalid/latest.json");
             var manifest = File.ReadAllText(WriteManifest());
             var folder = Path.Combine(_directory, "updates", "melos");
             var store = explicitStore ? new UpdatePackageStore(folder) : new UpdatePackageStore();
@@ -57,7 +54,7 @@ public sealed partial class UpdatePackageRecoveryTests
                 return Task.FromResult(new HttpResponseMessage { Content = new StringContent(manifest) });
             }));
             using var mutex = new InstallCoordinatorMutex();
-            using var service = new UpdateService(new UpdateManifestClient(http),
+            using var service = new UpdateService(new UpdateManifestClient(() => "https://example.invalid/latest.json", http),
                 new UpdatePackageDownloader(store, http, TimeSpan.FromSeconds(2)), store,
                 installed ? new TestInstallation(_directory) : new PortableProbe(), mutex, prefs)
             {
@@ -108,7 +105,6 @@ public sealed partial class UpdatePackageRecoveryTests
         finally
         {
             Environment.SetEnvironmentVariable(profile, oldProfile);
-            Environment.SetEnvironmentVariable(url, oldUrl);
             SettingsManager.SetUserDefaults(defaults);
             SettingsManager.Replace(previous);
         }

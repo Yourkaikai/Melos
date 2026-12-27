@@ -129,6 +129,7 @@ internal sealed class TrayWheelDispatch(TrayIconBoundsCache bounds, Func<bool> r
     {
         if (press == 0 || _pending is null) return;
         Task? task = null;
+        Batch? waiting = null;
         long remaining;
         lock (_gate)
         {
@@ -139,13 +140,19 @@ internal sealed class TrayWheelDispatch(TrayIconBoundsCache bounds, Func<bool> r
                 if (!ReferenceEquals(item.Binding, _binding) || !bounds.IsCurrent(item.Version) ||
                     item.Binding.Settings.Modifier != (left ? InteractionModifier.LeftMouseButton : InteractionModifier.RightMouseButton) ||
                     (left ? item.Left : item.Right) != ((press << 1) | 1)) continue;
+                waiting = batch;
                 task = (batch.Click ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
                 break;
             }
         }
         if (task is null) return;
         try { await task.WaitAsync(TimeSpan.FromMilliseconds(remaining)).ConfigureAwait(false); }
-        catch (TimeoutException) { }
+        catch (TimeoutException)
+        {
+            // WaitAsync may report timeout just before TickCount64 reaches the deadline.
+            bounds.Expire(waiting!.Version, waiting.Deadline);
+            Finish(waiting, null);
+        }
     }
 
     internal void Stop()

@@ -47,7 +47,7 @@ public partial class TaskbarFullPanelWindow
     {
         DeviceCombo.DropDownClosed += DeviceCombo_DropDownClosed;
         IsVisibleChanged += PanelInteractions_IsVisibleChanged;
-        MediaDevice.DefaultAudioRenderDeviceChanged += OnAudioEnvironmentChanged;
+        _audioMonitor.DefaultOutputChanged += OnAudioEnvironmentChanged;
         // Use one captured gesture for presses on both the rail and the thumb.
         ProgressSlider.MouseEnter += ProgressSlider_MouseEnter;
         _progressPointerDownHandler = ProgressSlider_MouseLeftButtonDown;
@@ -114,7 +114,7 @@ public partial class TaskbarFullPanelWindow
     private void DisposePanelInteractions()
     {
         CancelPanelInteractions();
-        MediaDevice.DefaultAudioRenderDeviceChanged -= OnAudioEnvironmentChanged;
+        _audioMonitor.DefaultOutputChanged -= OnAudioEnvironmentChanged;
         DeviceCombo.DropDownClosed -= DeviceCombo_DropDownClosed;
         IsVisibleChanged -= PanelInteractions_IsVisibleChanged;
         if (ProgressSlider is not null)
@@ -585,9 +585,9 @@ public partial class TaskbarFullPanelWindow
         else _ = RefreshAudioCoreAsync(force: true);
     }
 
-    private void OnAudioEnvironmentChanged(object? sender, DefaultAudioRenderDeviceChangedEventArgs e)
+    private void OnAudioEnvironmentChanged()
     {
-        if (e.Role != AudioDeviceRole.Default || Dispatcher.HasShutdownStarted || _isClosing || _displaySuspended)
+        if (Dispatcher.HasShutdownStarted || _isClosing || _displaySuspended)
             return;
         _ = Dispatcher.BeginInvoke(new Action(async () =>
         {
@@ -616,10 +616,16 @@ public partial class TaskbarFullPanelWindow
         var initialId = delay > TimeSpan.Zero
             ? DeviceCombo.Items.OfType<AudioDeviceOption>().FirstOrDefault(d => d.IsDefault)?.Id : null;
         bool Latest() => !_isClosing && version == _deviceApplyVersion && !_interactionLifetime.IsCancellationRequested;
+        Task RefreshAfterDeviceAsync()
+        {
+            if (!Latest()) return Task.CompletedTask;
+            _deviceChangePending = false;
+            return RefreshAudioCoreAsync(force: true);
+        }
         Task RestoreAsync()
         {
             HideAudioFeedback();
-            return RefreshAudioCoreAsync(force: true);
+            return RefreshAfterDeviceAsync();
         }
         try
         {
@@ -628,10 +634,11 @@ public partial class TaskbarFullPanelWindow
             if (!Latest()) return;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_interactionLifetime.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(4));
-            bool Current() => Latest() && !timeout.IsCancellationRequested && output == _audioMonitor.DefaultOutputVersion;
+            bool Current() => Latest() && !timeout.IsCancellationRequested &&
+                (delay == TimeSpan.Zero || output == _audioMonitor.DefaultOutputVersion);
             if (Current()) ShowAudioFeedback("Panel.Feedback.DeviceSwitching");
             var accepted = Current() && await _outputCommandQueue.RunAsync(async () =>
-                await _audioInteractionService.SwitchOutputIfNeededAsync(device, output, initialId, Current) is not null,
+                await _audioInteractionService.SwitchOutputIfNeededAsync(device, output, initialId, Current, timeout.Token) is not null,
                 Current, timeout.Token).WaitAsync(timeout.Token);
             if (!Latest()) return;
             if (!accepted)
@@ -661,14 +668,14 @@ public partial class TaskbarFullPanelWindow
             var confirmed = PanelAudioConfirmationPolicy.DeviceConfirmed(device.Id, devices);
             ShowAudioFeedback(confirmed ? "Panel.Feedback.DeviceSwitched" : "Panel.Feedback.DeviceFailed", error: !confirmed);
             // A separate mixer timeout must not turn a confirmed switch into a device error.
-            if (Latest()) await RefreshAudioCoreAsync(force: true);
+            if (Latest()) await RefreshAfterDeviceAsync();
         }
         catch (OperationCanceledException)
         {
             if (!_isClosing && version == _deviceApplyVersion)
             {
                 ShowAudioFeedback("Panel.Feedback.DeviceFailed", error: true);
-                await RefreshAudioCoreAsync(force: true);
+                await RefreshAfterDeviceAsync();
             }
         }
         catch (Exception exception)
@@ -676,7 +683,7 @@ public partial class TaskbarFullPanelWindow
             if (!_isClosing && version == _deviceApplyVersion)
             {
                 ShowAudioFeedback("Panel.Feedback.DeviceFailed", error: true);
-                await RefreshAudioCoreAsync(force: true);
+                await RefreshAfterDeviceAsync();
             }
             Debug.WriteLine($"[TaskbarFullPanelWindow] Output-device change failed: {exception}");
         }
@@ -838,7 +845,7 @@ public partial class TaskbarFullPanelWindow
                 return;
             if (FindName("AudioFeedbackText") is TextBlock feedback && ResolvePanelMotion().UseTransitions)
             {
-                feedback.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(180)));
+                feedback.BeginAnimation(OpacityProperty, DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(0, TimeSpan.FromMilliseconds(180))));
                 await Task.Delay(180, _interactionLifetime.Token);
             }
             if (!_isClosing && !Dispatcher.HasShutdownStarted && version == _feedbackVersion)
@@ -907,7 +914,7 @@ public partial class TaskbarFullPanelWindow
             return;
         }
 
-        if (DeviceCombo.IsDropDownOpen || !CantileverDockHost.IsEnabled)
+        if (_audioDockOpen || DeviceCombo.IsDropDownOpen || !CantileverDockHost.IsEnabled)
             return;
         var action = PlaybackKeyboardRouting.Resolve(
             (Keyboard.FocusedElement ?? e.OriginalSource) as DependencyObject, e.Key, Keyboard.Modifiers, e.IsRepeat);

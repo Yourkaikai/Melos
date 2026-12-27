@@ -215,9 +215,39 @@ public sealed class TaskbarPlacementRecoveryTests
         Assert.AreEqual(IntPtr.Zero, GetParent(child.Handle));
         other.Dispose();
         Assert.IsTrue(Place(1400));
-        Assert.IsTrue(TaskbarDockService.TryPositionWithoutNeighbor(binding, default, false, neighbor, 5));
+        Assert.IsFalse(TaskbarDockService.TryPositionWithoutNeighbor(binding, default, false, neighbor, 5),
+            "A destroyed anchor cannot prove a hidden popup was reordered.");
         tray.Dispose();
         Assert.IsFalse(Place(1400));
+    }
+
+    [STATestMethod]
+    public void Bug1140_DeniedNeighborRespectsBothTrayBandsBeforeReveal()
+    {
+        using var tray = TestTrayDocking.VisibleTray("Independent tray");
+        using var child = HiddenSource("Capsule", 150, 28);
+        using var other = HiddenSource("Other popup", 100, 30);
+        Assert.IsTrue(new TestDock().DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        const uint flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+        foreach (bool top in new[] { true, false })
+        {
+            Assert.IsTrue(SetWindowPos(child.Handle, top ? -2 : -1, 0, 0, 0, 0, flags));
+            Assert.IsTrue(SetWindowPos(tray.Handle, top ? -1 : -2, 0, 0, 0, 0, flags));
+            // Keep the foreign Z chain deterministic. Real always-on-top processes can insert
+            // windows above the tray even during SetWindowPos. Apply the selected band to a real HWND.
+            if (top)
+            {
+                Assert.IsTrue(GetWindowRect(tray.Handle, out var bounds));
+                Assert.IsTrue(TaskbarDockService.AlignPastClearWindows(other.Handle, tray.Handle, true,
+                    _ => 0, _ => true, h => TaskbarDockService.IsClearOfTray(h, bounds),
+                    after => SetWindowPos(child.Handle, (int)after, 0, 0, 0, 0, flags) ? 0 : 5));
+            }
+            else
+                Assert.IsTrue(TaskbarDockService.TryPositionWithoutNeighbor(binding, default, false, other.Handle, 5));
+            Assert.AreEqual(top, (GetWindowLong(child.Handle, GWL_EXSTYLE) & 8) != 0);
+            Assert.IsFalse(IsWindowVisible(child.Handle));
+        }
     }
 
     [STATestMethod]

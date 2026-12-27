@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Utils;
 using System.Windows;
 using System.Windows.Controls;
@@ -125,13 +126,13 @@ public partial class UpdateTurntable : UserControl
         }
         else if (_onRecord != onRecord)
         {
-            var travel = new DoubleAnimation(previousAngle - angle, 0,
+            var travel = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(previousAngle - angle, 0,
                 TimeSpan.FromSeconds(onRecord ? .42 : .64))
             {
                 IsAdditive = true,
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
                 FillBehavior = FillBehavior.Stop
-            };
+            });
             ArmRotation.BeginAnimation(RotateTransform.AngleProperty, travel);
         }
         _onRecord = onRecord;
@@ -142,12 +143,12 @@ public partial class UpdateTurntable : UserControl
             double from = LabelRotation.Angle;
             const double duration = .56;
             LabelRotation.Angle = from + _speed * duration / 2;
-            LabelRotation.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation
+            LabelRotation.BeginAnimation(RotateTransform.AngleProperty, DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
             {
                 From = from, To = LabelRotation.Angle, Duration = TimeSpan.FromSeconds(duration),
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop
-            });
+            }));
             _speed = 0;
         }
         _stopped = stopped;

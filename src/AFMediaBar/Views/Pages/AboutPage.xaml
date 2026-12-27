@@ -137,7 +137,7 @@
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock
                                     FontSize="22"
-                                    FontWeight="SemiBold"
+                                    FontWeight="{DynamicResource AppTextStrongFontWeight}"
                                     Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                     Text="{Binding ViewModel.ProductName}" />
                                 <TextBlock
@@ -210,7 +210,7 @@
                                                     <Setter Property="MouseOverBorderBrush" Value="Transparent" />
                                                     <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
                                                     <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
-                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                    <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding ViewModel.PrimaryAction}" Value="{x:Static updates:UpdatePrimaryAction.InstallAndRestart}">
                                                     <Setter Property="Background" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
@@ -220,7 +220,7 @@
                                                     <Setter Property="MouseOverBorderBrush" Value="Transparent" />
                                                     <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
                                                     <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
-                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                    <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding ViewModel.PrimaryAction}" Value="{x:Static updates:UpdatePrimaryAction.OpenInstallWizard}">
                                                     <Setter Property="Background" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
@@ -230,7 +230,7 @@
                                                     <Setter Property="MouseOverBorderBrush" Value="Transparent" />
                                                     <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
                                                     <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
-                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                    <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -265,6 +265,16 @@
                                 </ui:Button>
                             </StackPanel>
                         </components:SettingsRow>
+                        <components:SettingsRow
+                            Description="{Binding ViewModel.InstallFolderHint}"
+                            Icon="{ui:SymbolIcon Folder24}"
+                            Title="{DynamicResource Loc.Update.Install.Folder}"
+                            Visibility="{Binding ViewModel.ShowInstallFolder, Converter={StaticResource AfBooleanToVisibilityConverter}}">
+                            <ui:Button
+                                Command="{Binding ViewModel.ChooseInstallFolderCommand}"
+                                Content="{DynamicResource Loc.Update.Action.ChooseFolder}"
+                                Style="{StaticResource AfSettingsButtonStyle}" />
+                        </components:SettingsRow>
                         <ProgressBar
                             Margin="0,2,0,6"
                             Height="8"
@@ -286,7 +296,7 @@
                             <StackPanel>
                                 <TextBlock
                                     FontSize="12.5"
-                                    FontWeight="SemiBold"
+                                    FontWeight="{DynamicResource AppTextStrongFontWeight}"
                                     Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                     Text="{Binding ViewModel.UpdateHighlightsHeader}"
                                     TextWrapping="Wrap" />

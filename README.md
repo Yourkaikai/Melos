@@ -140,6 +140,7 @@ Get-FileHash .\Melos-Setup-V2.0.22.exe -Algorithm SHA256
 | **Spotify** | Windows SMTC | 若有「使用媒体键时显示桌面叠加层」，请在「设置 → 显示」中开启。红心仅限桌面端，需在 Melos「媒体与通知 → Spotify Connect」授权 Premium 账号并「绑定本机」。 | ✅ | ✅ | ✅ | 在线逐字 |
 | **YouTube Music（PWA / 桌面端）** | Windows SMTC（一等音乐源） | 自动识别并清洗 `- YouTube` / `Official MV` / `- Topic` 后缀精准匹配歌词，支持红心与手动选源。 | ✅ | ✅ | ✅ | 在线逐字 |
 | **洛雪音乐（LX Music）** | SMTC / 官方 OpenAPI | 安装版原生 SMTC；绿色版或同步原生歌词请在「设置 → 开放 API」开启本地服务（默认端口 `23330`）后重连。 | ✅ | ✅ | ✅ | 洛雪 / 在线逐字 |
+| **MyPlayerGO** | Windows 媒体会话 | 选择播放音乐。只有视频或没有可用曲目信息时不会自动匹配歌词。 | 视会话而定 | 视会话而定 | 视会话而定 | 在线匹配 |
 | **AIMP** | 官方 Remote SDK 原生直连 | **无需插件**，直接播放本地音乐即可读取歌名、进度、拖动与切歌（适配官方 5.40 SDK）。 | ✅ | ✅ | ✅ | 在线匹配 |
 | **AnyListen / MusicBee / 椒盐** | Windows SMTC / 插件 SMTC | 保持播放器 SMTC / 媒体键集成开启（MusicBee 需装 `mb_MediaControl` 插件），自动清理文件名后缀匹配歌词。 | ✅ | ✅ | ✅ | 在线匹配 |
 

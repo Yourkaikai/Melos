@@ -127,6 +127,11 @@ internal sealed record CapsuleLyricCues(CapsuleLyricCue[] Groups, bool Timed)
         return true;
     }
 
+    // Timing comes from the provider. UTF-16 ranges must address the text actually
+    // shaped by WPF, after whitespace and language selection but before the preview.
+    internal static CapsuleLyricCues ForDisplay(LyricLine line, string primary) =>
+        From(line.Text == primary ? line : new LyricLine(line.Start, line.End, primary) { Words = line.Words });
+
     internal static CapsuleLyricCues From(LyricLine line)
     {
         var words = MatchWords(line);
@@ -277,9 +282,22 @@ internal sealed record CapsuleLyricCues(CapsuleLyricCue[] Groups, bool Timed)
             if (!double.IsFinite(word.Start) || !double.IsFinite(word.End) || word.End <= word.Start ||
                 string.IsNullOrWhiteSpace(word.Text)) continue;
             var trimmed = word.Text.AsSpan().Trim();
-            int rel = lineSpan[cursor..].IndexOf(trimmed, StringComparison.Ordinal);
+            int rel = word.TextStart is int known && known >= cursor && known <= lineSpan.Length - trimmed.Length &&
+                lineSpan.Slice(known, trimmed.Length).SequenceEqual(trimmed)
+                ? known - cursor : lineSpan[cursor..].IndexOf(trimmed, StringComparison.Ordinal);
             if (rel < 0) continue;
             int start = cursor + rel;
+            if (word.TextStart is null && rel > 0 && char.IsAsciiLetterOrDigit(trimmed[0]) && char.IsAsciiLetterOrDigit(lineSpan[start - 1]))
+            {
+                int whole = start;
+                while (whole > 0 && char.IsAsciiLetterOrDigit(lineSpan[whole - 1]))
+                {
+                    int next = lineSpan[(whole + 1)..].IndexOf(trimmed, StringComparison.Ordinal);
+                    if (next < 0) break;
+                    whole += next + 1;
+                }
+                start = whole;
+            }
             cursor = start + trimmed.Length;
             result.Add((start, cursor, word));
         }

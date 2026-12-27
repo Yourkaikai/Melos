@@ -168,11 +168,11 @@ public partial class TaskbarFullPanelWindow
             double current = layer.Opacity;
             layer.BeginAnimation(OpacityProperty, null);
             layer.Opacity = current;
-            var animation = new DoubleAnimation(current, 0, duration)
+            var animation = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(current, 0, duration)
             {
                 FillBehavior = FillBehavior.Stop,
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
+            });
             animation.Completed += (_, _) =>
             {
                 if (_trackTransitionsDisposed || version != _trackPresentationVersion) return;

@@ -34,11 +34,10 @@ public sealed partial class UpdatePackageRecoveryTests
             product = "melos", version = "91.0",
             packages = new[] { new { url = "https://github.com/example/project/releases/download/V91/setup.exe", sha256 = Digest } }
         }));
-        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         var previousSettings = SettingsManager.Current.Update;
         try
         {
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, manifest);
+            var testEndpoint = manifest;
             int calls = 0;
             using var client = new HttpClient(new Handler(async token =>
             {
@@ -48,7 +47,7 @@ public sealed partial class UpdatePackageRecoveryTests
             }));
             var store = new UpdatePackageStore(_directory);
             using var mutex = new InstallCoordinatorMutex();
-            using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store, client,
+            using var service = new UpdateService(new UpdateManifestClient(() => testEndpoint), new UpdatePackageDownloader(store, client,
                 TimeSpan.FromSeconds(2)), store, new TestInstallation(_directory), mutex);
             var check = service.CheckAsync(manual: true);
             PumpUntil(() => check.IsCompleted);
@@ -77,7 +76,6 @@ public sealed partial class UpdatePackageRecoveryTests
         finally
         {
             SettingsManager.Current.Update = previousSettings;
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
         }
     }
 
@@ -91,11 +89,10 @@ public sealed partial class UpdatePackageRecoveryTests
             packages = new[] { new { url = "https://github.com/example/repo/releases/download/V91/setup.exe", sha256 = Digest } },
             accelerators = new[] { "https://bad.example/", "https://good.example/" }
         }));
-        var previous = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         var saved = SettingsManager.Current.Update;
         try
         {
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, path);
+            var testEndpoint = path;
             SettingsManager.Current.Update = saved with { LastVerifiedDownloadHost = "bad.example" };
             var store = new UpdatePackageStore(_directory);
             using var mutex = new InstallCoordinatorMutex();
@@ -106,7 +103,7 @@ public sealed partial class UpdatePackageRecoveryTests
                 attempts.Add(host);
                 return new HttpResponseMessage { Content = new ByteArrayContent(host == "good.example" ? Package : [0, 0, 0]) };
             }));
-            using var service = new UpdateService(new UpdateManifestClient(),
+            using var service = new UpdateService(new UpdateManifestClient(() => testEndpoint),
                 new UpdatePackageDownloader(store, client, TimeSpan.FromSeconds(2), () => true),
                 store, new TestInstallation(_directory), mutex);
             var check = service.CheckAsync(true);
@@ -127,7 +124,6 @@ public sealed partial class UpdatePackageRecoveryTests
         finally
         {
             SettingsManager.Current.Update = saved;
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previous);
         }
     }
 
@@ -141,11 +137,10 @@ public sealed partial class UpdatePackageRecoveryTests
     public void RetryAfterAllSourcesFailedDownloadsAgainAndCanRecoverACorruptReadyFile()
     {
         var manifestPath = WriteManifest();
-        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         var previousSettings = SettingsManager.Current.Update;
         try
         {
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, manifestPath);
+            var testEndpoint = manifestPath;
             var attempts = 0;
             using var client = new HttpClient(new Handler(_ =>
                 Interlocked.Increment(ref attempts) == 1
@@ -153,7 +148,7 @@ public sealed partial class UpdatePackageRecoveryTests
                     : Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(Package) })));
             var store = new UpdatePackageStore(_directory);
             using var mutex = new InstallCoordinatorMutex();
-            using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store, client,
+            using var service = new UpdateService(new UpdateManifestClient(() => testEndpoint), new UpdatePackageDownloader(store, client,
                 TimeSpan.FromSeconds(2)), store, new TestInstallation(_directory), mutex);
             var check = service.CheckAsync(manual: true);
             PumpUntil(() => check.IsCompleted);
@@ -194,7 +189,7 @@ public sealed partial class UpdatePackageRecoveryTests
             Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);
             Assert.IsNotNull(service.CurrentState.FailureReason);
             Assert.IsTrue(store.ReadPendingRecord()!.InstallAttempted);
-            using var next = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store),
+            using var next = new UpdateService(new UpdateManifestClient(() => testEndpoint), new UpdatePackageDownloader(store),
                 store, new TestInstallation(_directory), mutex);
             Assert.IsFalse(next.TryLaunchPendingInstallOnStartupAsync().GetAwaiter().GetResult());
             Assert.AreEqual(UpdatePhase.Idle, next.CurrentState.Phase);
@@ -202,7 +197,6 @@ public sealed partial class UpdatePackageRecoveryTests
         finally
         {
             SettingsManager.Current.Update = previousSettings;
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
         }
     }
 
@@ -283,24 +277,23 @@ public sealed partial class UpdatePackageRecoveryTests
     [STATestMethod]
     public void Bug613_BadResponseEndsCheckingAndAllowsManualRetry()
     {
-        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         var previousSettings = SettingsManager.Current.Update;
         try
         {
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, "http://127.0.0.1/latest.json");
+            var testEndpoint = "http://127.0.0.1/latest.json";
             var content = new StringContent("no manifest");
             content.Headers.ContentType!.CharSet = "bad-gateway-char-set";
             using var http = new HttpClient(new Handler(_ => Task.FromResult(
                 new HttpResponseMessage(HttpStatusCode.OK) { Content = content })));
             var store = new UpdatePackageStore(_directory);
             using var mutex = new InstallCoordinatorMutex();
-            using var service = new UpdateService(new UpdateManifestClient(http), new UpdatePackageDownloader(store),
+            using var service = new UpdateService(new UpdateManifestClient(() => testEndpoint, http), new UpdatePackageDownloader(store),
                 store, new TestInstallation(_directory), mutex);
             var check = service.CheckAsync(manual: true);
             PumpUntil(() => check.IsCompleted);
             check.GetAwaiter().GetResult();
             Assert.AreEqual(UpdatePhase.Failed, service.CurrentState.Phase);
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, WriteManifest());
+            testEndpoint = WriteManifest();
             check = service.CheckAsync(manual: true);
             PumpUntil(() => check.IsCompleted);
             check.GetAwaiter().GetResult();
@@ -309,7 +302,6 @@ public sealed partial class UpdatePackageRecoveryTests
         finally
         {
             SettingsManager.Current.Update = previousSettings;
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
         }
     }
 
@@ -333,11 +325,10 @@ public sealed partial class UpdatePackageRecoveryTests
     {
         var store = new UpdatePackageStore(_directory);
         var pending = CreatePending(store);
-        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         var previousSettings = SettingsManager.Current.Update;
         try
         {
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, WriteManifest());
+            var testEndpoint = WriteManifest();
             SettingsManager.Current.Update = UpdateSettings.Default with { AutoCheckEnabled = false };
             var requests = 0;
             using var client = new HttpClient(new Handler(_ =>
@@ -346,7 +337,7 @@ public sealed partial class UpdatePackageRecoveryTests
                 return Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(Package) });
             }));
             using var mutex = new InstallCoordinatorMutex();
-            using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store, client,
+            using var service = new UpdateService(new UpdateManifestClient(() => testEndpoint), new UpdatePackageDownloader(store, client,
                 TimeSpan.FromSeconds(2)), store, new TestInstallation(_directory), mutex);
 
             if (failure == "recheck")
@@ -369,7 +360,7 @@ public sealed partial class UpdatePackageRecoveryTests
                 // A retained attempt is not a usable file. Starting again before the
                 // redownload must neither offer it as Ready nor try to run it.
                 var reopened = new UpdatePackageStore(_directory);
-                using var restart = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(reopened),
+                using var restart = new UpdateService(new UpdateManifestClient(() => testEndpoint), new UpdatePackageDownloader(reopened),
                     reopened, new TestInstallation(_directory), mutex);
                 Assert.IsFalse(restart.TryLaunchPendingInstallOnStartupAsync().GetAwaiter().GetResult());
                 restart.Start();
@@ -389,20 +380,18 @@ public sealed partial class UpdatePackageRecoveryTests
         finally
         {
             SettingsManager.Current.Update = previousSettings;
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
         }
     }
 
     [STATestMethod]
     public void DelayedStartCannotDeleteAManualDownloadAtCommit_Bug123()
     {
-        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         var previousSettings = SettingsManager.Current.Update;
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, WriteManifest());
+            var testEndpoint = WriteManifest();
             SettingsManager.Current.Update = UpdateSettings.Default with { AutoCheckEnabled = false };
             using var client = new HttpClient(new Handler(_ => Task.FromResult(new HttpResponseMessage
             {
@@ -410,7 +399,7 @@ public sealed partial class UpdatePackageRecoveryTests
             })));
             var store = new UpdatePackageStore(_directory);
             using var mutex = new InstallCoordinatorMutex();
-            using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store, client,
+            using var service = new UpdateService(new UpdateManifestClient(() => testEndpoint), new UpdatePackageDownloader(store, client,
                 TimeSpan.FromSeconds(2)), store, new TestInstallation(_directory), mutex);
             var check = service.CheckAsync(manual: true);
             PumpUntil(() => check.IsCompleted);
@@ -432,7 +421,7 @@ public sealed partial class UpdatePackageRecoveryTests
             Assert.IsTrue(File.Exists(leftover));
 
             service.Dispose();
-            using var next = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store),
+            using var next = new UpdateService(new UpdateManifestClient(() => testEndpoint), new UpdatePackageDownloader(store),
                 store, new TestInstallation(_directory), mutex);
             next.Start();
             Assert.IsFalse(File.Exists(leftover));
@@ -443,7 +432,6 @@ public sealed partial class UpdatePackageRecoveryTests
         {
             resume.TrySetResult();
             SettingsManager.Current.Update = previousSettings;
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
         }
     }
 
@@ -474,10 +462,9 @@ public sealed partial class UpdatePackageRecoveryTests
     public void Bug248_ManualCheckDuringLockedStartupWaitsAndNeverInstallsWhenTheProfileUnlocks(bool skipped)
     {
         var previous = SettingsManager.Current.Clone();
-        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         try
         {
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, WriteManifest());
+            var testEndpoint = WriteManifest();
             var store = new UpdatePackageStore(_directory);
             store.WritePendingRecord(CreatePending(store) with { InstallAttempted = false });
             using var prefs = new AFMediaBar.Classes.Services.SettingsPersistenceService(Path.Combine(_directory, "profile"));
@@ -489,7 +476,7 @@ public sealed partial class UpdatePackageRecoveryTests
             }));
 
             using var mutex = new InstallCoordinatorMutex();
-            using var updates = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store),
+            using var updates = new UpdateService(new UpdateManifestClient(() => testEndpoint), new UpdatePackageDownloader(store),
                 store, new TestInstallation(_directory), mutex, prefs);
             using (File.Open(prefs.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
             {
@@ -521,7 +508,6 @@ public sealed partial class UpdatePackageRecoveryTests
         finally
         {
             SettingsManager.Replace(previous, SettingsResetScope.All);
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
         }
     }
 

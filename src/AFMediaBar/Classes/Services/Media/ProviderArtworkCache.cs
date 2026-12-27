@@ -18,6 +18,32 @@ internal sealed class ProviderArtworkCache(TimeProvider? timeProvider = null)
     private readonly object _gate = new();
     private readonly Dictionary<string, long> _pending = new(StringComparer.Ordinal);
     private long _generation;
+    private readonly Dictionary<string, CancellationTokenSource> _loads = new(StringComparer.Ordinal);
+    private string? _selected;
+
+    internal ImageSource? Select(string key)
+    {
+        lock (_gate)
+        {
+            if (_selected is not null && _selected != key && _loads.TryGetValue(_selected, out var previous))
+                _ = previous.CancelAsync();
+            _selected = key;
+            return Get(key);
+        }
+    }
+
+    internal bool TryBeginLoad(string key, CancellationToken parent, out CancellationToken token)
+    {
+        lock (_gate)
+        {
+            token = default;
+            if (key != _selected || parent.IsCancellationRequested || !TryBeginLoad(key)) return false;
+            var lookup = CancellationTokenSource.CreateLinkedTokenSource(parent);
+            token = lookup.Token;
+            _loads.Add(key, lookup);
+            return true;
+        }
+    }
     private LruCache<string, Entry>? _entries;
 
     internal int Count
@@ -65,7 +91,10 @@ internal sealed class ProviderArtworkCache(TimeProvider? timeProvider = null)
     internal void EndLoad(string key)
     {
         lock (_gate)
+        {
             _pending.Remove(key);
+            if (_loads.Remove(key, out var lookup)) lookup.Dispose();
+        }
     }
 
     internal void Clear()
@@ -73,6 +102,8 @@ internal sealed class ProviderArtworkCache(TimeProvider? timeProvider = null)
         lock (_gate)
         {
             _generation++;
+            _selected = null;
+            foreach (var lookup in _loads.Values) _ = lookup.CancelAsync();
             _entries = null;
         }
     }

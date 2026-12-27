@@ -50,6 +50,14 @@ $filter = @{
 $installed = Join-Path $env:LOCALAPPDATA 'Programs\AFMediaBar\AFMediaBar.exe'
 $versionPattern = 'V?[0-9]{1,5}(?:\.[0-9]{1,5}){1,3}(?:-test\.[0-9]{1,5})?'
 $startPattern = '^===== 启动 / session start: Melos (' + $versionPattern + ') \((?:Debug|Release)\) =====$'
+foreach ($hive in @('HKCU:', 'HKLM:')) {
+    $key = "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C1B9E4C-5B2A-4E7E-9F1D-3A6C2E8B45D1}_is1"
+    $location = Get-ItemPropertyValue -LiteralPath $key -Name InstallLocation -ErrorAction SilentlyContinue
+    if ($location -match '^[a-zA-Z]:[\\/]') {
+        $candidate = Join-Path $location 'AFMediaBar.exe'
+        if ([IO.File]::Exists($candidate)) { $installed = $candidate; break }
+    }
+}
 $version = '未知'
 if (Test-Path -LiteralPath $installed) {
     $product = (Get-Item -LiteralPath $installed -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
@@ -98,14 +106,14 @@ function Read-MelosLogEvidence([string] $logPath, [string] $label) {
                     } elseif ($tag -eq 'Watchdog' -and $body -match 'UI thread (unresponsive \(|recovered after )(\d{1,9}) ms') {
                         $state = if ($Matches[1].StartsWith('recovered')) { '界面已恢复' } else { '界面疑似无响应' }
                         $delay = $Matches[2]
-                        $phase = if ($body -match 'lastPanel=(ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned), ageMs=(\d{1,6})\b') {
+                        $phase = if ($body -match 'lastPanel=(ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|ProbePreparedIndependent|ProbePreparedChild|PreparedHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned), ageMs=(\d{1,6})\b') {
                             '  {0} 距记录 {1} ms' -f $Matches[1], $Matches[2]
                         } else { '' }
-                        $scope = if ($body -cmatch ', operation=((?:Capsule\.(?:DropDpi|Move|StartFocus)|Focus\.(?:Capture|Launch|Open)|Media\.(?:PlaybackInfo|Timeline)|Panel\.(?:Activate|Audio|Cleanup|Close|ClosePreview|Closing|Create|Diagnostics|Entrance|Favorite|FirstFrame|IdlePrune|Layout|Position|Prepare|ResumeMotion|Show)|Taskbar\.(?:Decoration|LyricHighlight|Marquee|Pointer|Preview|PreviewShow|Region|Spectrum|Surface)|Tray\.Icon))(?:, lastPanel=|\))') {
+                        $scope = if ($body -cmatch ', operation=((?:Capsule\.(?:DropDpi|Move|StartFocus)|Focus\.(?:Capture|Launch|Open)|Media\.(?:PlaybackInfo|Timeline)|Panel\.(?:Activate|Audio|Cleanup|Close|ClosePreview|Closing|Create|Template|Settings|Snapshot|Diagnostics|Entrance|Favorite|FirstFrame|IdlePrune|Layout|Position|Prepare|ResumeMotion|Show)|Taskbar\.(?:Decoration|LyricHighlight|Marquee|Pointer|Preview|PreviewShow|Region|Spectrum|Surface)|Tray\.Icon))(?:, lastPanel=|\))') {
                             '  operation=' + $Matches[1]
                         } else { '' }
                         $delays.Add(('{0}  {1}  {2} ms{3}{4}' -f $stamp, $state, $delay, $phase, $scope))
-                    } elseif ($tag -eq 'PanelOpen' -and $body -match '^(blocked|slow) waitMs=(\d{1,9})\b') {
+                    } elseif ($tag -eq 'PanelOpen' -and $body -match '^(blocked|slow|prepared host rejected) waitMs=(\d{1,9})\b') {
                         $delays.Add(('{0}  面板 {1}  等待 {2} ms' -f $stamp, $Matches[1], $Matches[2]))
                     } elseif ($tag -eq 'Prune' -and $level -eq 'INF') {
                         $samples = @([regex]::Matches($body, 'WorkSet (\d{1,9}(?:[.,]\d{1,3})?) MB / Private (\d{1,9}(?:[.,]\d{1,3})?) MB / GC \d{1,9}(?:[.,]\d{1,3})? MB / 句柄 handles (\d{1,9}) / 线程 threads (\d{1,9})') |

@@ -126,8 +126,8 @@ internal static class StartupCrashLogWriter
         var sb = new StringBuilder(1024);
         sb.AppendLine("========================================================================");
         sb.AppendLine($"[CRASH] Source={source} | IsTerminating={isTerminating}");
-        sb.AppendLine($"TimestampUtc:   {utcNow:yyyy-MM-ddTHH:mm:ss.fffZ}");
-        sb.AppendLine($"TimestampLocal: {localNow:yyyy-MM-dd HH:mm:ss.fff zzz}");
+        sb.AppendLine(FormattableString.Invariant($"TimestampUtc:   {utcNow:yyyy-MM-ddTHH:mm:ss.fffZ}"));
+        sb.AppendLine(FormattableString.Invariant($"TimestampLocal: {localNow:yyyy-MM-dd HH:mm:ss.fff zzz}"));
         sb.AppendLine($"MelosVersion:   {displayVersion} ({numericVersion})");
         sb.AppendLine($"OSVersion:      {Environment.OSVersion.VersionString} (Build {Environment.OSVersion.Version})");
         sb.AppendLine($"OSDescription:  {RuntimeInformation.OSDescription} (OS64Bit={Environment.Is64BitOperatingSystem}, Process64Bit={Environment.Is64BitProcess})");
@@ -138,11 +138,11 @@ internal static class StartupCrashLogWriter
         if (exception is not null)
         {
             sb.AppendLine($"ExceptionType:  {exception.GetType().FullName}");
-            sb.AppendLine($"Message:        {exception.Message}");
+            sb.AppendLine($"Message:        {AppLogService.SafeDescription(exception, true)}");
             sb.AppendLine($"HResult:        0x{exception.HResult:X8} ({exception.HResult})");
             AppendInnerExceptions(sb, exception);
             sb.AppendLine("StackTrace:");
-            sb.AppendLine(exception.ToString());
+            sb.AppendLine(AppLogService.SafeDescription(exception));
         }
         else
         {
@@ -150,7 +150,7 @@ internal static class StartupCrashLogWriter
         }
 
         sb.AppendLine();
-        return sb.ToString();
+        return AppLogService.Sanitize(sb.ToString());
     }
 
     /// <summary>
@@ -223,7 +223,7 @@ internal static class StartupCrashLogWriter
                     stream.Flush(flushToDisk: true);
                 }
 
-                if (isProductionCall && exception is not null)
+                if (isProductionCall && isTerminating && exception is not null)
                 {
                     _lastProductionException = exception;
                 }
@@ -255,7 +255,9 @@ internal static class StartupCrashLogWriter
 
     private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {
-        WriteCrashReport("TaskScheduler.UnobservedTaskException", e.Exception, isTerminating: false);
+        ThreadPool.QueueUserWorkItem(static error =>
+            WriteCrashReport("TaskScheduler.UnobservedTaskException", error, isTerminating: false),
+            e.Exception, preferLocal: false);
     }
 
     private static void AppendInnerExceptions(StringBuilder sb, Exception root)
@@ -269,7 +271,7 @@ internal static class StartupCrashLogWriter
         {
             var (inner, depth) = queue.Dequeue();
             index++;
-            sb.AppendLine($"InnerException[{index}] (Depth={depth}): {inner.GetType().FullName} | HResult=0x{inner.HResult:X8} | Message={inner.Message}");
+            sb.AppendLine($"InnerException[{index}] (Depth={depth}): {inner.GetType().FullName} | HResult=0x{inner.HResult:X8} | Message={AppLogService.SafeDescription(inner, true)}");
             if (depth < MaxInnerExceptionDepth)
             {
                 EnqueueChildren(inner, depth + 1, visited, queue);

@@ -56,6 +56,7 @@ public static class SpectrumAutoGainPolicy
     /// bass kicks do not make it twitch.
     /// </summary>
     public const float PeakHoldDecayPerFrame = 0.92f;
+    private const double ReferenceFrameRate = 20;
 
     /// <summary>
     /// 更新峰值保持：响帧立即抬升（新峰值直达），静帧按衰减系数缓慢回落。
@@ -63,13 +64,13 @@ public static class SpectrumAutoGainPolicy
     /// frame lets it decay slowly by the coefficient.
     /// </summary>
     public static float NextPeakHold(float framePeak, float previousPeakHold) =>
-        NextPeakHold(framePeak, previousPeakHold, 1d / 60);
+        NextPeakHold(framePeak, previousPeakHold, 1d / ReferenceFrameRate);
 
     internal static float NextPeakHold(float framePeak, float previousPeakHold, double elapsedSeconds)
     {
         var peak = float.IsFinite(framePeak) ? Math.Max(0, framePeak) : 0;
         if (!float.IsFinite(previousPeakHold) || peak >= previousPeakHold) return peak;
-        return Math.Max(peak, previousPeakHold * (float)Math.Pow(PeakHoldDecayPerFrame, Math.Max(0, elapsedSeconds) * 60));
+        return Math.Max(peak, previousPeakHold * (float)Math.Pow(PeakHoldDecayPerFrame, double.IsFinite(elapsedSeconds) ? Math.Max(0, elapsedSeconds) * ReferenceFrameRate : 0));
     }
 
     /// <summary>

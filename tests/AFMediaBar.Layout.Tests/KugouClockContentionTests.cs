@@ -14,6 +14,30 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class KugouClockContentionTests
 {
     [TestMethod]
+    public async Task Bug936_HiddenClockScanDoesNotQueueBehindAStalledNativeCall()
+    {
+        using var gate = new SemaphoreSlim(1, 1);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var read = PlayerWindowAccess.ReadBoundedAsync<int?>(gate, _ =>
+        {
+            started.TrySetResult();
+            return release.Task;
+        }, default, TimeSpan.FromMilliseconds(350), waitForAccess: false, busyResult: -1);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.IsNull(await read);
+            var busy = PlayerWindowAccess.ReadBoundedAsync<int?>(gate, _ => Task.FromResult<int?>(42),
+                default, TimeSpan.FromSeconds(2), waitForAccess: false, busyResult: -1);
+            Assert.IsTrue(busy.IsCompletedSuccessfully);
+            Assert.AreEqual(-1, await busy);
+        }
+        finally { release.TrySetResult(1); }
+        Assert.IsTrue(await gate.WaitAsync(TimeSpan.FromSeconds(3)));
+        gate.Release();
+    }
+    [TestMethod]
     public void Bug534_WholeSecondsPreserveFractionAndNoLongerCrossLyricBoundariesBackwards()
     {
         var start = DateTimeOffset.UnixEpoch;
@@ -78,7 +102,7 @@ public sealed class KugouClockContentionTests
         try
         {
             Assert.IsTrue((await KugouClientControls.TryReadAsync(track, context.Token)).IsBusy);
-            await (Task)poll.Invoke(service, [track])!;
+            await (Task)poll.Invoke(service, [track, CancellationToken.None])!;
             Assert.AreSame(state, Field("_kugouState").GetValue(service));
             Assert.AreEqual(1, (int)Field("_kugouNullReads").GetValue(service)!);
             Assert.AreEqual(time, (DateTimeOffset)Field("_kugouReadAt").GetValue(service)!);
@@ -87,7 +111,7 @@ public sealed class KugouClockContentionTests
             // No title and an unconnected catalog yield an actual missing read, even with the gate held.
             var missing = track with { Title = "" };
             displayed.SetValue(service, missing);
-            await (Task)poll.Invoke(service, [missing])!;
+            await (Task)poll.Invoke(service, [missing, CancellationToken.None])!;
             Assert.AreSame(state, Field("_kugouState").GetValue(service));
             Assert.AreEqual(2, (int)Field("_kugouNullReads").GetValue(service)!);
             Assert.AreNotEqual(time, (DateTimeOffset)Field("_kugouReadAt").GetValue(service)!);

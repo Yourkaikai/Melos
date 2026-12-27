@@ -379,7 +379,7 @@
                                         AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}" ToolTip="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}">
                                         <TextBlock x:Name="PreviewTrackTitle" VerticalAlignment="Center" MinWidth="52" FontFamily="{DynamicResource AppPlayerTextFontFamily}"
                                                    TextAlignment="{Binding ViewModel.PreviewTextAlignment}" FontSize="{Binding ViewModel.PreviewTitleSize}"
-                                                   FontWeight="SemiBold" Foreground="{DynamicResource AfSettingsSelectedTextBrush}"
+                                                   FontWeight="{DynamicResource AppTextStrongFontWeight}" Foreground="{DynamicResource AfSettingsSelectedTextBrush}"
                                                    Text="{DynamicResource Loc.Settings.Preview.Track}" TextTrimming="CharacterEllipsis" />
                                     </Button>
                                     <Button x:Name="VerticalTrackPart" Grid.Row="1" Grid.ColumnSpan="3" Visibility="Collapsed"
@@ -387,7 +387,7 @@
                                             Margin="4,0,4,15" Height="59" AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}"
                                             ToolTip="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}">
                                         <StackPanel VerticalAlignment="Center" Margin="2,0" TextElement.FontFamily="{DynamicResource AppPlayerTextFontFamily}">
-                                            <TextBlock x:Name="VerticalTrackTitle" TextAlignment="Center" FontWeight="SemiBold"
+                                            <TextBlock x:Name="VerticalTrackTitle" TextAlignment="Center" FontWeight="{DynamicResource AppTextStrongFontWeight}"
                                                        TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="19"
                                                        LineStackingStrategy="BlockLineHeight" MaxHeight="38"
                                                        Foreground="{Binding Foreground, ElementName=PreviewTrackTitle}" />
@@ -613,6 +613,7 @@
                                 Icon="{ui:SymbolIcon CursorClick24}">
                                 <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Click.Title}"
                                     Style="{StaticResource AfSettingsToggleStyle}"
+                                    IsEnabled="{Binding ViewModel.FullscreenCapsuleEnabled}"
                                     IsChecked="{Binding ViewModel.FullscreenCapsuleClickable, Mode=TwoWay}" />
                             </components:SettingsRow>
                             <components:SettingsRow x:Name="WidthModeRow" Title="{DynamicResource Loc.Common.Group.MediaBarWidth}">
@@ -1676,7 +1677,7 @@
                                         </RadioButton>
                                     </UniformGrid>
                                     </Border>
-                                    <WrapPanel Margin="3,10,0,0" Visibility="{Binding ViewModel.DesktopSolid, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <WrapPanel x:Name="DesktopSolidSwatches" Margin="3,10,0,0" Visibility="{Binding ViewModel.DesktopSolid, Converter={StaticResource BooleanToVisibilityConverter}}">
                                     <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#171B24" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#171B24" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Obsidian}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Obsidian}" />
                                     <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#344158" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#344158" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Slate}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Slate}" />
                                     <Button Width="25" Height="25" Margin="0,0,6,4" Padding="0" Background="#121C2E" Command="{Binding ViewModel.SetDesktopSolidColorCommand}" CommandParameter="#121C2E" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Midnight}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Midnight}" />

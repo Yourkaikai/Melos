@@ -256,8 +256,16 @@ public sealed class SupporterRollService : IDisposable
         {
             if (entered)
             {
-                try { _fetchGate.Release(); }
-                catch (ObjectDisposedException) { }
+                try
+                {
+                    if (!_disposed && Current.IsRefreshing)
+                        Publish(Current with { IsRefreshing = false, LastRefreshFailed = true });
+                }
+                finally
+                {
+                    try { _fetchGate.Release(); }
+                    catch (ObjectDisposedException) { }
+                }
             }
         }
     }
@@ -409,7 +417,7 @@ public sealed class SupporterRollService : IDisposable
             bufferStream.Write(chunk, 0, read);
         }
 
-        return Encoding.UTF8.GetString(bufferStream.GetBuffer(), 0, (int)bufferStream.Length);
+        return Encoding.UTF8.GetString(bufferStream.GetBuffer(), 0, (int)bufferStream.Length).TrimStart('\uFEFF');
     }
 
     private static bool TryReadCache(string filePath, out IReadOnlyList<string> names, out DateTimeOffset? syncedUtc)
@@ -451,7 +459,7 @@ public sealed class SupporterRollService : IDisposable
 
             return true;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
             Debug.WriteLine($"[Supporters] Cache unreadable: {exception.Message}");
             return false;

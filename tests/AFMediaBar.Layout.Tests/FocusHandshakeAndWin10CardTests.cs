@@ -362,7 +362,7 @@ public sealed class FocusHandshakeAndWin10CardTests
         var folder = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
         string ink = File.ReadAllText(Path.Combine(folder, "kinetic-stage.js"));
         StringAssert.Contains(ink, "if (frame.verse) drawReadingGuide(ctx, plan, effectiveStage, timing);");
-        StringAssert.Contains(ink, "if (hasWords) shadeSustain(ctx, frame, plan, timing);");
+        StringAssert.Contains(ink, "if (hasWords && (!direct || !motifs.length)) shadeSustain(ctx, frame, plan, timing);");
         StringAssert.Contains(File.ReadAllText(Path.Combine(folder, "multiline.js")), "verse: geometry");
     }
 
@@ -400,12 +400,14 @@ public sealed class FocusHandshakeAndWin10CardTests
         string focusHtml = File.ReadAllText(Path.Combine(focusDir, "focus.html"));
 
         int listenerIdx = viewerJs.IndexOf("host?.addEventListener('message', receiveMediaState);", StringComparison.Ordinal);
-        int chooseStageIdx = viewerJs.IndexOf("chooseStage(location.hash.slice(1) || initialStage, true);", StringComparison.Ordinal);
+        int chooseStageIdx = viewerJs.IndexOf("chooseStage(initialStage, true);", StringComparison.Ordinal);
         int postReadyIdx = viewerJs.LastIndexOf("postHostReady();", StringComparison.Ordinal);
 
         Assert.IsTrue(listenerIdx >= 0, "viewer.js must register WebView2 message listener.");
         Assert.IsTrue(chooseStageIdx > listenerIdx,
             "viewer.js must register its message listener BEFORE chooseStage so early host messages are never dropped.");
+        int restorePersonal = viewerJs.IndexOf("if (initialStage === pictureStage.id)", StringComparison.Ordinal);
+        Assert.IsTrue(restorePersonal > listenerIdx && restorePersonal < chooseStageIdx);
         Assert.IsTrue(postReadyIdx > chooseStageIdx,
             "viewer.js must post ready after initial stage setup completes.");
 
@@ -414,7 +416,7 @@ public sealed class FocusHandshakeAndWin10CardTests
         StringAssert.Contains(viewerJs, "type: 'requestState'");
         StringAssert.Contains(viewerJs, "stopReadyRetry()");
         // Keep the viewer and stylesheet on the same revision when the host caches assets.
-        const string revision = "?v=20261226-focus";
+        const string revision = "?v=20261227-focus";
         StringAssert.Contains(focusHtml, "script.src = name + '" + revision + "'");
         StringAssert.Contains(focusHtml, "stage.css" + revision);
         StringAssert.Contains(focusHtml, "studio.css" + revision);
@@ -603,17 +605,38 @@ public sealed class FocusHandshakeAndWin10CardTests
     }
 
     [TestMethod]
+    public void Bug948_FocusSendsAudioCapabilityAndRejectsStalePulseRequests()
+    {
+        var root = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar");
+        var code = File.ReadAllText(Path.Combine(root, "Views", "Windows", "FocusLyricsWindow.cs"));
+        var view = File.ReadAllText(Path.Combine(root, "Assets", "Focus", "viewer.js"));
+        StringAssert.Contains(code, "CanFollowAudio = canFollowAudio");
+        StringAssert.Contains(code, "!snapshot.IsPlaying || !canFollowAudio");
+        StringAssert.Contains(view, "canFollowAudio: state.canFollowAudio === true");
+        int request = code.IndexOf("case \"focusPulse\":", StringComparison.Ordinal);
+        int guard = code.IndexOf("if (!AudioMonitorService.CanFollowPlayer(snapshot.SourceId)) break;", StringComparison.Ordinal);
+        int read = code.IndexOf("_focusMeter.Read(", StringComparison.Ordinal);
+        Assert.IsTrue(request > 0 && guard > request && read > guard);
+    }
+
+    [TestMethod]
     public void Bug818_DynamicFocusAssetsUseThePageRevision()
     {
         var root = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar");
         var focus = Path.Combine(root, "Assets", "Focus");
-        const string revision = "?v=20261226-focus";
+        const string revision = "?v=20261227-focus";
         StringAssert.Contains(File.ReadAllText(Path.Combine(root, "Views", "Windows", "FocusLyricsWindow.cs")), "{PageUrl}" + revision);
         foreach (var (file, asset) in new[] {
-            ("stage-catalog.js", "gold.webp"), ("mist.js", "mist-loop.mp4"),
+            ("stage-catalog.js", "gold.webp"), ("stage-catalog.js", "sea/water.webp"),
+            ("focus.html", "scene-previews.webp"), ("stage.css", "scene-previews.webp"),
+            ("viewer.js", "scene-previews.webp"), ("mist.js", "mist-loop.mp4"),
             ("mist.js", "first-frame.jpg"), ("gray-lyrics.js", "lyric-flags.woff2"),
             ("album-background.js", "'amll/' + name + '") })
             StringAssert.Contains(File.ReadAllText(Path.Combine(focus, file)), asset + revision);
+        string sea = File.ReadAllText(Path.Combine(focus, "sea-background.js"));
+        StringAssert.Contains(sea, "const VERSION = '" + revision[3..] + "'");
+        foreach (string path in new[] { "water.mp4", "water-4k.webp", "water-4k.mp4" })
+            StringAssert.Contains(sea, path + "?v=${VERSION}");
     }
 
     [TestMethod]
@@ -659,5 +682,72 @@ public sealed class FocusHandshakeAndWin10CardTests
             current = current.Parent;
         }
         throw new DirectoryNotFoundException("Could not locate repository root.");
+    }
+
+    [TestMethod]
+    public void Bug1261_DisplayedTrackOwnsSeekAndFlightCleanup()
+    {
+        string WindowCode(string file) => File.ReadAllText(Path.Combine(ResolveRepoRoot(), "src/AFMediaBar/Views/Windows", file));
+        var host = WindowCode("FocusLyricsWindow.cs");
+        var start = host.IndexOf("case \"seek\":", StringComparison.Ordinal);
+        Assert.IsTrue(host.IndexOf("!MatchesDisplayedTrack(message, snapshot)", start, StringComparison.Ordinal) <
+            host.IndexOf("Interlocked.Increment(ref _seekVersion)", start, StringComparison.Ordinal));
+        StringAssert.Contains(host, "if (sendLyrics) _lastFullSentAt = now;");
+        StringAssert.Contains(host, "last.Duration > 0 ? last.Duration : double.PositiveInfinity");
+        StringAssert.Contains(host, "SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged");
+        StringAssert.Contains(host, "ApplicationThemeManager.Changed -= OnThemeChanged");
+        var flight = WindowCode("FocusFlightTransitionWindow.cs");
+        StringAssert.Contains(flight, "finally { overlay.ReleaseFlight(); }");
+        StringAssert.Contains(flight, "_startRect.Width / scaleX");
+        StringAssert.Contains(flight, "(int)Math.Ceiling(popupW)");
+        foreach (var file in new[] { "DynamicIslandWindow.xaml.cs", "TaskbarFullPanelWindow.xaml.cs",
+            "TrackChangeNotificationWindow.xaml.cs", "UpdateCeremonyCardWindow.xaml.cs" })
+            StringAssert.Contains(WindowCode(file), "FocusLyricsWindow.FollowPresentation(this)");
+    }
+
+    [STATestMethod]
+    public void Bug1262_ArabicPrefixBoundsAndLocalizedOffsets()
+    {
+        var ft = new FormattedText("مرحبا بالعالم", System.Globalization.CultureInfo.GetCultureInfo("ar-SA"),
+            FlowDirection.RightToLeft, new Typeface("Segoe UI"), 24, Brushes.White, 2);
+        double prior = 0;
+        for (int i = 1; i < "مرحبا بالعالم".Length; i++)
+        {
+            var bounds = ft.BuildHighlightGeometry(new Point(), 0, i).Bounds;
+            var edge = AFMediaBar.Components.KineticLyricPresenter.PrefixAdvance(bounds, ft.WidthIncludingTrailingWhitespace, true);
+            Assert.IsTrue(edge >= prior && edge <= ft.WidthIncludingTrailingWhitespace);
+            prior = edge;
+        }
+        Assert.IsTrue(prior > 1);
+        foreach (var word in new[] { "ệ", "क", "อ", "Σ", "Я" })
+            Assert.IsTrue(AFMediaBar.Components.KineticLyricPresenter.IsLatinWordElement(word, false));
+        foreach (var cultureName in new[] { "fa-IR", "ar-EG", "fr-FR" })
+        {
+            var culture = System.Globalization.CultureInfo.GetCultureInfo(cultureName);
+            foreach (var sample in new[] { (-1.5m).ToString(culture), "-1" + culture.NumberFormat.NumberDecimalSeparator + "5" })
+            {
+                Assert.IsTrue(AFMediaBar.Components.PanelLyricTimingControl.TryParseSeconds(sample, culture, out decimal value));
+                Assert.AreEqual(-1.5m, value);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Bug1263_AnimationAndPaletteUseTheCurrentBudgetAndExposure()
+    {
+        var animation = DisplayRefreshRatePolicy.AtCurrentRate(new System.Windows.Media.Animation.DoubleAnimation());
+        Assert.AreEqual(DisplayRefreshRatePolicy.CurrentDesiredFrameRate,
+            System.Windows.Media.Animation.Timeline.GetDesiredFrameRate(animation));
+        foreach (var (color, dark) in new[] { (Colors.Blue, true), (Colors.Yellow, false), (Colors.Lime, false) })
+        {
+            var accent = AccentColorPolicy.Build(color, dark, false).Accent;
+            var surface = dark ? Color.FromRgb(32, 32, 32) : Color.FromRgb(243, 243, 243);
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(accent, surface) >= 3);
+        }
+        Assert.AreEqual((1000, 1000), AFMediaBar.Components.GradFlowReferenceRenderer.FitSize(2400, 2400));
+        var field = AFMediaBar.Components.GradFlowSurface.ResolveMaterialField(
+            AFMediaBar.Classes.Settings.PlayerVisualTheme.Aurora, AFMediaBar.Classes.Settings.GradFlowMaterialSettings.Aurora, null);
+        foreach (var palette in new[] { field, PanelColorFieldPolicy.Soften(field) })
+            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(palette.LyricUnsung, Color.FromRgb(118,118,118)) >= 3);
     }
 }

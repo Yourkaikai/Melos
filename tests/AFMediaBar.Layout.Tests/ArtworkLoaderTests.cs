@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using System.Windows.Media;
@@ -55,8 +56,19 @@ public sealed class ArtworkLoaderTests
         listener.Start();
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var currentHash = ArtworkLoader.CurrentThumbnailHash;
-        var url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/cover.png";
-        var request = ArtworkLoader.GetImageFromUrlAsync(url, stop.Token);
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        using var transport = new HttpClient(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = false,
+            ConnectCallback = async (_, token) =>
+            {
+                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+                await socket.ConnectAsync(endpoint, token);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+        }) { MaxResponseContentBufferSize = 16 * 1024 * 1024 };
+        var request = ArtworkLoader.GetImageFromUrlAsync("http://cover.example/cover.png", stop.Token, transport);
         using var socket = await listener.AcceptTcpClientAsync(stop.Token);
         using var stream = socket.GetStream();
         using var reader = new StreamReader(stream);

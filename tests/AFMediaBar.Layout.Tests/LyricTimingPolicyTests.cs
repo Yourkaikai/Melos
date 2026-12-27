@@ -155,4 +155,14 @@ public sealed class LyricTimingPolicyTests
         Assert.AreEqual(20.5, lines[0].Words[0].End, 0.0001);
         Assert.AreEqual(21.5, lines[0].Words[1].End, 0.0001);
     }
+
+    [TestMethod]
+    public void Bug1255_ZeroAndOverlappingSyllablesKeepTheirTextOrder()
+    {
+        var line = LyricTimingPolicy.Resolve([new(0, 5, "cat a hat",
+            [new(0, 0, "cat"), new(1, 2, "a"), new(.95, 3, "hat")])], 8).Single();
+        CollectionAssert.AreEqual(new[] { "a", "hat" }, line.Words.Select(w => w.Text).ToArray());
+        Assert.AreEqual(4, line.Words.First().TextStart);
+        Assert.IsTrue(line.Words[1].Start >= line.Words[0].Start);
+    }
 }

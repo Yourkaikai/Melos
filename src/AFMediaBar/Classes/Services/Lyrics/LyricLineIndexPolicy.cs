@@ -31,6 +31,8 @@ public static class LyricLineIndexPolicy
                 hi = mid;
         }
 
-        return lo - 1;
+        int latest = lo - 1;
+        while (lo > 0 && lines[lo - 1].IsBackground) lo--;
+        return lo == 0 ? latest : lo - 1;
     }
 }

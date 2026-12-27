@@ -18,6 +18,9 @@ function normalize(raw) {
 
 export function validate(names) {
   if (!Array.isArray(names)) throw Error('名单应为代号数组');
+  if (names.length > 2000 || Buffer.byteLength(JSON.stringify(names, null, 2) + '\n') > 256 * 1024)
+    throw Error('感谢名单超过应用可读取的大小');
+  if (names.some((name, i) => i && name < names[i - 1])) throw Error('名单请按代号排序');
   const seen = new Set();
   for (const name of names) {
     const key = normalize(name).toUpperCase();
@@ -40,12 +43,13 @@ export function change(names, { action, alias, previous, verified, consent }) {
     if (action === 'remove') next.splice(index, 1);
     else next[index] = normalize(alias);
   }
-  return validate(next).sort();
+  return validate(next.sort());
 }
 
 async function main() {
   const original = await readFile(file, 'utf8');
-  const names = validate(JSON.parse(original));
+  if (Buffer.byteLength(original) > 256 * 1024) throw Error('感谢名单文件过大');
+  const names = validate(JSON.parse(original.replace(/^\uFEFF/, '')));
   console.log('Melos 公开代号数量', names.length);
   if (process.argv[2] === '--check') return;
   if (!stdin.isTTY || process.argv.length !== 2) throw Error('请在终端运行 node tools/supporters.mjs 或使用 --check');

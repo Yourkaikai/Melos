@@ -113,8 +113,8 @@ SetupLogging=yes
 ; at the Simplified Chinese messages file (see the note at the top of this file for its path). An earlier version pointed
 ; the Chinese entry at Default.isl as well, so every built-in string (buttons, page titles, task and icon descriptions)
 ; came out in English inside the "Chinese" wizard.
-Name: "chinesesimplified"; MessagesFile: "{#ChineseMessagesFile}"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "{#ChineseMessagesFile}"
 
 [Setup]
 ; 交互式安装总是先问语言，"提供中英文选项"才是真的可选项；静默安装不受影响。
@@ -156,6 +156,13 @@ english.PrereqVCIncomplete=Setup couldn't verify Visual C++. If Melos won't star
 chinesesimplified.PrereqWebView2Incomplete=未能确认浏览器组件是否已安装。仅专注模式需要它，可联网后打开专注模式，按提示补装。
 english.PrereqWebView2Incomplete=Setup couldn't verify the browser component. Only Focus Mode needs it. Open Focus Mode while online for help.
 
+chinesesimplified.ChangeDrive=Melos 已安装在 %1。%n%n换盘前，请退出 Melos，在 Windows 的应用列表中卸载原版。个人设置会保留。回到此窗口，点「下一步」继续安装到新位置。%n%n现在打开应用列表吗？
+english.ChangeDrive=Melos is installed in %1.%n%nTo move it, exit Melos and uninstall the old copy in Windows Settings. Your preferences will be kept. Return here and click Next to install in the new folder.%n%nOpen the list of installed apps?
+chinesesimplified.ChangeDriveBlocked=安装位置已改变。请确认原安装目录，或先卸载原版再换盘安装。个人设置会保留。
+english.ChangeDriveBlocked=The installation folder has changed. Check the original folder or uninstall the old copy first. Your preferences will be kept.
+chinesesimplified.OpenInstalledAppsFailed=请打开 Windows 设置中的「应用」，卸载原版 Melos 后再继续。
+english.OpenInstalledAppsFailed=Open Apps in Windows Settings and uninstall the old copy of Melos before continuing.
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
@@ -167,6 +174,8 @@ Source: "{#PublishDir}\Assets\Melos-Shortcut.ico"; DestDir: "{app}\Assets"; Flag
 Source: "{#PublishDir}\COPYING"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\THIRD-PARTY-NOTICES-GradFlow.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PublishDir}\Licenses\Dependency-LICENSES.txt"; DestDir: "{app}\Licenses"; Flags: ignoreversion
+Source: "{#PublishDir}\Licenses\Lyricify-LICENSE.txt"; DestDir: "{app}\Licenses"; Flags: ignoreversion
 Source: "{#PublishDir}\Licenses\WebView2-*.txt"; DestDir: "{app}\Licenses"; Flags: ignoreversion
 Source: "{#PublishDir}\Licenses\OFL-*.txt"; DestDir: "{app}\Licenses"; Flags: ignoreversion
 
@@ -204,6 +213,7 @@ var
   NeedWebView2: Boolean;
   DownloadedVCRedist: Boolean;
   DownloadedWebView2: Boolean;
+  VCRedistDigest, WebView2Digest: String;
 
 #include "VerifyMicrosoftComponent.iss"
 
@@ -239,22 +249,26 @@ begin
     FileExists(ExpandConstant('{sys}\ucrtbase.dll'));
 end;
 
-function IsWebView2Installed: Boolean;
-var
-  Version: String;
+function HasRuntimeFiles(const Base, Version: String): Boolean;
+var I: Integer;
 begin
   Result := False;
-  if RegQueryStringValue(HKLM32, WebView2RegKey, 'pv', Version) and
-     (Trim(Version) <> '') and (Trim(Version) <> '0.0.0.0') then begin
-    Result := True;
-    Exit;
-  end;
-  if IsAdminInstallMode then Exit;
-  if RegQueryStringValue(HKCU, WebView2RegKey, 'pv', Version) and
-     (Trim(Version) <> '') and (Trim(Version) <> '0.0.0.0') then begin
-    Result := True;
-    Exit;
-  end;
+  for I := 1 to Length(Version) do
+    if Pos(Version[I], '0123456789.') = 0 then Exit;
+  if StrToIntDef(Copy(Version, 1, Pos('.', Version) - 1), 0) < 86 then Exit;
+  Result := FileExists(Base + '\Microsoft\EdgeWebView\Application\' + Version + '\msedgewebview2.exe');
+end;
+
+function IsWebView2Installed: Boolean;
+var Version: String;
+begin
+  Result := False;
+  if RegQueryStringValue(HKLM32, WebView2RegKey, 'pv', Version) then
+    Result := HasRuntimeFiles(ExpandConstant('{commonpf32}'), Version) or
+              HasRuntimeFiles(ExpandConstant('{commonpf64}'), Version);
+  if Result or IsAdminInstallMode then Exit;
+  if RegQueryStringValue(HKCU, WebView2RegKey, 'pv', Version) then
+    Result := HasRuntimeFiles(ExpandConstant('{localappdata}'), Version);
 end;
 
 procedure RefreshPrerequisiteState;
@@ -347,12 +361,40 @@ begin
   Result := S;
 end;
 
+{ Never register a second location over an existing install. A disconnected
+  drive isn't an uninstall. Read again after the user returns from Settings. }
+function CheckInstallDirectory(Selected: String; Interactive: Boolean): Boolean;
+var
+  Key, Previous: String;
+  ErrorCode: Integer;
+begin
+  Result := True;
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
+    ExpandConstant('{#MyAppId}') + '_is1';
+  if not RegQueryStringValue(HKA, Key, 'InstallLocation', Previous) or
+     (Trim(Previous) = '') then
+    if not RegQueryStringValue(HKA, Key, 'Inno Setup: App Path', Previous) or
+       (Trim(Previous) = '') then Exit;
+  Result := CompareText(RemoveBackslashUnlessRoot(ExpandFileName(Trim(Previous))),
+                        RemoveBackslashUnlessRoot(ExpandFileName(Selected))) = 0;
+  if Result or not Interactive then Exit;
+  if MsgBox(FmtMessage(CustomMessage('ChangeDrive'), [Previous]),
+            mbConfirmation, MB_YESNO) = IDYES then
+    if not ShellExecAsOriginalUser('open', 'ms-settings:appsfeatures', '', '',
+                                   SW_SHOWNORMAL, ewNoWait, ErrorCode) then
+      MsgBox(CustomMessage('OpenInstalledAppsFailed'), mbInformation, MB_OK);
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   ComponentIndex: Integer;
   Target: String;
 begin
   Result := True;
+  if (CurPageID = wpSelectDir) and not WizardSilent then begin
+    Result := CheckInstallDirectory(WizardDirValue, True);
+    Exit;
+  end;
   if (CurPageID <> wpReady) or WizardSilent then Exit;
 
   RefreshPrerequisiteState;
@@ -377,8 +419,15 @@ begin
       end;
       try
         DownloadPage.Download;
-        if ComponentIndex = 1 then DownloadedVCRedist := True
-        else DownloadedWebView2 := True;
+        { Bind the later launch to the completed transfer, even if two
+          different files carry valid signatures from the same publisher. }
+        if ComponentIndex = 1 then begin
+          VCRedistDigest := GetSHA256OfFile(ExpandConstant('{tmp}\') + Target);
+          DownloadedVCRedist := True;
+        end else begin
+          WebView2Digest := GetSHA256OfFile(ExpandConstant('{tmp}\') + Target);
+          DownloadedWebView2 := True;
+        end;
       except
         DeleteFile(ExpandConstant('{tmp}\') + Target);
         if DownloadPage.AbortedByUser then begin
@@ -421,6 +470,7 @@ begin
       end;
     finally
       Verified.Free;
+      ReleaseComponentDirectories;
     end;
   end;
 
@@ -437,6 +487,7 @@ begin
         Log(Format('WebView2 bootstrapper failed to start (ErrorCode=%d).', [ErrorCode]));
     finally
       Verified.Free;
+      ReleaseComponentDirectories;
     end;
   end;
 end;
@@ -499,13 +550,31 @@ function OpenExistingTarget(Path: String; Access, Sharing: DWORD; Security: THan
   Disposition, Flags: DWORD; Template: THandle): THandle;
   external 'CreateFileW@kernel32.dll stdcall';
 
+function ExplicitCloseRequested: Boolean;
+var I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do begin
+    if CompareText(ParamStr(I), '/NOCLOSEAPPLICATIONS') = 0 then begin
+      Result := False;
+      Exit;
+    end;
+    if CompareText(ParamStr(I), '/CLOSEAPPLICATIONS') = 0 then Result := True;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Target: THandle;
   Reason: DWORD;
 begin
   Result := '';
+  if not CheckInstallDirectory(ExpandConstant('{app}'), False) then begin
+    Result := CustomMessage('ChangeDriveBlocked');
+    Exit;
+  end;
   if not WizardSilent then Exit;
+  if ExplicitCloseRequested then Exit;
 
   { Probe the selected installation, not every copy in this Windows session.
     FILE_WRITE_DATA, full sharing, OPEN_EXISTING. Never create or modify the file. }
@@ -523,12 +592,37 @@ end;
 procedure RegisterExtraCloseApplicationsResources;
 begin
   { A copy started after the probe must not be silently shut down either. }
-  if not WizardSilent then
+  if (not WizardSilent) or ExplicitCloseRequested then
     RegisterExtraCloseApplicationsResource(
 #if VER < 0x07000000
       True, { Inno 6 takes DisableFsRedir for this 64-bit install. }
 #endif
       ExpandConstant('{app}\{#MyAppExeName}'));
+end;
+
+function OpenReadyEvent(Access: DWORD; Inherit: Boolean; Name: String): THandle;
+  external 'OpenEventW@kernel32.dll stdcall';
+function SignalReadyEvent(EventHandle: THandle): Boolean;
+  external 'SetEvent@kernel32.dll stdcall';
+
+function AnnounceSetup: Boolean;
+var
+  Id: String;
+  EventHandle: THandle;
+  I: Integer;
+begin
+  Id := ExpandConstant('{param:MELOSREADY|}');
+  Result := Id = '';
+  if Length(Id) <> 32 then Exit;
+  for I := 1 to 32 do
+    if Pos(Id[I], '0123456789abcdef') = 0 then Exit;
+  EventHandle := OpenReadyEvent(2, False, 'Local\MelosSetup-' + Id);
+  if EventHandle = 0 then Exit;
+  try
+    Result := SignalReadyEvent(EventHandle);
+  finally
+    CloseHandle(EventHandle);
+  end;
 end;
 
 function InitializeSetup: Boolean;
@@ -537,7 +631,8 @@ var
   Parent: THandle;
   Attempts, LastError: Integer;
 begin
-  Result := True;
+  Result := AnnounceSetup;
+  if not Result then Exit;
   ProcessId := StrToIntDef(ExpandConstant('{param:WAITFORPID|0}'), 0);
   if ProcessId <= 0 then Exit;
 
@@ -568,13 +663,65 @@ begin
   end;
 end;
 
-{ Keep the uninstall guard. A setup-wide AppMutex would block the upgrade wizard
-  before Restart Manager can offer to close the copies using the destination EXE. }
+{ Ask Restart Manager only about this installation. Access to a named
+  mutex alone cannot determine whether the installed image is running. }
+function StartUsageCheck(var Session: DWORD; Flags: DWORD; Key: String): DWORD;
+  external 'RmStartSession@rstrtmgr.dll stdcall delayload';
+function RegisterUsagePath(Session, Count: DWORD; var Path: LongWord;
+  ProcessCount, Processes, ServiceCount, Services: DWORD): DWORD;
+  external 'RmRegisterResources@rstrtmgr.dll stdcall delayload';
+function QueryUsage(Session: DWORD; var Needed, Provided: DWORD; Items: LongWord;
+  var Reasons: DWORD): DWORD;
+  external 'RmGetList@rstrtmgr.dll stdcall delayload';
+function EndUsageCheck(Session: DWORD): DWORD;
+  external 'RmEndSession@rstrtmgr.dll stdcall delayload';
+
+function InstalledImageInUse: Boolean;
+var
+  Path, Key: String;
+  Target: THandle;
+  Address, Size, Reason, Session, Needed, Provided, Reasons, Code: DWORD;
+begin
+  Result := False;
+  Path := ExpandConstant('{app}\{#MyAppExeName}');
+  Target := OpenExistingTarget(Path, 2, 7, 0, 3, 0, 0);
+  if Target <> THandle(-1) then begin
+    CloseHandle(Target);
+    Exit;
+  end;
+  Reason := DLLGetLastError;
+  if (Reason = 2) or (Reason = 3) then Exit;
+  { A direct sharing conflict remains meaningful if Restart Manager is unavailable. }
+  Result := (Reason = 32) or (Reason = 1224);
+  try
+    SetLength(Key, 33);
+    if StartUsageCheck(Session, 0, Key) <> 0 then Exit;
+    try
+      Size := (Length(Path) + 1) * 2;
+      Address := AllocTrustBuffer(64, Size);
+      if Address = 0 then Exit;
+      try
+        CopyTrustPath(Address, Path, Size);
+        if RegisterUsagePath(Session, 1, Address, 0, 0, 0, 0) <> 0 then Exit;
+        Needed := 0;
+        Provided := 0;
+        Code := QueryUsage(Session, Needed, Provided, 0, Reasons);
+        if (Code = 0) or (Code = 234) then Result := Needed > 0;
+      finally
+        FreeTrustBuffer(Address);
+      end;
+    finally
+      EndUsageCheck(Session);
+    end;
+  except
+    Log('Cannot query installed image usage: ' + GetExceptionMessage);
+  end;
+end;
+
 function InitializeUninstall: Boolean;
 begin
   Result := True;
-  while CheckForMutexes('AFMediaBar.InstallCoordinator') or
-        (IsAdminInstallMode and CheckForMutexes('Global\AFMediaBar.InstallCoordinator')) do
+  while InstalledImageInUse do
     if SuppressibleMsgBox(FmtMessage(SetupMessage(msgUninstallAppRunningError), ['{#MyAppName}']),
        mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then begin
       Result := False;

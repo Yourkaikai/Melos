@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using Windows.Media.Control;
-using static WindowsMediaController.MediaManager;
 
 namespace AFMediaBar.Classes.Services;
 

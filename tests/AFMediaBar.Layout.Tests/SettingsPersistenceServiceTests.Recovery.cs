@@ -415,8 +415,8 @@ public sealed partial class SettingsPersistenceServiceTests
         var original = $$"""
             { "schemaVersion": {{SettingsPersistenceService.CurrentSchemaVersion}}, "settings": {
                 "quickLaunch": { "entries": [
-                    { "id": "A", "displayName": "Original A", "kind":"Executable", "target": "A.exe" },
-                    { "id": "B", "displayName": "Original B", "kind":"Executable", "target": "B.exe" } ] },
+                    { "id": "A", "displayName": "Original A", "kind":"Executable", "target": "C:/Test/A.exe" },
+                    { "id": "B", "displayName": "Original B", "kind":"Executable", "target": "C:/Test/B.exe" } ] },
                 "smtcSourceFilter": { "enabled": true, "allowedSourceIds": ["QQMusic.exe", "Spotify.exe"] },
                 "taskbarTargetMonitorDeviceIds": ["FIRST", "SECOND"],
                 "lyricsArtistSeparators": { "separators": ["/", "Feat."] } } }
@@ -426,7 +426,7 @@ public sealed partial class SettingsPersistenceServiceTests
             File.WriteAllText(main + ".bak", $$"""
                 { "schemaVersion": {{SettingsPersistenceService.CurrentSchemaVersion}}, "settings": {
                     "quickLaunch": { "entries": [
-                        { "id": "A", "displayName": "Old A", "kind":"Executable", "target": "A.exe" } ] },
+                        { "id": "A", "displayName": "Old A", "kind":"Executable", "target": "C:/Test/A.exe" } ] },
                     "smtcSourceFilter": { "enabled": true, "allowedSourceIds": ["qqmusic.exe", "Obsolete.exe"] },
                     "taskbarTargetMonitorDeviceIds": ["first"],
                     "lyricsArtistSeparators": { "separators": ["/"] } } }
@@ -448,11 +448,11 @@ public sealed partial class SettingsPersistenceServiceTests
             {
                 Assert.AreEqual(0, vm.QuickLaunchEntries.Count, "Never offer launch targets from an old backup.");
                 SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings([
-                    new("copy", "Duplicate by target", QuickLaunchTargetKind.Executable, "a.EXE"),
-                    new("B", "Duplicate by ID", QuickLaunchTargetKind.Executable, "other.exe"),
-                    new("C", "Added C", QuickLaunchTargetKind.Executable, "C.exe"),
-                    new("D", "Added D", QuickLaunchTargetKind.Executable, "D.exe"),
-                    new("E", "Removed again", QuickLaunchTargetKind.Executable, "E.exe")]));
+                    new("copy", "Duplicate by target", QuickLaunchTargetKind.Executable, "C:/Test/a.EXE"),
+                    new("B", "Duplicate by ID", QuickLaunchTargetKind.Executable, "C:/Test/other.exe"),
+                    new("C", "Added C", QuickLaunchTargetKind.Executable, "C:/Test/C.exe"),
+                    new("D", "Added D", QuickLaunchTargetKind.Executable, "C:/Test/D.exe"),
+                    new("E", "Removed again", QuickLaunchTargetKind.Executable, "C:/Test/E.exe")]));
                 vm.RemoveQuickLaunchCommand.Execute(vm.QuickLaunchEntries.Last());
                 vm.MoveQuickLaunchUpCommand.Execute(vm.QuickLaunchEntries.Last());
                 SettingsManager.Current.SmtcSourceFilter = new SmtcSourceFilterSettings(true, ["AIMP.exe", "spotify.EXE"]);
@@ -462,7 +462,7 @@ public sealed partial class SettingsPersistenceServiceTests
                 CollectionAssert.AreEqual(new[] { "A", "B", "D", "C" },
                     view.Cast<QuickLaunchEntry>().Select(entry => entry.Id).ToArray());
                 Assert.AreEqual("Original A", vm.QuickLaunchEntries.First().DisplayName);
-                Assert.AreEqual("B.exe", vm.QuickLaunchEntries[1].Target);
+                Assert.AreEqual("C:/Test/B.exe", vm.QuickLaunchEntries[1].Target);
                 Assert.AreEqual(original, File.ReadAllText(main + ".bak"));
 
                 // A second save rotates the backup, so the restored entries must be in live state too.

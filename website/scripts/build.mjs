@@ -1,6 +1,6 @@
 import { applyVerifiedMirrors, setDownloadMetadata, verifyFile, verifyPublishedInstaller } from './verify-downloads.mjs';
 import { validate as validateSupporters } from '../../tools/supporters.mjs';
-import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { build, createServer } from 'vite';
@@ -47,9 +47,18 @@ const cacheDir = 'node_modules/.vite-release';
 
 await build({ define, cacheDir });
 
+// Keep retired source art out of the static download bundle.
+for (const name of [
+  'desktop-light-720.webp', 'desktop-light-1200.webp', 'mark.webp', 'melos-mark-small.svg',
+  'record-800.webp', 'record-1200.webp', 'record-1942.webp',
+]) await rm(new URL('assets/' + name, dist), { force: true });
+
 await writeFile(new URL('release.json', dist), JSON.stringify({ ...release, downloads }, null, 2) + '\n');
 await copyFile(new URL('../../COPYING', import.meta.url), new URL('COPYING.txt', dist));
 await writeFile(new URL('latest.json', dist), manifest);
+const sitemap = new URL('sitemap.xml', dist);
+const date = new Date().toISOString().slice(0, 10);
+await writeFile(sitemap, (await readFile(sitemap, 'utf8')).replace(/<lastmod>[^<]*<\/lastmod>/g, '<lastmod>' + date + '</lastmod>'));
 await writeFile(new URL('supporters.json', dist), supportersJson);
 
 // Embed the same download links in the HTML served to browsers without JavaScript.

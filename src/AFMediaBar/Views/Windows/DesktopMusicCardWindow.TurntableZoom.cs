@@ -15,31 +15,34 @@ public partial class DesktopMusicCardWindow
     private bool _zoomClosing;
     private void OpenTurntableZoom()
     {
-        if (_isClosing || _deck == null || _zoomHost!=null || IsCardPullActive || !IsVisible) return;
+        if (_isClosing || _isSeeking || _isResizing || _deck == null || _zoomHost!=null || IsCardPullActive || !IsVisible) return;
         var monitor = MonitorUtil.GetMonitor(new WindowInteropHelper(this).Handle);
         var area = monitor.workArea;
         double system = Math.Max(1, NativeMethods.GetDpiForSystem() / 96d);
         if (area.Width<100 || area.Height<100) return;
         var pane=_zoomDeck=new DeckFace(this,true);
+        SyncAmbientMotionSubscription();
         pane.Clip=new RectangleGeometry(new Rect(0,0,pane.Width,pane.Height),18,18);
         var backdrop=new Grid { Background=Brushes.Transparent };
-        var dim=new Border { Background=new SolidColorBrush(Color.FromArgb(213,9,11,11)) };
+        var dim=new Border { Background=SystemParameters.HighContrast ? SystemColors.WindowBrush : new SolidColorBrush(Color.FromArgb(213,9,11,11)) };
         var hint=new TextBlock
         {
-            Text=Translations.Get("Turntable.Close"), Foreground=Brushes.Gainsboro, FontSize=13,
+            Text=Translations.Get("Turntable.Close"), Foreground=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Brushes.Gainsboro, FontSize=13,
             HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Bottom,
             Margin=new Thickness(0,0,0,12), IsHitTestVisible=false
         };
         backdrop.Children.Add(dim);
         backdrop.Children.Add(pane);
+        hint.SetResourceReference(TextBlock.TextProperty, "Loc.Turntable.Close");
         backdrop.Children.Add(hint);
         var back = new TextBlock
         {
-            Text="⌄  "+Translations.Get("Settings.Preview.Collapse"), Foreground=Brushes.WhiteSmoke,
+            Text="⌄  "+Translations.Get("Settings.Preview.Collapse"), Foreground=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Brushes.WhiteSmoke,
             FontSize=14, Padding=new Thickness(20,10,20,10), Cursor=Cursors.Hand, Background=Brushes.Transparent,
             HorizontalAlignment=HorizontalAlignment.Left, VerticalAlignment=VerticalAlignment.Top
         };
         back.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;CloseTurntableZoom(true);};
+        back.SetResourceReference(TextBlock.TextProperty, "Loc.Settings.Preview.Collapse");
         backdrop.Children.Add(back);
         var host=_zoomHost=new Window
         {
@@ -49,14 +52,7 @@ public partial class DesktopMusicCardWindow
             Width=area.Width / Math.Max(1,monitor.dpiX / 96d), Height=area.Height / Math.Max(1,monitor.dpiY / 96d),
             Left=area.Left/system, Top=area.Top/system, Topmost=Topmost
         };
-        host.SourceInitialized+=(_,_)=>{
-            var handle=new WindowInteropHelper(host).Handle;
-            if (_isAutoSecondarySession)
-                NativeMethods.SetWindowLong(handle, NativeMethods.GWL_EXSTYLE,
-                    NativeMethods.GetWindowLong(handle, NativeMethods.GWL_EXSTYLE) | NativeMethods.WS_EX_NOACTIVATE);
-            NativeMethods.SetWindowPos(handle,0,(int)area.Left,(int)area.Top,(int)area.Width,(int)area.Height,
-                NativeMethods.SWP_NOZORDER|NativeMethods.SWP_NOACTIVATE);
-        };
+        if (_isAutoSecondarySession) WindowHelper.SetNoActivate(host);
         host.PreviewMouseWheel+=Window_PreviewMouseWheel;
         host.PreviewKeyDown+=(_,e)=>{
             if (e.Key is Key.Escape or Key.Z && !e.IsRepeat)
@@ -72,6 +68,7 @@ public partial class DesktopMusicCardWindow
             pane.DetachPress();
             _zoomHost=null;
             _zoomDeck=null;
+        SyncAmbientMotionSubscription();
             _zoomClosing=false;
             if (!_isClosing)
             {
@@ -82,12 +79,24 @@ public partial class DesktopMusicCardWindow
         pane.UpdatePlayback(_deck.Playhead);
         host.Loaded+=(_,_)=>{
             if (_zoomHost!=host) return;
+            if (!DesktopCardNativePlacement.Apply(new WindowInteropHelper(host).Handle, area))
+            {
+                CloseTurntableZoom();
+                return;
+            }
+            host.UpdateLayout();
             ZoomMotion(true);
             if (_zoomHost != host) return;
             CardRoot.BeginAnimation(OpacityProperty,null);
             CardRoot.Opacity=0;
             if (!_isAutoSecondarySession) pane.Focus();
         };
+        // Move the protected hidden HWND first, before covering or hiding the real deck.
+        if (!DesktopCardNativePlacement.Apply(new WindowInteropHelper(host).EnsureHandle(), area))
+        {
+            CloseTurntableZoom();
+            return;
+        }
         host.Show();
     }
 

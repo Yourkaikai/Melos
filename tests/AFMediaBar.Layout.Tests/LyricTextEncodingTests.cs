@@ -71,4 +71,14 @@ public sealed class LyricTextEncodingTests
         Assert.AreEqual(1.5, line.Words[1].Start);
         Assert.AreEqual(3d, line.Words[2].End);
     }
+
+    [TestMethod]
+    public void Bug1246_PreserveAccentedPunctuationAndDecodeEachLegacyField()
+    {
+        foreach (var text in new[] { "«LIBERTÉ»", "«Â»", "café»…", "Å…", "Ä”", "Ã’" })
+            Assert.AreEqual(text, LyricTextEncoding.Repair(text));
+        const string line = "[00:01]样本";
+        Assert.AreEqual(line, QQMusicLyricsProvider.DecodeLegacyField(Convert.ToBase64String(Encoding.UTF8.GetBytes(line))));
+        Assert.AreEqual(line, QQMusicLyricsProvider.DecodeLegacyField(line));
+    }
 }

@@ -8,7 +8,8 @@
     Width="312" SizeToContent="Height" WindowStyle="None" ResizeMode="NoResize"
     AllowsTransparency="True" Background="Transparent" ShowInTaskbar="False" Topmost="True"
     WindowStartupLocation="Manual" KeyboardNavigation.TabNavigation="Cycle"
-    FontFamily="{DynamicResource AppTextFontFamily}" FontSize="13"
+    FontFamily="{DynamicResource AfSettingsTypeface}"
+    FontWeight="{DynamicResource AppTextFontWeight}" FontSize="13"
     TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated"
     Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" UseLayoutRounding="True">
     <Window.Resources>
@@ -39,7 +40,7 @@
                               HorizontalAlignment="Right" Margin="0,0,5,0" />
                     </Grid>
                 </Border>
-                <TextBlock FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"
+                <TextBlock FontSize="16" FontWeight="{DynamicResource AppTextStrongFontWeight}" VerticalAlignment="Center"
                            Text="{DynamicResource Loc.FloatingCapsule.Title}" />
             </DockPanel>
             <DockPanel>
@@ -58,7 +59,7 @@
                     AutomationProperties.Name="{DynamicResource Loc.FloatingCapsule.Opacity}" Maximum="100" />
             <DockPanel Margin="0,14,0,0">
                 <Border DockPanel.Dock="Right" Width="158" Style="{DynamicResource AfSettingsSegmentTrackStyle}">
-                    <UniformGrid Rows="1" Columns="4">
+                    <UniformGrid x:Name="CornerOptions" Rows="1" Columns="4">
                         <RadioButton x:Name="TopLeft" Click="Snap_Click" Padding="0" MinWidth="0"
                                      Style="{DynamicResource AfSettingsCompactOptionStyle}"
                                      ToolTip="{DynamicResource Loc.FloatingCapsule.TopLeft}"

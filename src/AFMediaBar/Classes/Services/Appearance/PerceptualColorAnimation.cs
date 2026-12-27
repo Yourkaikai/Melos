@@ -100,16 +100,16 @@ internal static class PerceptualColorAnimation
     {
         if (duration <= TimeSpan.Zero || from == to)
         {
-            return new ColorAnimation(from, to, TimeSpan.Zero) { FillBehavior = fillBehavior };
+            return DisplayRefreshRatePolicy.AtCurrentRate(new ColorAnimation(from, to, TimeSpan.Zero) { FillBehavior = fillBehavior });
         }
 
         // Every brush shares the exact same GPU-composited OKLCH/OKLab fluid Bézier timeline so
         // field washes, lyrics, bevels, and progress rails stay in seamless phase across the whole card.
-        var timeline = new ColorAnimationUsingKeyFrames
+        var timeline = DisplayRefreshRatePolicy.AtCurrentRate(new ColorAnimationUsingKeyFrames
         {
             Duration = duration,
             FillBehavior = fillBehavior
-        };
+        });
         timeline.KeyFrames.Add(new DiscreteColorKeyFrame(from, KeyTime.FromPercent(0.0)));
         for (int i = 1; i < KeyframeSamples; i++)
         {

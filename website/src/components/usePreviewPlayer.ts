@@ -5,6 +5,7 @@ export function usePreviewPlayer() {
   const audio = useRef<HTMLAudioElement>(null);
   const lastVolume = useRef(0.65);
   const currentIndex = useRef(0);
+  const pendingSeek = useRef<number | null>(null);
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(false);
@@ -21,7 +22,7 @@ export function usePreviewPlayer() {
     if (!DEMO_TRACKS[0].source) player.src = './assets/' + DEMO_TRACKS[0].id + '.mp3';
 
     const sync = () => {
-      if (player.hasAttribute('src')) setPosition(player.currentTime);
+      if (pendingSeek.current === null && player.hasAttribute('src')) setPosition(player.currentTime);
     };
     const started = () => {
       if (!player.hasAttribute('src') || player.paused) return;
@@ -56,6 +57,12 @@ export function usePreviewPlayer() {
     };
 
     const events = {
+      loadedmetadata: () => {
+        if (pendingSeek.current === null || !player.hasAttribute('src') || player.readyState < 1) return;
+        player.currentTime = pendingSeek.current;
+        pendingSeek.current = null;
+        sync();
+      },
       timeupdate: sync,
       playing: started,
       waiting: stalled,
@@ -96,6 +103,7 @@ export function usePreviewPlayer() {
 
     const continuePlaying = !player.paused && !player.ended && !player.error;
     const nextTrack = DEMO_TRACKS[next];
+    pendingSeek.current = null;
     currentIndex.current = next;
     setIndex(next);
     setPlaying(false);
@@ -125,8 +133,13 @@ export function usePreviewPlayer() {
   function seek(seconds: number) {
     const player = audio.current;
     if (!player?.hasAttribute('src')) return;
-    player.currentTime = Math.max(0, Math.min(seconds, track.duration));
-    setPosition(player.currentTime);
+    const next = Math.max(0, Math.min(seconds, track.duration));
+    if (player.readyState < 1 || player.error) pendingSeek.current = next;
+    else {
+      pendingSeek.current = null;
+      player.currentTime = next;
+    }
+    setPosition(next);
   }
 
   const changeVolume = useCallback((value: number) => {

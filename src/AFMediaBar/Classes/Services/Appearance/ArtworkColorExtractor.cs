@@ -209,7 +209,7 @@ public static class ArtworkColorExtractor
             // a hue-preserving clarity lift that keeps the "feels like the artwork" direction.
             chS = Math.Clamp(chS, isDarkTheme ? DarkSaturationFloor : LightSaturationFloor, SaturationCeiling);
 
-            Color extracted = HslToRgb(chH, chS, chL);
+            Color extracted = AccentColorPolicy.ReadableAccent(HslToRgb(chH, chS, chL), isDarkTheme);
             CacheAccent(cacheEntry, isDarkTheme, extracted);
             return extracted;
         }

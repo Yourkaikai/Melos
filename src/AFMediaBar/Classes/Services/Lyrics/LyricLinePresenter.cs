@@ -56,7 +56,7 @@ public sealed class LyricLinePresenter
             }
             else if (atOrAfterCurrent &&
                      _lastIndex + 1 < lines.Count &&
-                     lines[_lastIndex + 1].Start <= position &&
+                     !lines[_lastIndex + 1].IsBackground && lines[_lastIndex + 1].Start <= position &&
                      (_lastIndex + 2 >= lines.Count || position < lines[_lastIndex + 2].Start))
             {
                 index = _lastIndex + 1;
@@ -72,7 +72,7 @@ public sealed class LyricLinePresenter
         }
         var currentLine = index >= 0 ? lines[index] : null;
         int next = index + 1;
-        while (next < lines.Count && (string.IsNullOrWhiteSpace(lines[next].Text) ||
+        while (next < lines.Count && (lines[next].IsBackground || string.IsNullOrWhiteSpace(lines[next].Text) ||
                currentLine is not null && lines[next].Start <= currentLine.Start)) next++;
         var nextLine = index >= 0 && next < lines.Count ? lines[next] : null;
         var nextText = nextLine?.Text ?? string.Empty;

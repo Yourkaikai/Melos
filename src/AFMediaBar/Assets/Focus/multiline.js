@@ -49,6 +49,13 @@
     }
     row.addEventListener('click', event => {
       event.stopPropagation();
+      if (row.dataset.seekable !== 'true') return;
+      if (event.detail && row.classList.contains('has-overflow')) {
+        const { left, width } = row.getBoundingClientRect();
+        const scale = row.offsetWidth > 0 && width > 0 ? width / row.offsetWidth : 1;
+        const x = (event.clientX - left) / scale - row.clientLeft;
+        if (x < 0 || x >= row.clientWidth) return;
+      }
       seek(line, index);
     });
     return { row, cues, brief };
@@ -56,6 +63,14 @@
 
   // Reuse the stage's keyword exclusions and artwork. Draw once per cue, with
   // a short compositor entrance so a still or paused background can stay asleep.
+  function releaseSticker(row) {
+    const sticker = row.querySelector('.verse-sticker');
+    if (!sticker) return false;
+    sticker.width = sticker.height = 1;
+    sticker.remove();
+    return true;
+  }
+
   function addSticker(row, line, stage, reduced) {
     const [motif] = window.focusEmojiCatalog.select(line.text);
     if (!motif) return;
@@ -140,7 +155,10 @@
         const overflow = oversized.filter(({ row }) => row.scrollHeight > limit);
         for (const { row } of overflow) row.classList.add('has-overflow');
       }
-      for (const { entry } of fitting) entry.needsFit = false;
+      for (const { entry, row } of fitting) {
+        entry.needsFit = false;
+        row.disabled = row.dataset.seekable !== 'true' && !row.classList.contains('has-overflow');
+      }
     }
 
     // Keep one compact transparent surface on the singing row. Its native
@@ -252,6 +270,7 @@
       inkCanvas = inkCtx = null;
       endSustain();
       stack.hidden = true;
+      for (const entry of rows.values()) releaseSticker(entry.row);
       stack.replaceChildren();
       rows.clear();
       source = previous = currentCues = null;
@@ -293,6 +312,7 @@
       stack.style.setProperty('--verse-ink', stage.ink?.stops?.[0] || '#fffaf4');
       for (const [index, entry] of rows) {
         if (index >= first && index <= last) continue;
+        releaseSticker(entry.row);
         entry.row.remove();
         rows.delete(index);
       }
@@ -323,16 +343,18 @@
         const slotIndex = rest ? i - restNext + (i >= restNext ? 1 : 0) : i - center;
         const distance = Math.abs(slotIndex);
         row.inert = distance > radius || (!context && i !== (rest ? restNext : active));
-        row.disabled = !canSeek || !context;
+        row.dataset.seekable = String(canSeek && context);
+        row.disabled = (!canSeek || !context) && !row.classList.contains('has-overflow');
         row.setAttribute('aria-current', String(i === active));
-        row.dataset.depth = row.inert ? 'off' : String(distance);
-        const step = distance <= 1 ? distance : 1 + (distance - 1) * .76;
-        row.style.setProperty('--step', Math.sign(slotIndex) * (step - (rest ? .15 : 0)));
+        const depth = row.inert ? 'off' : String(distance);
+        if ((row.dataset.depth === '0') !== (depth === '0')) entry.geometry = null;
+        row.dataset.depth = depth;
+        const offsetStep = distance <= 1 ? distance : 1 + (distance - 1) * .76;
+        row.style.setProperty('--step', Math.sign(slotIndex) * (offsetStep - (rest ? .15 : 0)));
         row.style.removeProperty('--scale');
         let stickerLayoutChanged = false;
         if (added || stickerChanged) {
-          const oldSticker = row.querySelector('.verse-sticker');
-          oldSticker?.remove();
+          const oldSticker = releaseSticker(row);
           if (i === active && semanticMode === 'cute') addSticker(row, lines[i], stage, reduced);
           stickerLayoutChanged = Boolean(oldSticker || row.querySelector('.verse-sticker'));
         }
@@ -394,7 +416,16 @@
       if (!reduced) sustain(currentCues[lit - 1], phrase.age, rate);
     }
 
-    return { render, clear, geometryAt, paintInk, detachInk, get hasInk() { return Boolean(inkRow); },
+    function invalidateFontMetrics() {
+      detachInk();
+      source = previous = null;
+      for (const entry of rows.values()) {
+        entry.geometry = null;
+        entry.needsFit = true;
+      }
+    }
+
+    return { render, clear, invalidateFontMetrics, geometryAt, paintInk, detachInk, get hasInk() { return Boolean(inkRow); },
       rowAt: index => rows.get(index)?.row,
       setPlaying(value) { playing = value; }, get visible() { return !stack.hidden; } };
   };

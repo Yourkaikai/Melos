@@ -76,6 +76,7 @@ public sealed class StandbySleeveArt : FrameworkElement
     private double _vinylRadius;
     private double _labelRadius;
     private Size _cachedSize;
+    private (Color Window, Color Text, Color Gray, Color Accent) _systemInks;
     private bool _dirty = true;
     private readonly RotateTransform _sheenRotate = new();
     private readonly RotateTransform _labelRotate = new();
@@ -186,7 +187,11 @@ public sealed class StandbySleeveArt : FrameworkElement
     public bool HighContrastMode
     {
         get => (bool)GetValue(HighContrastModeProperty);
-        set => SetValue(HighContrastModeProperty, value);
+        set
+        {
+            SetValue(HighContrastModeProperty, value);
+            if (value) InvalidateVisual();
+        }
     }
 
     public double TonearmEngagement
@@ -249,6 +254,11 @@ public sealed class StandbySleeveArt : FrameworkElement
         if (!double.IsFinite(w) || !double.IsFinite(h) || w < 48 || h < 48)
             return;
 
+        if (HighContrastMode)
+        {
+            var inks = (SystemColors.WindowColor, SystemColors.WindowTextColor, SystemColors.GrayTextColor, SystemColors.HighlightColor);
+            if (_systemInks != inks) { _systemInks = inks; _dirty = true; }
+        }
         if (_dirty || _cachedSize != RenderSize || _plinthAndPlatter is null)
             RebuildVisualLayers(w, h);
 

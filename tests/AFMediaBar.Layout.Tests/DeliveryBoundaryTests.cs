@@ -77,6 +77,8 @@ public sealed class DeliveryBoundaryTests
         {
             ".github/workflows/build.yml", ".github/workflows/release.yml",
             "website/scripts/build.mjs", "website/scripts/verify-downloads.mjs",
+            "website/src/components/MelosCapsule.tsx", "website/src/components/PersistentTaskbar.tsx",
+            "website/src/styles/horizon.css",
             "website/index.html", "website/src/data/verifiedDownload.ts", "website/src/components/PackageActions.tsx",
             "docs/BUG_HISTORY.md"
         })
@@ -194,13 +196,26 @@ public sealed class DeliveryBoundaryTests
         CollectionAssert.DoesNotContain(packages, "MicaWPF");
         CollectionAssert.DoesNotContain(declared, "MicaWPFRuntimeComponent.dll");
         var catalog = AFMediaBar.Classes.Services.Credits.OpenSourceLicenseCatalog.Packages;
-        CollectionAssert.AreEquivalent(catalog.Select(entry => entry.Name).ToArray(), packages);
+        CollectionAssert.IsSubsetOf(packages, catalog.Select(entry => entry.Name).ToArray());
+        var graph = System.Text.Json.Nodes.JsonNode.Parse(Read("src/AFMediaBar/obj/project.assets.json"))!["libraries"]!.AsObject();
+        foreach (var (identity, library) in graph)
+        {
+            var id = identity.Split('/')[0];
+            if (id == "CHTCHSConv") Assert.AreEqual("project", library!["type"]!.ToString());
+            if (library!["type"]!.ToString() != "package" || id.StartsWith("Microsoft.") || id.StartsWith("System.")) continue;
+            Assert.IsTrue(catalog.Any(p => p.Name == id && p.Version == identity.Split('/')[1]), identity);
+        }
+        foreach (var name in new[] { "Newtonsoft.Json", "SharpZipLib", "WPF UI" })
+            StringAssert.Contains(Read("src/AFMediaBar/Resources/Dependency-LICENSES.txt"), name);
         foreach (var item in project.Descendants("PackageReference"))
             Assert.AreEqual(((string)item.Attribute("Version")!).Trim(), catalog.Single(entry => entry.Name == (string)item.Attribute("Include")!).Version);
         foreach (var name in new[] { "AMLL Core", "Atmosphere", "Twemoji" })
             Assert.IsTrue(AFMediaBar.Classes.Services.Credits.OpenSourceLicenseCatalog.All.Any(entry => entry.Name == name));
         StringAssert.Contains(Read("installer/AFMediaBar.iss"), @"Licenses\WebView2-*.txt");
-        foreach (var name in new[] { "WebView2-LICENSE.txt", "WebView2-NOTICE.txt", "OFL-Inter.txt", "OFL-NotoSansSC.txt" })
+        StringAssert.Contains(Read("installer/AFMediaBar.iss"), @"Licenses\OFL-*.txt");
+        foreach (var notice in new[] { "Dependency-LICENSES.txt", "Lyricify-LICENSE.txt" })
+            StringAssert.Contains(Read("installer/AFMediaBar.iss"), @"Source: ""{#PublishDir}\Licenses\" + notice);
+        foreach (var name in new[] { "Dependency-LICENSES.txt", "Lyricify-LICENSE.txt", "WebView2-LICENSE.txt", "WebView2-NOTICE.txt", "OFL-Inter.txt", "OFL-NotoSansSC.txt" })
         {
             StringAssert.Contains(Read("installer/build-installer.ps1"), name);
             StringAssert.Contains(Read("tools/relaunch-app.ps1"), name);

@@ -78,7 +78,7 @@ public sealed partial class SettingsPersistenceServiceTests
             Assert.AreEqual(0, resets);
             Assert.AreSame(monitors, vm.MonitorOptions);
             SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings([
-                new("first", "Test", QuickLaunchTargetKind.Executable, "test.exe")]));
+                new("first", "Test", QuickLaunchTargetKind.Executable, "C:/Test/test.exe")]));
             Assert.AreEqual("Test", vm.QuickLaunchEntries.Single().DisplayName);
         });
     }
@@ -161,7 +161,7 @@ public sealed partial class SettingsPersistenceServiceTests
             const string secret = "not-a-real-credential";
             SettingsManager.SetQQMusicFavoriteSettings(new(true, secret));
             states.Add(account.Text);
-            SettingsManager.SetNetEaseFavoriteSettings(new(true, "MUSIC_U=" + secret));
+            SettingsManager.SetNetEaseFavoriteSettings(new(true, "dpapi:v1:" + secret));
             states.Add(account.Text);
             SettingsManager.SetQQMusicFavoriteSettings(new(true, null));
             states.Add(account.Text);

@@ -212,6 +212,7 @@ public partial class TaskbarWindow
         // Retargeting keeps the elapsed interval as well as velocity. Repeated snapshots cannot slow time down.
         if (_sizeAnimationFrameCallbackActive) return;
         _sizeAnimationStopwatch.Restart();
+        _nextAdvanceSizeAnimationTick = 0;
         CompositionTarget.Rendering += AdvanceSizeAnimation;
         _sizeAnimationFrameCallbackActive = true;
     }
@@ -236,6 +237,8 @@ public partial class TaskbarWindow
         _capsuleResize.Reset(CurrentCapsuleLength);
     }
 
+    private long _nextAdvanceSizeAnimationTick;
+
     private void AdvanceSizeAnimation(object? sender, EventArgs e)
     {
         if (_isClosing || _isDragging || _isEnvironmentSuspended || IsBackgroundPruned || IsTaskbarPresentationSuspended)
@@ -249,6 +252,7 @@ public partial class TaskbarWindow
             return;
         }
 
+        if (!AFMediaBar.Classes.Services.DisplayRefreshRatePolicy.AcceptAnimationFrame(ref _nextAdvanceSizeAnimationTick, Stopwatch.GetTimestamp())) return;
         double elapsed = _sizeAnimationStopwatch.Elapsed.TotalMilliseconds;
         _sizeAnimationStopwatch.Restart();
         _capsuleResize.Advance(elapsed);
@@ -278,13 +282,8 @@ public partial class TaskbarWindow
     {
         if (!canPresent || rect.Right <= rect.Left || rect.Bottom <= rect.Top)
             return default;
-        if (!needsRim)
-            return rect;
-        int padding = (int)Math.Ceiling(AFMediaBar.Components.CapsuleRimLight.Extent * dpiScale);
-        rect.Left -= padding;
-        rect.Top -= padding;
-        rect.Right += padding;
-        rect.Bottom += padding;
+        // Non-zero halo alpha is interactive across process boundaries even after
+        // HTTRANSPARENT. The independent popup must never own the neighbouring slot.
         return rect;
     }
 

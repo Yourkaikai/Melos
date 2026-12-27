@@ -61,7 +61,7 @@ public static class LyricTimingPolicy
         return string.IsNullOrEmpty(fallback) ? null : fallback.ToLowerInvariant();
     }
 
-    private static string NormalizeRawPlayerId(string value)
+    internal static string NormalizeRawPlayerId(string value, bool preserveCase = false)
     {
         var candidate = value;
         int bangIndex = candidate.LastIndexOf('!');
@@ -91,7 +91,7 @@ public static class LyricTimingPolicy
                 candidate = candidate[..underscoreIndex];
         }
 
-        return candidate.Trim().ToLowerInvariant();
+        return preserveCase ? candidate.Trim() : candidate.Trim().ToLowerInvariant();
     }
 
     /// <summary>
@@ -216,7 +216,7 @@ public static class LyricTimingPolicy
                 for (int w = 0; w < srcWords.Count; w++)
                 {
                     var word = srcWords[w];
-                    dstWords[w] = new LyricWord(word.Start - advance, word.End - advance, word.Text);
+                    dstWords[w] = word with { Start = word.Start - advance, End = word.End - advance };
                 }
                 shiftedWords = dstWords;
             }
@@ -277,24 +277,27 @@ public static class LyricTimingPolicy
         }
 
         var lines = new List<LyricLine>(ordered.Count);
-        int nextIndex = 0;
+        int nextIndex = 0, nextLead = 0;
         for (var i = 0; i < ordered.Count; i++)
         {
             var draft = ordered[i];
             if (string.IsNullOrWhiteSpace(draft.Text)) continue;
             var start = draft.Start;
             while (nextIndex < ordered.Count && ordered[nextIndex].Start <= start) nextIndex++;
+            nextLead = Math.Max(nextLead, nextIndex);
+            while (nextLead < ordered.Count && ordered[nextLead].IsBackground) nextLead++;
+            int boundary = draft.IsBackground ? nextIndex : nextLead;
             var end = draft.End.GetValueOrDefault(double.NaN);
             bool explicitEnd = double.IsFinite(end) && end > start;
             if (!explicitEnd)
             {
                 end = trackDuration > start ? trackDuration : start + DefaultTailSeconds;
-                if (nextIndex < ordered.Count) end = ordered[nextIndex].Start;
+                if (boundary < ordered.Count) end = ordered[boundary].Start;
             }
             lines.Add(new LyricLine(start, end, draft.Text.Trim())
             {
-                HasExplicitEnd = explicitEnd || (nextIndex < ordered.Count && string.IsNullOrWhiteSpace(ordered[nextIndex].Text)),
-                Words = ClampWords(draft.Words, start, end),
+                HasExplicitEnd = explicitEnd || (boundary < ordered.Count && string.IsNullOrWhiteSpace(ordered[boundary].Text)),
+                Words = ClampWords(draft.Words, start, end, draft.Text.Trim()),
                 Translation = string.IsNullOrWhiteSpace(draft.Translation) ? null : draft.Translation.Trim(),
                 Romanization = string.IsNullOrWhiteSpace(draft.Romanization) ? null : draft.Romanization.Trim(),
                 IsBackground = draft.IsBackground
@@ -304,7 +307,7 @@ public static class LyricTimingPolicy
         return lines;
     }
 
-    private static IReadOnlyList<LyricWord> ClampWords(IReadOnlyList<LyricWord>? words, double start, double end)
+    private static IReadOnlyList<LyricWord> ClampWords(IReadOnlyList<LyricWord>? words, double start, double end, string text)
     {
         if (words is not { Count: > 0 })
         {
@@ -312,24 +315,27 @@ public static class LyricTimingPolicy
         }
 
         var ordered = new List<LyricWord>(words.Count);
-        bool alreadySorted = true;
+        int cursor = 0;
         double previousStart = double.NegativeInfinity;
         for (int i = 0; i < words.Count; i++)
         {
             var word = words[i];
-            if (string.IsNullOrEmpty(word.Text) || !double.IsFinite(word.Start) || !double.IsFinite(word.End) || word.End <= word.Start)
+            if (string.IsNullOrEmpty(word.Text) || !double.IsFinite(word.Start) || !double.IsFinite(word.End))
                 continue;
-            if (word.Start < previousStart) alreadySorted = false;
-            previousStart = word.Start;
-            ordered.Add(word);
+            // Consume the text of invalid syllables as well. A later occurrence
+            // then keeps its own character range even when the first cue is gone.
+            var token = word.Text.Trim();
+            int offsetInText = token.Length == 0 ? -1 : text.IndexOf(token, cursor, StringComparison.Ordinal);
+            if (offsetInText >= 0) cursor = offsetInText + token.Length;
+            if (word.End <= word.Start) continue;
+            var onset = Math.Max(previousStart, word.Start);
+            previousStart = onset;
+            ordered.Add(word with { Start = onset, End = Math.Max(onset + .001, word.End),
+                TextStart = offsetInText < 0 ? null : offsetInText });
         }
         if (ordered.Count == 0)
         {
             return [];
-        }
-        if (!alreadySorted)
-        {
-            ordered = ordered.OrderBy(static word => word.Start).ToList();
         }
 
         // QRC 一类的逐字文本把音节时间写成相对行起的偏移：整条音节时间轴落在行起之前且自身有长度时，
@@ -357,7 +363,7 @@ public static class LyricTimingPolicy
                 continue;
             }
 
-            clamped.Add(new LyricWord(wordStart, wordEnd, word.Text));
+            clamped.Add(word with { Start = wordStart, End = wordEnd });
         }
 
         return clamped;

@@ -84,7 +84,12 @@ public sealed class InstallCoordinatorMutex : IDisposable
                 // Ownership is not requested: the installer only checks that the kernel object exists, and an
                 // open handle is what keeps it existing.
                 _machineWide = machineWide;
-                if (machineWide) _machine = OpenMachineMarker();
+                if (machineWide)
+                {
+                    try { _machine = OpenMachineMarker(); }
+                    catch (Exception error) when (error is UnauthorizedAccessException or WaitHandleCannotBeOpenedException or System.IO.IOException)
+                    { ServiceFailureLog.Report("InstallCoordinatorMutex", error); }
+                }
                 _mutex = new Mutex(initiallyOwned: false, MutexName);
                 return true;
             }

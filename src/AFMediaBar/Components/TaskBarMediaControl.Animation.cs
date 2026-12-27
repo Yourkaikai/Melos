@@ -36,7 +36,10 @@ public partial class TaskBarMediaControl
             return;
         }
         if (IsLoaded && IsVisible && !IsBackgroundPruned)
+        {
             ResumeBackgroundTimers();
+            NotifyAudioPresentationChanged();
+        }
     }
 
     private const double LyricFitTolerance = 2;
@@ -68,6 +71,10 @@ public partial class TaskBarMediaControl
             button.PreviewMouseLeftButtonDown += (_, _) => AnimateTransportPress(button, true);
             button.PreviewMouseLeftButtonUp += (_, _) => AnimateTransportPress(button, false);
             button.MouseLeave += (_, _) => AnimateTransportPress(button, false);
+            button.LostMouseCapture += (_, _) => AnimateTransportPress(button, false);
+            button.LostKeyboardFocus += (_, _) => AnimateTransportPress(button, false);
+            button.IsEnabledChanged += (_, _) => { if (!button.IsEnabled) AnimateTransportPress(button, false); };
+            button.IsVisibleChanged += (_, _) => { if (!button.IsVisible) AnimateTransportPress(button, false); };
         }
     }
 
@@ -228,6 +235,7 @@ public partial class TaskBarMediaControl
         if (ReferenceEquals(element, SongLyrics) && SongLyricsPanel.Visibility == Visibility.Visible)
             state.Base = ResolveFittingLyricText(available);
 
+        state.RightToLeft = KineticLyricPresenter.UseRtlShaping(state.Base);
         var measured = MeasureMarqueeWidth(state);
         var overflow = enabled && available > 0
             ? TaskbarExperiencePolicy.CalculateMarqueeOverflow(measured, available)
@@ -468,8 +476,9 @@ public partial class TaskBarMediaControl
         // When the window is wider than its container, centring or right alignment would push its head outside and the window would no
         // longer read as "starting from the beginning"; while advancing it is rendered left-aligned, and ApplyMarqueeLayout restores the
         // user's alignment from the settings once advancing stops.
-        if (element.TextAlignment != TextAlignment.Left)
-            element.TextAlignment = TextAlignment.Left;
+        var alignment = state.RightToLeft ? TextAlignment.Right : TextAlignment.Left;
+        if (element.TextAlignment != alignment)
+            element.TextAlignment = alignment;
 
         foreach (var (mirrored, _) in state.MirroredLayers)
         {
@@ -479,8 +488,8 @@ public partial class TaskBarMediaControl
                 mirrored.SetCurrentValue(TextBlock.TextTrimmingProperty, TextTrimming.None);
             if (Math.Abs(mirrored.Width - state.AvailableWidth) > 0.01)
                 mirrored.SetCurrentValue(FrameworkElement.WidthProperty, state.AvailableWidth);
-            if (mirrored.TextAlignment != TextAlignment.Left)
-                mirrored.SetCurrentValue(TextBlock.TextAlignmentProperty, TextAlignment.Left);
+            if (mirrored.TextAlignment != alignment)
+                mirrored.SetCurrentValue(TextBlock.TextAlignmentProperty, alignment);
         }
 
         state.DevicePixelScale = ResolveDevicePixelScale(element);
@@ -518,12 +527,12 @@ public partial class TaskBarMediaControl
         // device pixel per frame is just as continuous at 60 fps.
         offset = SnapToDevicePixel(offset, state.DevicePixelScale);
 
-        WriteMarqueeOffset(state.Transform, offset);
+        WriteMarqueeOffset(state.Transform, state.RightToLeft ? -offset : offset);
         if (ReferenceEquals(state.Element, SongLyrics))
             PositionCapsuleGlyphs(state);
         foreach (var (_, transform) in state.MirroredLayers)
         {
-            WriteMarqueeOffset(transform, offset);
+            WriteMarqueeOffset(transform, state.RightToLeft ? -offset : offset);
         }
 
         if (showingWindow)
@@ -535,7 +544,7 @@ public partial class TaskBarMediaControl
             double viewportWidth = usesInkEnd ? SnapToDevicePixel(state.AvailableWidth, state.DevicePixelScale) : state.AvailableWidth;
             double right = state.WindowWidthDip + (usesInkEnd ? offset + state.TrailingInkOverhang : state.OffsetDip - 1);
             bool overflowsRight = !state.Following || right > viewportWidth;
-            UpdateOverflowEdgeFade(state, viewportWidth, overflowsLeft, overflowsRight);
+            UpdateOverflowEdgeFade(state, viewportWidth, state.RightToLeft ? overflowsRight : overflowsLeft, state.RightToLeft ? overflowsLeft : overflowsRight);
         }
     }
 
@@ -802,6 +811,7 @@ public partial class TaskBarMediaControl
             state.Base,
             (int)Math.Floor(state.Position),
             Math.Max(0, contentLength - 1));
+        windowStart = MarqueeTextBoundary.SnapBackward(state.Base, windowStart);
         var windowLeftWidth = MarqueeFollowPolicy.ResolveWidthAt(widths, measured, windowStart);
         state.OffsetDip = -(MarqueeFollowPolicy.ResolveWidthAt(widths, measured, state.Position) - windowLeftWidth);
         if (usesInkEnd && overflow > 0 && dropped == overflow)
@@ -812,7 +822,7 @@ public partial class TaskBarMediaControl
         if (windowStart != state.WindowStart ||
             !ShowsMarqueeWindow(state) ||
             Math.Abs(state.Element.Width - state.AvailableWidth) > 0.01 ||
-            state.Element.TextAlignment != TextAlignment.Left)
+            state.Element.TextAlignment != (state.RightToLeft ? TextAlignment.Right : TextAlignment.Left))
         {
             state.WindowStart = windowStart;
             WriteMarqueeWindow(state);
@@ -970,6 +980,7 @@ public partial class TaskBarMediaControl
 
         /// <summary>应用写入的原文。/ Content written by the application.</summary>
         public string Base { get; set; } = string.Empty;
+        public bool RightToLeft { get; set; }
 
         /// <summary>我们最后写进去的窗口文字。/ Window text written last time.</summary>
         public string Window { get; set; } = string.Empty;
@@ -1052,7 +1063,7 @@ public partial class TaskBarMediaControl
         new FormattedText(
             text,
             Translations.ActiveCulture,
-            FlowDirection.LeftToRight,
+            KineticLyricPresenter.UseRtlShaping(text) ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
             new Typeface(source.FontFamily, source.FontStyle, source.FontWeight, source.FontStretch),
             fontSize ?? source.FontSize,
             Brushes.Transparent,
@@ -1083,20 +1094,20 @@ public partial class TaskBarMediaControl
             }
 
             var duration = motion.StandardDuration;
-            var opacityAnimation = new DoubleAnimation
+            var opacityAnimation = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
             {
                 From = 0.0,
                 To = _isTaskbarHoverVisible ? TaskbarCoveredOpacity : 1.0,
                 Duration = duration,
                 EasingFunction = CreateEaseOut()
-            };
-            var translateAnimation = new DoubleAnimation
+            });
+            var translateAnimation = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
             {
                 From = -6,
                 To = 0,
                 Duration = duration,
                 EasingFunction = CreateEaseOut()
-            };
+            });
 
             SongInfoStackPanel.BeginAnimation(OpacityProperty, opacityAnimation);
             var translateTransform = new TranslateTransform();
@@ -1195,12 +1206,12 @@ public partial class TaskBarMediaControl
         var easingMode = isCovered ? EasingMode.EaseOut : EasingMode.EaseInOut;
         if (blur is not null)
         {
-            var radiusAnimation = new DoubleAnimation
+            var radiusAnimation = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
             {
                 To = targetRadius,
                 Duration = duration,
                 EasingFunction = easingMode == EasingMode.EaseOut ? CreateEaseOut() : CreateEaseInOut()
-            };
+            });
             if (targetRadius <= 0)
             {
                 // 恢复动画结束后立即移除 Effect 节点，让文字回到直接合成的清晰状态。
@@ -1220,20 +1231,20 @@ public partial class TaskBarMediaControl
 
             blur.BeginAnimation(BlurEffect.RadiusProperty, radiusAnimation, HandoffBehavior.SnapshotAndReplace);
         }
-        SongInfoStackPanel.BeginAnimation(OpacityProperty, new DoubleAnimation
+        SongInfoStackPanel.BeginAnimation(OpacityProperty, DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
         {
             To = targetOpacity,
             Duration = duration,
             EasingFunction = easingMode == EasingMode.EaseOut ? CreateEaseOut() : CreateEaseInOut()
-        }, HandoffBehavior.SnapshotAndReplace);
+        }), HandoffBehavior.SnapshotAndReplace);
         if (TaskbarRestProgress is not null)
         {
-            TaskbarRestProgress.BeginAnimation(OpacityProperty, new DoubleAnimation
+            TaskbarRestProgress.BeginAnimation(OpacityProperty, DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
             {
                 To = isCovered ? 0 : 1,
                 Duration = duration,
                 EasingFunction = easingMode == EasingMode.EaseOut ? CreateEaseOut() : CreateEaseInOut()
-            }, HandoffBehavior.SnapshotAndReplace);
+            }), HandoffBehavior.SnapshotAndReplace);
         }
     }
 
@@ -1248,12 +1259,12 @@ public partial class TaskBarMediaControl
             return;
         }
 
-        TaskbarDirectFullPanelHandle.BeginAnimation(OpacityProperty, new DoubleAnimation
+        TaskbarDirectFullPanelHandle.BeginAnimation(OpacityProperty, DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
         {
             To = targetOpacity,
             Duration = motion.FastDuration,
             EasingFunction = targetOpacity > 0 ? CreateEaseOut() : CreateEaseInOut()
-        }, HandoffBehavior.SnapshotAndReplace);
+        }), HandoffBehavior.SnapshotAndReplace);
     }
 
     private void AnimateComponentHover(Border surface, bool isHovered, bool immediate = false)
@@ -1314,30 +1325,30 @@ public partial class TaskBarMediaControl
         }
 
         var duration = motion.StandardDuration;
-        background.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation
+        background.BeginAnimation(SolidColorBrush.ColorProperty, DisplayRefreshRatePolicy.AtCurrentRate(new ColorAnimation
         {
             To = backgroundColor,
             Duration = duration,
             EasingFunction = easingMode == EasingMode.EaseOut ? CreateEaseOut() : CreateEaseInOut()
-        });
-        background.BeginAnimation(SolidColorBrush.OpacityProperty, new DoubleAnimation
+        }));
+        background.BeginAnimation(SolidColorBrush.OpacityProperty, DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
         {
             To = backgroundOpacity,
             Duration = duration,
             EasingFunction = easingMode == EasingMode.EaseOut ? CreateEaseOut() : CreateEaseInOut()
-        });
-        border.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation
+        }));
+        border.BeginAnimation(SolidColorBrush.ColorProperty, DisplayRefreshRatePolicy.AtCurrentRate(new ColorAnimation
         {
             To = borderColor,
             Duration = duration,
             EasingFunction = easingMode == EasingMode.EaseOut ? CreateEaseOut() : CreateEaseInOut()
-        });
-        border.BeginAnimation(SolidColorBrush.OpacityProperty, new DoubleAnimation
+        }));
+        border.BeginAnimation(SolidColorBrush.OpacityProperty, DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
         {
             To = borderOpacity,
             Duration = duration,
             EasingFunction = easingMode == EasingMode.EaseOut ? CreateEaseOut() : CreateEaseInOut()
-        });
+        }));
     }
 
     private void RefreshTaskbarHoverAppearance()
@@ -1945,7 +1956,7 @@ public partial class TaskBarMediaControl
         if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(UpdateArtworkSpin); return; }
         if (SongImageSpin is null) return;
 
-        if (!IsLoaded || !IsVisible || !_isConnected || !ArtworkSpinPolicy.ShouldSpin(
+        if (!IsLoaded || !IsVisible || !_isConnected || !SongImageBorder.IsVisible || !ArtworkSpinPolicy.ShouldSpin(
                 true, SongImage?.ImageSource is not null, CurrentMotion.UseContinuousMotion, IsAdvancePruned))
         {
             StopArtworkSpinForUnload();
@@ -2131,6 +2142,7 @@ public partial class TaskBarMediaControl
             return;
 
         if (!IsLoaded || !IsVisible || !_isConnected || !CurrentMotion.UseContinuousMotion || IsAdvancePruned ||
+            IsTaskbarCorner || _currentMode != WindowMode.Taskbar || !AmbientGlow.IsVisible ||
             !SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled)
         {
             StopAmbientGlowFlowForUnload();
@@ -2167,16 +2179,16 @@ public partial class TaskBarMediaControl
             // Settle: ease back to the origin (the centre of the flow span) with a generation latch, so a
             // quick resume invalidates the callback.
             var generation = _glowFlowGeneration;
-            var settleX = new DoubleAnimation(currentX, 0, new Duration(AmbientGlowFlowPolicy.SettleDuration))
+            var settleX = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(currentX, 0, new Duration(AmbientGlowFlowPolicy.SettleDuration))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.HoldEnd,
-            };
-            var settleY = new DoubleAnimation(currentY, 0, new Duration(AmbientGlowFlowPolicy.SettleDuration))
+            });
+            var settleY = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(currentY, 0, new Duration(AmbientGlowFlowPolicy.SettleDuration))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.HoldEnd,
-            };
+            });
             Timeline.SetDesiredFrameRate(settleX, ambientGlowFps);
             Timeline.SetDesiredFrameRate(settleY, ambientGlowFps);
             settleX.Completed += (_, _) =>
@@ -2200,14 +2212,14 @@ public partial class TaskBarMediaControl
         // seamlessly at the endpoint and the light always travels near the origin instead of hanging off-centre.
         var drift = AmbientGlowFlowPolicy.DriftDistance;
         var startGeneration = _glowFlowGeneration;
-        var glideX = new DoubleAnimation(currentX, -drift, new Duration(AmbientGlowFlowPolicy.DriftDuration))
+        var glideX = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(currentX, -drift, new Duration(AmbientGlowFlowPolicy.DriftDuration))
         {
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
-        };
-        var glideY = new DoubleAnimation(currentY, -drift, new Duration(AmbientGlowFlowPolicy.DriftDuration))
+        });
+        var glideY = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(currentY, -drift, new Duration(AmbientGlowFlowPolicy.DriftDuration))
         {
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
-        };
+        });
         Timeline.SetDesiredFrameRate(glideX, ambientGlowFps);
         Timeline.SetDesiredFrameRate(glideY, ambientGlowFps);
         void AttachLoop()
@@ -2215,12 +2227,12 @@ public partial class TaskBarMediaControl
             if (startGeneration != _glowFlowGeneration || !_glowFlowing)
                 return;
             int loopFps = Math.Min(30, DisplayRefreshRatePolicy.CurrentDesiredFrameRate);
-            var loopX = new DoubleAnimation(-drift, drift, new Duration(AmbientGlowFlowPolicy.DriftDuration))
+            var loopX = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(-drift, drift, new Duration(AmbientGlowFlowPolicy.DriftDuration))
             {
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
-            };
+            });
             Timeline.SetDesiredFrameRate(loopX, loopFps);
             var loopY = loopX.Clone();
             Timeline.SetDesiredFrameRate(loopY, loopFps);

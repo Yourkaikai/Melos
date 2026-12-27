@@ -35,7 +35,7 @@ public partial class TaskbarFullPanelWindow
         ? PanelPreferences.MelodyStyle : PanelPreferences.InterludeStyle;
     private bool ShowsOutroLyric => _melodyMode == PanelMelodyStageMode.Outro &&
         _melodyEffectiveStyle == PanelMelodyStyle.Dots && MelodyStage.DotsInLyricLine;
-    private bool EmphasizesNextLyric => _melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
+    private bool EmphasizesNextLyric => _melodyEffectiveStyle != PanelMelodyStyle.Off && _melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
     private bool HasTopStageOverlay =>
         _onboardingBannerMode != PanelOnboardingBannerMode.None ||
         ConnectionGuideOverlay?.Visibility == Visibility.Visible;
@@ -132,7 +132,7 @@ public partial class TaskbarFullPanelWindow
             MelodyStage.SetInterludeMode(EmphasizesNextLyric, animate: false);
         }
 
-        bool hideContextNow = EmphasizesNextLyric || _melodyMode == PanelMelodyStageMode.Outro;
+        bool hideContextNow = EmphasizesNextLyric || (ShowsMelody && _melodyMode == PanelMelodyStageMode.Outro);
         if (modeChanged || wasShowingOutroLyric != ShowsOutroLyric ||
             (hideContextNow && !ShowsOutroLyric && PrevLyricHost is { Opacity: > 0.01 }))
             UpdateMelodyInterludeClearance(allowTransitions, previewGlideActive: _panelLyricGlide is { PreviewEntry: true });
@@ -212,7 +212,7 @@ public partial class TaskbarFullPanelWindow
             return;
 
         bool preview = EmphasizesNextLyric;
-        bool hideContext = preview || _melodyMode == PanelMelodyStageMode.Outro;
+        bool hideContext = preview || (ShowsMelody && _melodyMode == PanelMelodyStageMode.Outro);
         PreviewLyricSeekButton.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
         // The centered stack must reserve the same row heights as the upcoming sung line,
         // including its translation, even while the surrounding text is hidden.
@@ -229,7 +229,7 @@ public partial class TaskbarFullPanelWindow
         // immediately so the same lyric never appears duplicated in two rows; also clear translation before swapping.
         GlassControlMotion.Animate(NextLyricHost, OpacityProperty, hideContext ? 0 : 1, duration, animate && !previewGlideActive);
         GlassControlMotion.Animate(Next2LyricHost, OpacityProperty, hideContext ? 0 : 1, duration, animate);
-        GlassControlMotion.Animate(LiveLyricsCard, OpacityProperty, _melodyMode == PanelMelodyStageMode.Outro ? 0 : 1, duration, animate);
+        GlassControlMotion.Animate(LiveLyricsCard, OpacityProperty, ShowsMelody && _melodyMode == PanelMelodyStageMode.Outro ? 0 : 1, duration, animate);
         GlassControlMotion.Animate(PanelTranslationLyric, OpacityProperty, hideContext ? 0 : 0.78, duration, animate && !preview);
     }
 

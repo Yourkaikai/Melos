@@ -526,13 +526,6 @@ public sealed class FocusFlightTransitionWindow : Window
             Opacity = 1.0,
             IsHitTestVisible = false
         };
-        if (sourceWindow is GameCapsuleWindow)
-        {
-            // Keep the cover round and the type at its native aspect. The field,
-            // not a bitmap of the controls, is what grows to fill the screen.
-            _cardSnapshotImage.MaxWidth = startRect.Width / Math.Max(.5,sourceDpi.DpiScaleX) * 1.14;
-            _cardSnapshotImage.MaxHeight = startRect.Height / Math.Max(.5,sourceDpi.DpiScaleY) * 1.14;
-        }
         RenderOptions.SetBitmapScalingMode(_cardSnapshotImage, BitmapScalingMode.HighQuality);
 
         _rimBorder = new Border
@@ -638,35 +631,24 @@ public sealed class FocusFlightTransitionWindow : Window
     private void Launch()
     {
         using var operation = new UiFreezeWatchdog.Operation("Focus.Launch");
-        try
+        _hwnd = new WindowInteropHelper(this).EnsureHandle();
+        ApplyExtendedWindowStyles(_hwnd);
+        if (_useStationaryCanvas)
         {
-            _hwnd = new WindowInteropHelper(this).EnsureHandle();
+            LockStationaryCanvasBounds(forceTopmost: true);
+            ApplyStationaryFrame(0.0);
+            Show();
             ApplyExtendedWindowStyles(_hwnd);
-            if (_useStationaryCanvas)
-            {
-                LockStationaryCanvasBounds(forceTopmost: true);
-                ApplyStationaryFrame(0.0);
-                Show();
-                ApplyExtendedWindowStyles(_hwnd);
-                LockStationaryCanvasBounds(forceTopmost: true);
-                _stationaryCanvasDpi = VisualTreeHelper.GetDpi(this);
-                ApplyStationaryFrame(0.0);
-            }
-            else
-            {
-                ApplyFrame(0.0, forceTopmost: true);
-                Show();
-                ApplyExtendedWindowStyles(_hwnd);
-                ApplyFrame(0.0, forceTopmost: true);
-            }
+            LockStationaryCanvasBounds(forceTopmost: true);
+            _stationaryCanvasDpi = VisualTreeHelper.GetDpi(this);
+            ApplyStationaryFrame(0.0);
         }
-        catch (Exception ex)
+        else
         {
-            AppLogService.Current?.Warn("FocusFlight", $"启动跨屏飞行过渡失败 / Focus flight launch failed: {ex.Message}");
-            _cancelled = true;
-            if (!_closed)
-                Close();
-            FocusLyricsWindow.Open(_mediaSessionService, HasUsableMonitor(_targetMonitor) ? _targetMonitor : null);
+            ApplyFrame(0.0, forceTopmost: true);
+            Show();
+            ApplyExtendedWindowStyles(_hwnd);
+            ApplyFrame(0.0, forceTopmost: true);
         }
     }
 
@@ -690,6 +672,11 @@ public sealed class FocusFlightTransitionWindow : Window
 
     private void CarryLine(FocusFlightFrame frame,double scaleX,double scaleY)
     {
+        if (_sourceWindow is GameCapsuleWindow)
+        {
+            _cardSnapshotImage.MaxWidth = _startRect.Width / scaleX * 1.14;
+            _cardSnapshotImage.MaxHeight = _startRect.Height / scaleY * 1.14;
+        }
         if (_carriedLine == null)
         {
             _cardSnapshotImage.Opacity = frame.CardImageOpacity;
@@ -769,6 +756,7 @@ public sealed class FocusFlightTransitionWindow : Window
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
+        WindowHelper.SetNoActivate(this);
         ApplyExtendedWindowStyles(_hwnd);
     }
 
@@ -1599,6 +1587,12 @@ public sealed class FocusDisplayTargetPickerWindow : Window
         AnimateEntrance();
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (IsLoaded) Dispatcher.BeginInvoke(new Action(PositionNearTrigger));
+    }
+
     private void PositionNearTrigger()
     {
         var hwnd = new WindowInteropHelper(this).Handle;
@@ -1649,9 +1643,9 @@ public sealed class FocusDisplayTargetPickerWindow : Window
             HwndTopmost,
             (int)Math.Round(x),
             (int)Math.Round(y),
-            0,
-            0,
-            NativeMethods.SWP_NOSIZE);
+            (int)Math.Ceiling(popupW),
+            (int)Math.Ceiling(popupH),
+            NativeMethods.SWP_NOACTIVATE);
     }
 
     private void AnimateEntrance()
@@ -1666,8 +1660,8 @@ public sealed class FocusDisplayTargetPickerWindow : Window
         _motionRoot.Opacity = 0.0;
         _slideTransform.Y = _placedAbove ? 5.0 : -5.0;
 
-        _motionRoot.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, duration) { EasingFunction = ease });
-        _slideTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(_slideTransform.Y, 0.0, duration) { EasingFunction = ease });
+        _motionRoot.BeginAnimation(OpacityProperty, DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(0.0, 1.0, duration) { EasingFunction = ease }));
+        _slideTransform.BeginAnimation(TranslateTransform.YProperty, DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(_slideTransform.Y, 0.0, duration) { EasingFunction = ease }));
     }
 
     private void OnDeactivated(object? sender, EventArgs e) => DismissWithoutSelection();

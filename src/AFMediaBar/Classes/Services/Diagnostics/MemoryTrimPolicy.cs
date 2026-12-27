@@ -169,7 +169,7 @@ public static class MemoryTrimPolicy
             return true;
         }
 
-        if (lastTrimUtc == default)
+        if (lastTrimUtc == default || nowUtc < lastTrimUtc)
         {
             return true;
         }

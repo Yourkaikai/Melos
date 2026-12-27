@@ -75,7 +75,13 @@ public static class QQMusicFavoriteWriteVerifyPolicy
     public static bool MatchesTarget(bool? actual, bool expected) =>
         actual is { } value && value == expected;
 
-    private static bool? ReadBoolish(JsonElement value) => value.ValueKind switch
+    private static bool? ReadBoolish(JsonElement value)
+    {
+        try { return DecodeBoolish(value); }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private static bool? DecodeBoolish(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.True => true,
         JsonValueKind.False => false,

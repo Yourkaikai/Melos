@@ -399,6 +399,17 @@ public partial class DisplayModesViewModel : ObservableObject
     }
 
     /// <summary>用于 Hex 输入框旁色点预览的实时画刷。 / Live brush for the color preview dot beside the custom hex input.</summary>
+    public string EffectiveSolidHex => ColorHex.TryParse(_capsuleSolidColorHex, out var color)
+        ? ColorHex.Format(color) : SettingsManager.Current.TaskbarExperience.Normalize().CapsuleSolidColor;
+
+    internal void DiscardSolidDraft()
+    {
+        SyncSolidCapsuleColorFromSettings();
+        ShowCapsuleSolidColorError = false;
+        OnPropertyChanged(nameof(CapsuleSolidColorHex));
+        OnPropertyChanged(nameof(CapsuleSolidPreviewBrush));
+    }
+
     public Brush CapsuleSolidPreviewBrush
     {
         get
@@ -1300,7 +1311,9 @@ public partial class DisplayModesViewModel : ObservableObject
         _isUpdatingExperience = true;
         try
         {
+            bool changedMode = value.CapsuleBackgroundMode != SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
             EditCapsule(() => SettingsManager.SetTaskbarExperienceSettings(value.Normalize()));
+            if (changedMode) DiscardSolidDraft();
         }
         finally
         {
@@ -1405,7 +1418,7 @@ public partial class DisplayModesViewModel : ObservableObject
             RefreshRestComponentEntries();
         }
         else if (e.PropertyName is nameof(AppSettings.Position) or nameof(AppSettings.TaskbarBarManualPadding)
-                 or nameof(AppSettings.TaskbarBarSlotCenter))
+                 or nameof(AppSettings.TaskbarBarSlotCenter) or nameof(AppSettings.MonitorDocks))
         {
             OnPropertyChanged(nameof(TaskbarPosition));
             OnPropertyChanged(nameof(TaskbarDockHint));

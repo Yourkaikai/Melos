@@ -125,7 +125,7 @@ public partial class TaskbarFullPanelWindow
             double strength = EffectiveDrumStrength;
             var pose = LyricDrumProjectionPolicy.Evaluate(restAngleDegrees, strength, allowBlur: false);
             AnimateDrumRowToPose(drumScale, shift, pose, TimeSpan.FromMilliseconds(210), animate);
-            if (host is not null && !EmphasizesNextLyric && !ShowsMelody && _melodyMode != PanelMelodyStageMode.Outro)
+            if (host is not null && !EmphasizesNextLyric && !ShowsMelody && (!ShowsMelody || _melodyMode != PanelMelodyStageMode.Outro))
             {
                 double hostOpacity = ResolveRestingContextHostOpacity(restAngleDegrees, pose.Opacity, strength);
                 GlassControlMotion.Animate(host, UIElement.OpacityProperty, hostOpacity, TimeSpan.FromMilliseconds(210), animate);
@@ -208,7 +208,7 @@ public partial class TaskbarFullPanelWindow
         if (ActiveLyricShift is not null) ActiveLyricShift.Y = 0;
         if (PanelTranslationShift is not null) PanelTranslationShift.Y = 0;
 
-        bool hideContext = EmphasizesNextLyric || _melodyMode == PanelMelodyStageMode.Outro;
+        bool hideContext = EmphasizesNextLyric || ShowsMelody && _melodyMode == PanelMelodyStageMode.Outro;
         if (!_prevDrumHovered)
         {
             var prevPose = LyricDrumProjectionPolicy.Evaluate(LyricDrumProjectionPolicy.PreviousRestAngleDegrees, strength, allowBlur: false);
@@ -750,7 +750,7 @@ public partial class TaskbarFullPanelWindow
             PanelDepartingLyricHost.Opacity = 0;
             PanelDepartingLyricHost.Visibility = Visibility.Collapsed;
         }
-        if (!glide.PreviewEntry && !EmphasizesNextLyric && _melodyMode != PanelMelodyStageMode.Outro)
+        if (!glide.PreviewEntry && !EmphasizesNextLyric && (!ShowsMelody || _melodyMode != PanelMelodyStageMode.Outro))
         {
             PanelTranslationLyric.Opacity = 0.84;
             if (PanelTranslationShift is not null) PanelTranslationShift.Y = 0;

@@ -1,5 +1,6 @@
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Services.Lyrics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -24,6 +25,25 @@ public sealed class LyricTimingSettingsTests
         SettingsManager.SetUserDefaults(null);
         SettingsManager.Replace(new AppSettings());
         if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
+    }
+
+    [TestMethod]
+    public void Bug976_PlayerDefaultSurvivesMissingKeyAndLxSharesOnlyTheSameEdition()
+    {
+        const string source = "lx-music-desktop.exe";
+        var lx = new LxMusicMediaProvider.LxMusicStatus("Example", "Artist", "A", "", 4, 101, 1, true, false);
+        string Key(LxMusicMediaProvider.LxMusicStatus status) =>
+            LxMusicMediaProvider.TimingKey(LxMusicMediaProvider.TrackKey(status));
+        Assert.IsFalse(Key(lx).Contains("Example", StringComparison.Ordinal));
+        Assert.AreEqual(Key(lx), Key(lx with { ProgressSeconds = 78 }));
+        Assert.AreNotEqual(Key(lx), Key(lx with { AlbumName = "B" }));
+        SettingsManager.Replace(new AppSettings
+        {
+            PlayerLyricTimingOffsets = new Dictionary<string, int> { ["lxmusic"] = 5 },
+            LyricTimingOffsets = new Dictionary<string, int> { [Key(lx)] = 2 }
+        });
+        Assert.AreEqual(5, LyricTimingPolicy.ResolveEffectiveOffsetTenths(null, source));
+        Assert.AreEqual(7, LyricTimingPolicy.ResolveEffectiveOffsetTenths(Key(lx), source));
     }
 
     [TestMethod]

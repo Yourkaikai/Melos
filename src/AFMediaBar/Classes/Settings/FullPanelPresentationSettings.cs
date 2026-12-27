@@ -31,6 +31,8 @@ public readonly record struct FullPanelPresentationSettings
     public bool DotsInLyricLine { get; init; } = true;
     public GradFlowMaterialSettings CausticsMaterial { get; init; } = GradFlowMaterialSettings.Caustics;
     public GradFlowMaterialSettings AuroraMaterial { get; init; } = GradFlowMaterialSettings.Aurora;
+    internal bool HasShaderMaterial => VisualTheme is PlayerVisualTheme.Caustics or PlayerVisualTheme.Aurora;
+
     public GradFlowMaterialSettings GetMaterial() => VisualTheme == PlayerVisualTheme.Caustics ? CausticsMaterial : AuroraMaterial;
     public FullPanelPresentationSettings WithMaterial(GradFlowMaterialSettings material) => VisualTheme == PlayerVisualTheme.Caustics
         ? this with { CausticsMaterial = material.Normalize(GradFlowMaterialSettings.Caustics) } : this with { AuroraMaterial = material.Normalize() };

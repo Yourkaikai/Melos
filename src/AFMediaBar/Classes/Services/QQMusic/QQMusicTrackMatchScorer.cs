@@ -177,11 +177,11 @@ public static class QQMusicTrackMatchScorer
 {
     private const int MaxWaterfallQueries = 8;
 
-    private static readonly Regex HtmlTagRegex = new(@"</?em\b[^>]*>|<[^>]+>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex HtmlTagRegex = new(@"</?(?:em|b|strong|span)(?:\s+[^<>]*)?>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex FeaturedCreditRegex = new(
         @"(?:[\(\[（【]\s*(?:feat(?:uring)?\.?|ft\.?|with)\s+(?<guest>[^)\]）】]+)[)\]）】]|\s+(?:-\s*)?(?:feat(?:uring)?\.?|ft\.?|featuring)\s+(?<guest>[^\(\[（【]+)$)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.NonBacktracking);
 
     private static readonly Regex ParentheticalSegmentRegex = new(
         @"[\(\[（【「](?<inner>[^\(\)\[\]（）【】「」]*)[\)\]）】」]",

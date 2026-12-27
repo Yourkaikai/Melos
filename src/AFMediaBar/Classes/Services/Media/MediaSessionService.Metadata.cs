@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Abstractions;
 using Windows.Media.Control;
-using static WindowsMediaController.MediaManager;
 using MediaProperties = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties;
 
 namespace AFMediaBar.Classes.Services;
@@ -21,7 +21,7 @@ public sealed partial class MediaSessionService
         // Only force a cross-process metadata refresh when Apple Music actually crosses the stalled-feed watchdog window.
         refresh |= IsAppleMusic(session.Id) &&
                    _appleSnapshotTimer.IsEnabled &&
-                   now - state.CompletedAt >= _appleSnapshotTimer.Interval &&
+                   (now < state.CompletedAt || now - state.CompletedAt >= _appleSnapshotTimer.Interval) &&
                    ShouldRunAppleWatchdogRefresh(now, _lastAppleNativeEventAt, _appleSnapshotTimer.Interval);
         refresh |= _selection.SelectedKey == session.Id && state.NetEaseRetryDue(now) &&
                    (state.AlternateControl == null || !ReferenceEquals(state.AlternateControl, _observedAlternate));
@@ -97,12 +97,14 @@ public sealed partial class MediaSessionService
                 {
                     var type = control.GetPlaybackInfo()?.PlaybackType;
                     excluded = type is Windows.Media.MediaPlaybackType.Video or Windows.Media.MediaPlaybackType.Image ||
-                        !await MyPlayerGoAudio.IsMusicAsync(session.Id, properties.PlaybackType ?? type,
-                            properties.Title, properties.Artist, properties.AlbumTitle);
+                        properties.PlaybackType is Windows.Media.MediaPlaybackType.Video or Windows.Media.MediaPlaybackType.Image;
+                    if (!excluded && !await MyPlayerGoAudio.IsMusicAsync(session.Id, properties.PlaybackType ?? type,
+                            properties.Title, properties.Artist, properties.AlbumTitle))
+                        properties = null;
                 }
                 catch (Exception ex)
                 {
-                    excluded = true;
+                    properties = null;
                     failure = ex;
                 }
                 if (!StillCurrent()) return;
@@ -137,6 +139,15 @@ public sealed partial class MediaSessionService
                 {
                     _selection.ClearSelection();
                     _snapshotBuilder.ResetSelectedLyrics();
+                }
+                if (!excluded && properties is null && state.AllowMixedRetry())
+                    _ = RetryMixedAsync();
+                async Task RetryMixedAsync()
+                {
+                    await Task.Delay(SessionMetadataRead<MediaProperties>.RetryDelay);
+                    if (StillCurrent() && state.IsCurrent(revision) && _pruneLevel < MemoryPruneLevel.DisplayOff &&
+                        GetCurrentControlSession(session) is { } live)
+                        GetMetadata(session, live, refresh: true);
                 }
                 ScheduleSessionsRefresh(refreshArtwork: !excluded);
             }
@@ -238,7 +249,7 @@ public sealed partial class MediaSessionService
         if (ReferenceEquals(sender, _observedAlternate)) ScheduleRefresh();
     }
 
-    private void OnAnyMediaPropertyChanged(MediaSession session, MediaProperties _)
+    private void OnAnyMediaPropertyChanged(MediaSession session)
     {
         QueueMediaChange(session);
         if (!ReferenceEquals(session, _snapshotSession)) NotifyNetEaseTrackAvailable(session);
@@ -353,8 +364,8 @@ internal sealed class SessionMetadataRead<T> where T : class
     };
 
     internal bool NetEaseRetryDue(DateTimeOffset now) => _needsSelectedRead || _loadingReads > 0 &&
-        now - CompletedAt >= (AlternateControl != null ? TimeSpan.FromSeconds(4) :
-            NetEaseRetryDelay ?? TimeSpan.FromSeconds(15));
+        (now < CompletedAt || now - CompletedAt >= (AlternateControl != null ? TimeSpan.FromSeconds(4) :
+            NetEaseRetryDelay ?? TimeSpan.FromSeconds(15)));
 
     internal void NoteNetEaseRead(bool loading, GlobalSystemMediaTransportControlsSession? alternate, bool selectedRead = true)
     {
@@ -373,17 +384,20 @@ internal sealed class SessionMetadataRead<T> where T : class
     internal void Invalidate()
     {
         _revision++;
+        _mixedAttempts = 0;
         _invalidated = true;
     }
 
     // A classified video is not a failed read. Reconsider it only on a new signal.
     private bool _excluded;
+    private int _mixedAttempts;
+    internal bool AllowMixedRetry() => ++_mixedAttempts <= 3;
 
     internal bool TryBeginRead(bool refresh, DateTimeOffset now, out int revision)
     {
         revision = _revision;
         if (IsReading || (!_invalidated && HasResult &&
-            (_excluded || (Value is null && !PendingNetEaseTrack ? now - CompletedAt < RetryDelay : !refresh))))
+            (_excluded || (Value is null && !PendingNetEaseTrack ? now >= CompletedAt && now - CompletedAt < RetryDelay : !refresh))))
             return false;
         revision = _activeRevision = ++_revision;
         _invalidated = false;
@@ -397,6 +411,7 @@ internal sealed class SessionMetadataRead<T> where T : class
         IsReading = false;
         if (revision != _revision) return false;
         _excluded = excluded;
+        if (value is not null) _mixedAttempts = 0;
         Value = excluded ? null : value;
         HasResult = true;
         CompletedAt = now;

@@ -60,28 +60,41 @@ export function MelosCapsule({
   const description = track.title[locale] + ' · ' + track.artist;
   const expand = expanded ? (zh ? '收起播放卡片' : 'Close player') : (zh ? '展开播放卡片' : 'Open player');
   const bar = useRef<HTMLDivElement>(null);
-  const [water, setWater] = useState(false);
+  const [waterStart, setWaterStart] = useState<number>();
   const current = useRef(player);
   useEffect(() => { current.current = player; }, [player]);
 
   useEffect(() => {
     const target = bar.current!;
     let timer: number;
+    let remainder = 0;
+    let last = 0;
+    let shifting = false;
     function wheel(e: WheelEvent) {
-      if (e.ctrlKey || e.metaKey || !e.deltaY || !hasText) return;
+      if (e.ctrlKey || e.metaKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY) || !hasText) return;
       const preview = current.current;
       if (scrollChoreographer.scrolling) return;
       e.preventDefault();
-      if (e.shiftKey) {
-        preview.step(e.deltaY < 0 ? -1 : 1);
+      if (last + 220 < e.timeStamp || remainder * e.deltaY < 0 || shifting !== e.shiftKey) remainder = 0;
+      last = e.timeStamp;
+      shifting = e.shiftKey;
+      remainder += e.deltaY * (e.deltaMode === 1 ? 34 : e.deltaMode === 2 ? 100 : 1);
+      const steps = Math.trunc(remainder / 100);
+      if (!steps) return;
+      remainder %= 100;
+      if (shifting) {
+        preview.step(steps < 0 ? -1 : 1);
         return;
       }
-      preview.changeVolume(Math.min(1, Math.max(0, preview.volume - Math.sign(e.deltaY) * .05)));
-      setWater(true);
+      const before = Math.round(preview.volume * 100);
+      const next = Math.max(0, Math.min(100, before - Math.max(-3, Math.min(3, steps)) * 5));
+      current.current = { ...preview, volume: next / 100 };
+      preview.changeVolume(next / 100);
+      setWaterStart((start) => start ?? before);
       clearTimeout(timer);
-      timer = window.setTimeout(() => setWater(false), 1050);
+      timer = window.setTimeout(() => setWaterStart(undefined), 1050);
     }
-    setWater(false);
+    setWaterStart(undefined);
     target.addEventListener('wheel', wheel, { passive: false });
     return () => {
       clearTimeout(timer);
@@ -125,11 +138,11 @@ export function MelosCapsule({
   }
 
   return (
-    <div className="native-capsule" ref={bar} role="group" aria-label={description} title={description}
+    <div className="native-capsule" ref={bar} role="group" lang={track.id === 'ordinary-girl' && locale === 'en' ? 'en' : 'zh'} aria-label={description} title={description}
       style={{ aspectRatio: w + ' / 36', maxWidth: panel === 'live-taskbar-flyout' ? w + 'px' : undefined }}>
       {preset && !row && !ratio ? (
         <span className="native-frame" aria-hidden="true">
-          <img src={src} alt="" width={1080} height={666} draggable={false}
+          <img loading="lazy" src={src} alt="" width={1080} height={666} draggable={false}
             style={{ width: percent(360), left: percent(-preset[0]), top: -preset[1] / 36 * 100 + '%' }} />
         </span>
       ) : (
@@ -179,9 +192,9 @@ export function MelosCapsule({
           aria-valuetext={Math.round(position) + ' / ' + Math.round(track.duration) + ' s'}
           onChange={(e) => player.seek(e.currentTarget.valueAsNumber)} />
       )}
-      {water && hasText && (
+      {waterStart !== undefined && hasText && (
         <div className="native-level" role="status" aria-label={Math.round(volume * 100) + '%'}>
-          <WaterOpticsVolume embedded volume={Math.round(volume * 100)} locale={locale}
+          <WaterOpticsVolume embedded initialVolume={waterStart} volume={Math.round(volume * 100)} locale={locale}
             onChange={(v) => player.changeVolume(v / 100)} onToggleMute={player.toggleMute} theme="light"
             ariaLabel={zh ? '音量' : 'Volume'} ambientPaused={ambientPaused} />
         </div>

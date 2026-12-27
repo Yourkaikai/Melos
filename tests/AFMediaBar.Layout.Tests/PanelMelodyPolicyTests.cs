@@ -446,4 +446,17 @@ public sealed class PanelMelodyPolicyTests
         PanelMelodyPolicy.MapAcousticField(trebleFft, PanelMelodyStyle.VelvetFilaments, c1Treble, 1.0);
         Assert.IsTrue(c1Treble[^1] > 0.5, $"Treble band must reach right edge cleanly, got c1Treble[^1]={c1Treble[^1]:F3}.");
     }
+
+    [TestMethod]
+    public void Bug1254_ShorterOverlappingVocalCannotCutOffTheLead()
+    {
+        foreach (var second in new[] { 1d, 3d })
+        {
+            var doc = new LyricDocument([new(1, 12, "lead"), new(second, 4, "echo"), new(20, 23, "next")],
+                LyricsSyncType.LineSynced, "TTML");
+            Assert.IsTrue(new CapsuleVocalTimeline(doc, 30).Contains(8));
+            Assert.AreEqual(PanelMelodyStageMode.Hidden, PanelMelodyPolicy.ResolveMode(true, true, doc, null, 8, 30));
+            Assert.AreEqual(PanelMelodyStageMode.Interlude, PanelMelodyPolicy.ResolveMode(true, true, doc, null, 15, 30));
+        }
+    }
 }

@@ -34,7 +34,7 @@ export function setDownloadMetadata(template, version, href) {
 export function verifyPublishedInstaller(version, installer, manifest) {
   const candidates = Array.isArray(manifest?.packages) ? manifest.packages.filter(pkg => pkg?.url === installer.href) : [];
   if (manifest?.schemaVersion !== 1 || manifest.product !== 'melos' ||
-      !version || version !== releaseTag(manifest.version) || candidates.length !== 1 ||
+      !version || !releaseTag(manifest.version) || (version !== releaseTag(manifest.version) && version !== `V${manifest.version}`) || candidates.length !== 1 ||
       candidates[0].size !== installer.size || String(candidates[0].sha256).toLowerCase() !== installer.sha256.toLowerCase()) {
     throw new Error(`Installer and docs/latest.json disagree for ${version}. Use the verified published assets and update manifest.`);
   }

@@ -21,12 +21,22 @@ internal static class PlayerWindowAccess
     internal static bool CanControl(int processId)
     {
         if (processId <= 0) return false;
-        if (Elevated.Value != false) return true;
         using var process = OpenProcess(0x1000, false, processId);
-        if (process.IsInvalid || IsElevated(process.DangerousGetHandle()) != true) return !process.IsInvalid;
-        Warn("player runs with higher privileges", processId);
+        if (process.IsInvalid)
+        {
+            Warn($"player unavailable, query error {Marshal.GetLastWin32Error()}", processId);
+            return false;
+        }
+
+        var elevated = Elevated.Value;
+        bool? target = IsElevated(process.DangerousGetHandle());
+        if (AllowsControl(elevated, target)) return true;
+        Warn(target == true ? "player runs with higher privileges" : "cannot verify player privileges", processId);
         return false;
     }
+
+    internal static bool AllowsControl(bool? self, bool? target) =>
+        self.HasValue && target.HasValue && (self.Value || !target.Value);
 
     internal static bool MatchesProcess(int processId, string name) =>
         processId > 0 && string.Equals(Processes.GetProcessName((uint)processId), name, StringComparison.OrdinalIgnoreCase);
@@ -39,7 +49,7 @@ internal static class PlayerWindowAccess
             exited == 0 ? created : 0;
     }
 
-    [DllImport("kernel32.dll")]
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetProcessTimes(SafeProcessHandle handle, out long created, out long exited,
         out long kernel, out long user);
 
@@ -52,17 +62,21 @@ internal static class PlayerWindowAccess
     // UIA and MSAA calls may outlive their caller. The live worker, never
     // the waiter, owns the permit until it has really left the player.
     internal static async Task<T?> ReadBoundedAsync<T>(SemaphoreSlim gate, Func<CancellationToken, Task<T?>> read,
-        CancellationToken parent, TimeSpan budget)
+        CancellationToken parent, TimeSpan budget, bool waitForAccess = true, T? busyResult = default)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(parent);
         lifetime.CancelAfter(budget);
         var token = lifetime.Token;
         try
         {
-            if (!await gate.WaitAsync(TimeSpan.FromMilliseconds(800), token).ConfigureAwait(false)) return default;
+            if (!await gate.WaitAsync(waitForAccess ? 800 : 0, token).ConfigureAwait(false)) return busyResult;
             var worker = Task.Run(async () =>
             {
-                try { return await read(token).ConfigureAwait(false); }
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    return await read(token).ConfigureAwait(false);
+                }
                 finally { gate.Release(); }
             }, CancellationToken.None);
             return await MediaSessionGuard.ObserveUntilAsync(worker, token).ConfigureAwait(false);
@@ -88,10 +102,10 @@ internal static class PlayerWindowAccess
         AppLogService.Current?.Warn("PlayerControl", $"{reason} (PID {processId})");
     }
 
-    [DllImport("kernel32.dll")]
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
-    [DllImport("advapi32.dll")]
+    [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool OpenProcessToken(nint process, int access, out SafeAccessTokenHandle token);
-    [DllImport("advapi32.dll")]
+    [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, out int info, int size, out int received);
 }

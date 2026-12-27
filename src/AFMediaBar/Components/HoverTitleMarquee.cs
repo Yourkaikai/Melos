@@ -186,19 +186,21 @@ public static class HoverTitleMarquee
 
             text.SetCurrentValue(TextBlock.TextTrimmingProperty, TextTrimming.None);
             text.SetCurrentValue(ToolTipService.IsEnabledProperty, false);
-            text.SetCurrentValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+            bool rtl = AFMediaBar.Components.KineticLyricPresenter.UseRtlShaping(text.Text ?? string.Empty);
+        text.SetCurrentValue(FrameworkElement.HorizontalAlignmentProperty, rtl ? HorizontalAlignment.Right : HorizontalAlignment.Left);
             text.SetCurrentValue(FrameworkElement.WidthProperty, naturalWidth);
             long version = ++_version;
             double current = _translation!.X;
             _translation.BeginAnimation(TranslateTransform.XProperty, null);
             _translation.X = current;
             // A single, constant-speed reveal. No perpetual timer/scroll loop remains after reaching the end.
-            var reveal = new DoubleAnimation(current, -overflow, TimeSpan.FromSeconds(Math.Max(0.5, (overflow + current) / 28)))
-            { FillBehavior = FillBehavior.Stop };
+            var target = rtl ? overflow : -overflow;
+            var reveal = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(current, target, TimeSpan.FromSeconds(Math.Max(0.5, Math.Abs(target - current) / 28)))
+            { FillBehavior = FillBehavior.Stop });
             reveal.Completed += (_, _) =>
             {
                 if (version != _version || _translation is null) return;
-                _translation.X = -overflow;
+                _translation.X = target;
                 _translation.BeginAnimation(TranslateTransform.XProperty, null);
             };
             _translation.BeginAnimation(TranslateTransform.XProperty, reveal);
@@ -217,11 +219,11 @@ public static class HoverTitleMarquee
                 Restore();
                 return;
             }
-            var returnAnimation = new DoubleAnimation(current, 0, TimeSpan.FromMilliseconds(180))
+            var returnAnimation = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(current, 0, TimeSpan.FromMilliseconds(180))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop
-            };
+            });
             returnAnimation.Completed += (_, _) =>
             {
                 if (version == _version) Restore();

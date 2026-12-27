@@ -51,6 +51,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     private AudioInteractionService.VolumeContext _pendingTrayVolumeContext;
     private bool _isProcessingTrayVolume;
     private int _tooltipRefreshVersion;
+    private int _tooltipSourceVersion = -1;
     private string? _tooltipSourceId;
     private string? _tooltipSourceName;
     private bool _checkingTrayPointer;
@@ -306,11 +307,12 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             if (defer) await Task.Delay(DeviceApplyDelay);
 
             bool Current() => AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion) &&
-                output == OutputVersion && stillOpen?.Invoke() != false;
+                (!defer || output == OutputVersion) && stillOpen?.Invoke() != false;
             if (!Current()) return false;
 
             var changed = await _audioInteraction.SwitchOutputIfNeededAsync(device, output, defer ? initialId : null, Current);
-            if (changed is null || !AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion)) return false;
+            if (!AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion)) return false;
+            if (changed is null) return false;
             if (changed.Value) await RefreshAsync();
             return AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion);
         }
@@ -325,7 +327,16 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            if (version == _deviceApplyVersion) _devicePreview = null;
+            if (version == _deviceApplyVersion)
+            {
+                _devicePreview = null;
+                var actual = _audioInteraction.OutputMonitor.DefaultOutput;
+                if (!_disposed && !string.Equals(actual.Id, device.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    ApplyOutputDevices(AudioApplyPolicy.RebaseOutput(OutputDevices, actual.Id), actual.Version);
+                    _ = RefreshAsync();
+                }
+            }
         }
     }
 
@@ -556,9 +567,13 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                 if (context != _audioInteraction.CurrentVolumeContext) continue;
                 var result = await _audioInteraction.AdjustCurrentMediaVolumeDetailedAsync(steps);
                 if (_disposed || context != _audioInteraction.CurrentVolumeContext) continue;
-                if (result.VolumePercent is int next)
+                if (result.VolumePercent is int next &&
                     Applications.FirstOrDefault(item => string.Equals(item.ProcessName, result.ProcessName,
-                        StringComparison.OrdinalIgnoreCase))?.SynchronizeVolume(next);
+                        StringComparison.OrdinalIgnoreCase)) is { } app)
+                {
+                    app.ConfirmVolume(app.Snapshot, next);
+                    app.SynchronizeVolume(next);
+                }
                 SetTrayTooltip(result.Message, wheelFeedback: true, volumePercent: result.VolumePercent);
             }
         }
@@ -616,7 +631,16 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     /// code and do not follow the resources on their own, and <see cref="ObservableObject.OnPropertyChanged(string)"/>
     /// re-reads every binding when it receives an empty property name.
     /// </summary>
-    private void OnLanguageChanged(object? sender, EventArgs e) => OnPropertyChanged(string.Empty);
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        OnPropertyChanged(string.Empty);
+        StatusText = Applications.Count == 0 ? Translations.Get("Audio.Status.NoSessions") : string.Empty;
+        SpatialAudioText = Translations.Get("Audio.Spatial.Unavailable");
+        if (FlyoutVisible) _ = RefreshAsync();
+        if (_trayTooltipTimer.IsEnabled) QueueTrayTooltipRefresh();
+        else ApplyLightweightTrayHint();
+    }
 
     private void OnTrayLeftClicked(bool fromKeyboard)
     {
@@ -707,12 +731,15 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _trayIconService.UpdateTrack(snapshot);
-        if (string.Equals(_tooltipSourceId, snapshot.SourceId, StringComparison.Ordinal) &&
+        var sourceVersion = _audioInteraction.CurrentVolumeContext.SourceVersion;
+        if (_tooltipSourceVersion == sourceVersion && string.Equals(_tooltipSourceId, snapshot.SourceId, StringComparison.Ordinal) &&
             string.Equals(_tooltipSourceName, snapshot.SourceName, StringComparison.Ordinal))
         {
             return;
         }
 
+        _tooltipSourceVersion = sourceVersion;
+        if (FlyoutVisible) _ = RefreshAsync();
         _tooltipSourceId = snapshot.SourceId;
         _tooltipSourceName = snapshot.SourceName;
         // 仅在托盘悬停气泡正处于打开状态时才触发 CoreAudio 音量枚举；平时切歌不跑后台端点/进程扫描。

@@ -66,8 +66,12 @@ public sealed class MaintenanceBoundaryTests
         finally { settings.Appearance = before; }
         StringAssert.Contains(Read("src/AFMediaBar/App.xaml.cs"), "appearance.LatinFont == AppearanceSettings.Default.LatinFont");
         foreach (var window in new[] { "SettingsWindow", "AudioControlFlyoutWindow", "TrackChangeNotificationWindow",
-            "TaskbarCompactFlyoutWindow", "FullPanelPreferencesWindow" })
-            StringAssert.Contains(Read($"src/AFMediaBar/Views/Windows/{window}.xaml"), "DynamicResource AppTextFontWeight");
+            "TaskbarCompactFlyoutWindow", "FullPanelPreferencesWindow", "FloatingCapsuleSettingsWindow" })
+        {
+            var root = System.Xml.Linq.XElement.Parse(Read($"src/AFMediaBar/Views/Windows/{window}.xaml"));
+            Assert.AreEqual("{DynamicResource AfSettingsTypeface}", (string?)root.Attribute("FontFamily"), window);
+            Assert.AreEqual("{DynamicResource AppTextFontWeight}", (string?)root.Attribute("FontWeight"), window);
+        }
     }
 
     [STATestMethod]
@@ -92,7 +96,7 @@ public sealed class MaintenanceBoundaryTests
     [TestMethod]
     public void Bug904_CaptureRestartsBackOffAndDiagnosticsExcludePayloads()
     {
-        CollectionAssert.AreEqual(new[] { 100, 500, 1000, 3000, 6000, 12000, 24000, 48000, 60000, 60000 },
+        CollectionAssert.AreEqual(new[] { 100, 500, 1000, 3000, 6000, 10000, 10000, 10000, 10000, 10000 },
             Enumerable.Range(1, 10).Select(AudioMonitorService.RetryDelay).ToArray());
         string message = ServiceFailureLog.Describe("Download", new IOException("secret/path?token=private"), null);
         StringAssert.Contains(message, "IOException");

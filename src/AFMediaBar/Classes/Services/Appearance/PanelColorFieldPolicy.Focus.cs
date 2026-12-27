@@ -81,7 +81,7 @@ public static partial class PanelColorFieldPolicy
         var peak = KeepReadable(Ink(field.LyricPeak, paper ? 1 : 0.84));
         var unsung = Alpha(Ink(field.LyricUnsung, minLightness: paper ? 0 : 0.78),
             Math.Max(field.LyricUnsung.A, (byte)0xC0));
-        return field with
+        var softened = field with
         {
             // Focus has already refitted opaque ink against its softer paper.
             UsesCloudPink = false,
@@ -104,6 +104,7 @@ public static partial class PanelColorFieldPolicy
             OrbButtonStart = ButtonFace(field.OrbButtonStart),
             OrbButtonEnd = ButtonFace(field.OrbButtonEnd)
         };
+        return field.ProjectedLight ? ForProjectedLight(softened, softened.FieldMid) : softened;
     }
 
     internal static Color SoftenColor(Color color, double chromaScale, double maxChroma,

@@ -16,7 +16,7 @@ internal static class CapsuleAlbumPreview
         var presentation = SettingsManager.Current.FullPanelPresentation;
         var mode = SettingsManager.Current.Appearance.PlayerForegroundMode;
         var material = presentation.GetMaterial();
-        bool useAlbumLights = presentation.VisualTheme == PlayerVisualTheme.Default;
+        bool useAlbumLights = !presentation.HasShaderMaterial;
         bool followArtwork = useAlbumLights || material.FollowArtwork;
         // The onboarding page and the small material chip keep a sample when
         // no artwork is available. The taskbar itself stays transparent then.

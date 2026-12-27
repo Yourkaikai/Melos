@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -76,13 +75,5 @@ internal sealed class QQMusicFooterReader
         }
     }
 
-    // WM_NULL is harmless. Abort on timeout or if the receiving window exits.
-    internal static bool Responsive(nint window, int pid) =>
-        BackgroundPlayerWindow.Owns(window, pid) &&
-        SendMessageTimeoutW(window, 0, 0, 0, 0x2 | 0x20, 120, out _) != 0 &&
-        BackgroundPlayerWindow.Owns(window, pid);
-
-    [DllImport("user32.dll")]
-    private static extern nint SendMessageTimeoutW(nint window, uint message, nint word, nint point,
-        uint flags, uint timeout, out nint result);
+    internal static bool Responsive(nint window, int pid) => BackgroundPlayerWindow.Responsive(window, pid);
 }

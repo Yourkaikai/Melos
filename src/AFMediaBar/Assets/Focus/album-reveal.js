@@ -3,11 +3,13 @@
 
   // Keep only the outgoing words while the live stage changes colour.
   // Neither artwork nor delayed lyric metadata should start a second fade.
-  window.createTrackFade = (stage, page) => {
+  window.createTrackFade = (stage, page, releaseOutgoing) => {
     let outgoing;
 
     function clear() {
       if (!outgoing) return;
+      // Clear pixels before removing the CSS mask, even when frames are throttled.
+      releaseOutgoing?.();
       outgoing.cancel();
       outgoing = null;
       stage.classList.remove('is-changing-track');
@@ -31,6 +33,6 @@
       };
     }
 
-    return { update, clear, get active() { return outgoing?.playState === 'running'; } };
+    return { update, clear, get active() { return Boolean(outgoing); } };
   };
 })();

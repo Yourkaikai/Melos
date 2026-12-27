@@ -202,7 +202,8 @@ public sealed partial class SettingsPersistenceServiceTests
         settings.TaskbarTargetMonitorDeviceIds = ["DISPLAY2"];
         Assert.AreEqual(new TaskbarPreviewDirection(LayoutOrientationMode.Vertical, false, true, false), limits.ResolveDirection(settings, monitors));
         settings.LayoutOrientationMode = LayoutOrientationMode.Horizontal;
-        Assert.AreEqual(new TaskbarPreviewDirection(LayoutOrientationMode.Horizontal, false, false, false), limits.ResolveDirection(settings, monitors));
+        Assert.AreEqual(new TaskbarPreviewDirection(LayoutOrientationMode.Vertical, false, true, false), limits.ResolveDirection(settings, monitors),
+            "A manual window preference must not rotate the physical tray probe.");
         limits.Remove(other);
         settings.LayoutOrientationMode = LayoutOrientationMode.Auto;
         Assert.AreEqual(new TaskbarPreviewDirection(LayoutOrientationMode.Horizontal, false, false, false), limits.ResolveDirection(settings, monitors));

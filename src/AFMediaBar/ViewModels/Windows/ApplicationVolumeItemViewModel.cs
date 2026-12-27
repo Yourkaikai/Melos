@@ -20,7 +20,7 @@ public partial class ApplicationVolumeItemViewModel : ObservableObject
     [ObservableProperty]
     private int _volumePercent;
 
-    public string Initial => string.IsNullOrWhiteSpace(DisplayName) ? "?" : DisplayName[..1].ToUpperInvariant();
+    public string Initial => string.IsNullOrWhiteSpace(DisplayName) ? "?" : System.Globalization.StringInfo.GetNextTextElement(DisplayName.TrimStart()).ToUpperInvariant();
 
     public ApplicationVolumeItemViewModel(
         ApplicationVolumeSnapshot snapshot,
@@ -76,6 +76,12 @@ public partial class ApplicationVolumeItemViewModel : ObservableObject
     public void AdjustVolume(int delta)
     {
         _applyImmediately = false;
-        VolumePercent = Math.Clamp(VolumePercent + delta, 0, 100);
+        int next = Math.Clamp(VolumePercent + delta, 0, 100);
+        if (next == VolumePercent && delta > 0 && Snapshot.IsMuted)
+        {
+            EditVersion++;
+            _volumeChanged(this, next, false);
+        }
+        else VolumePercent = next;
     }
 }

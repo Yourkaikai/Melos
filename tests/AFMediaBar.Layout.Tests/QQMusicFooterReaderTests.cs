@@ -281,6 +281,7 @@ public sealed class QQMusicFooterReaderTests
             Assert.IsFalse(QQMusicFooterReader.Responsive(handle, -1));
             var watch = Stopwatch.StartNew();
             Assert.IsFalse(QQMusicFooterReader.Responsive(handle, Environment.ProcessId));
+            Assert.IsFalse(SodaClientControls.Responsive((handle, handle, Environment.ProcessId)));
             Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(2));
         }
         finally

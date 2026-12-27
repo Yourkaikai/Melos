@@ -50,7 +50,7 @@
         </Style>
         <Style x:Key="LyricPreviewTextStyle" TargetType="{x:Type TextBlock}">
             <Setter Property="FontSize" Value="16" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
             <Setter Property="TextAlignment" Value="Left" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
@@ -311,7 +311,8 @@
                             AutomationProperties.HelpText="{Binding ViewModel.SecondaryLineOrderText}"
                             Style="{StaticResource AfSettingsExpanderStyle}"
                             Icon="{ui:SymbolIcon TextBulletListSquare24}"
-                            components:SettingsGroup.ExpandWhen="{Binding ViewModel.TwoLineLyricsEnabled, Mode=OneWay}">
+                            IsEnabled="{Binding ViewModel.CanConfigureSecondary}"
+                            components:SettingsGroup.ExpandWhen="{Binding ViewModel.CanConfigureSecondary, Mode=OneWay}">
                             <ui:CardExpander.Header>
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Lyrics.Row.SecondLine.Title}" />
@@ -440,6 +441,24 @@
                     Icon="{ui:SymbolIcon CloudArrowDown24}"
                     Style="{StaticResource AfSettingsFoldoutStyle}">
                     <StackPanel>
+                        <components:SettingsRow
+                            Title="{DynamicResource Loc.Lyrics.Folder.Title}"
+                            Description="{DynamicResource Loc.Lyrics.Folder.Description}"
+                            Icon="{ui:SymbolIcon FolderOpen24}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:Button x:Name="FolderButton"
+                                    Click="OnChooseFolder" Style="{StaticResource AfSettingsButtonStyle}">
+                                    <TextBlock x:Name="FolderLabel" MaxWidth="154" TextTrimming="CharacterEllipsis" />
+                                </ui:Button>
+                                <ui:Button x:Name="ForgetFolderButton" Margin="6,0,0,0"
+                                    Content="{DynamicResource Loc.Lyrics.Folder.Remove}" Visibility="Collapsed"
+                                    ToolTip="{DynamicResource Loc.Lyrics.Folder.ForgetHint}"
+                                    Click="OnForgetFolder" Style="{StaticResource AfSettingsButtonStyle}" />
+                            </StackPanel>
+                        </components:SettingsRow>
+                        <TextBlock x:Name="FolderError" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive"
+                            Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                            Text="{DynamicResource Loc.Lyrics.Folder.Error}" TextWrapping="Wrap" />
                         <!--
                             当前单曲临时取词工具：明确与长期设置区分，仅临时补救当前这一首歌，切歌后自动恢复默认匹配；
                             可直接粘贴整段带中文推广文案的分享口令（支持汽水、酷我与酷狗直链/短链）。
@@ -466,7 +485,7 @@
                                         CornerRadius="10">
                                         <TextBlock
                                             FontSize="11"
-                                            FontWeight="Medium"
+                                            FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                             Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                             Text="{DynamicResource Loc.Lyrics.SodaShare.Badge}" />
                                     </Border>

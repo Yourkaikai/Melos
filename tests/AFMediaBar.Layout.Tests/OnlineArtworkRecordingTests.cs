@@ -19,6 +19,14 @@ public sealed class OnlineArtworkRecordingTests
         CancellationToken token = default) => OnlineArtworkService.FindArtworkAsync(request, lookup, token);
 
     [TestMethod]
+    public async Task Bug1085_RejectsOtherPerformersAndLiveVariantsEvenWithoutAlbum()
+    {
+        var wrongArtist = new QQMusicSearchResult("Song", ["Other"], "", null, 200000, "102", "other");
+        var wrongEdition = new QQMusicSearchResult("Song (Live)", ["Singer"], "", null, 200000, "103", "live");
+        Assert.IsNull(await Search(Request(null), _ => Task.FromResult<List<ISearchResult>?>([wrongArtist, wrongEdition])));
+    }
+
+    [TestMethod]
     [DataRow("Live", "Studio", false)]
     [DataRow("Live", "Studio", true)]
     [DataRow("Studio", "Live", true)]

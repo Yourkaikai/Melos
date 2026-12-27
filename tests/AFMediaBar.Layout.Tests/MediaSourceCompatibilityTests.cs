@@ -14,6 +14,41 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class MediaSourceCompatibilityTests
 {
     [TestMethod]
+    public void Bug938_OnlyTheNativeStoreSessionCanVerifyLengthWithoutTimestampByAudio()
+    {
+        var unset = MediaPlaybackClaimPolicy.WinRtEpoch;
+        const string app = AppleMusicTimeline.SourceId;
+        Assert.IsTrue(MediaPlaybackClaimPolicy.CanVerifyByAudio(unset, 215, false, app));
+        Assert.IsTrue(MediaPlaybackClaimPolicy.CanVerifyByAudio(default, 215, false, app.ToLowerInvariant()));
+        Assert.IsFalse(MediaPlaybackClaimPolicy.CanVerifyByAudio(DateTimeOffset.UnixEpoch, 215, false, app));
+        Assert.IsFalse(MediaPlaybackClaimPolicy.CanVerifyByAudio(unset, 215, true, app));
+        foreach (var source in new[] { "AppleMusic.exe", "AppleInc.AppleMusicWin_nzyj5cx40ttqa!LibraryServer",
+                                       "MSEdge._/music.apple.com", "chrome", "Spotify.exe" })
+            Assert.IsFalse(MediaPlaybackClaimPolicy.CanVerifyByAudio(unset, 215, false, source));
+    }
+
+    [TestMethod]
+    public void Bug938_AppleLibraryAudioRequiresTheDesktopPlayerAndDoesNotBypassFilters()
+    {
+        const string app = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+        Assert.AreEqual(app, AppleMusicTimeline.SourceId);
+        string[] both = ["AppleMusic", "AMPLibraryAgent"];
+        string[] audio = ["AMPLibraryAgent"];
+        var normal = SmtcSourceFilterSettings.Default;
+        Assert.AreEqual(0, RunningPlayerDiagnosticPolicy.Evaluate(audio, audio, [], [], normal).Count);
+        Assert.AreEqual(PlayerDiagnosticState.RunningWithoutSmtc,
+            RunningPlayerDiagnosticPolicy.Evaluate(both, [], [], [], normal).Single().State);
+        var playing = RunningPlayerDiagnosticPolicy.Evaluate(both, audio, [], [], normal).Single();
+        Assert.AreEqual(PlayerDiagnosticState.PlayingWithoutSmtc, playing.State);
+        Assert.AreEqual("AppleMusic", playing.ProcessName);
+        Assert.AreEqual(PlayerDiagnosticState.ConnectedEmptyTitle,
+            RunningPlayerDiagnosticPolicy.Evaluate(both, audio, [], [app], normal, [app]).Single().State);
+        Assert.AreEqual(PlayerDiagnosticState.FilteredByAllowList,
+            RunningPlayerDiagnosticPolicy.Evaluate(both, audio, [app], [app], new(true, ["Spotify.exe"])).Single().State);
+        Assert.AreEqual(0, RunningPlayerDiagnosticPolicy.Evaluate(both, audio, [app], [app], normal).Count);
+    }
+
+    [TestMethod]
     [DataRow("moe.ouom.neriplayer.desktop", "neriplayer", "neri-player-desktop")]
     [DataRow("NeriPlayer.exe", "neriplayer", "NeriPlayer")]
     [DataRow("neri-player-desktop.exe", "neriplayer", "neri-player-desktop")]

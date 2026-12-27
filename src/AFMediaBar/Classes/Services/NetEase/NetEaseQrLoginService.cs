@@ -71,6 +71,7 @@ public sealed class NetEaseQrLoginService
         };
         var client = new HttpClient(handler)
         {
+            MaxResponseContentBufferSize = 2 * 1024 * 1024,
             Timeout = TimeSpan.FromSeconds(12)
         };
 
@@ -124,6 +125,7 @@ public sealed class NetEaseQrLoginService
         });
 
         using var resp = await session.Client.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
         var body = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         return await ParsePollResponseAsync(body, resp, session, cancellationToken).ConfigureAwait(false);
     }
@@ -195,7 +197,7 @@ public sealed class NetEaseQrLoginService
                 ? keyEl.GetString() ?? string.Empty
                 : string.Empty;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return string.Empty;
         }
@@ -224,7 +226,7 @@ public sealed class NetEaseQrLoginService
                 : string.Empty;
             return (code, message, nick);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return null;
         }
@@ -303,7 +305,7 @@ public sealed class NetEaseQrLoginService
 
             return (uid, nick);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return (string.Empty, string.Empty);
         }
@@ -340,7 +342,7 @@ public sealed class NetEaseQrLoginService
                 }
             }
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
         }
 
@@ -376,7 +378,7 @@ public sealed class NetEaseQrLoginService
         }
     }
 
-    private static async Task<string> TryFetchStarPlaylistIdAsync(
+    internal static async Task<string> TryFetchStarPlaylistIdAsync(
         HttpClient client,
         string musicU,
         string csrf,

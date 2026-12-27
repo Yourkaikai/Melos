@@ -158,6 +158,10 @@ public sealed class AuditRecoveryTests
     [TestMethod]
     public void SpectrumTracksSlowReadersAndDeviceChanges()
     {
+        Assert.IsTrue(AudioCapturePump.IsFresh(AudioCapturePump.Melody, 220));
+        Assert.AreEqual(.92f, SpectrumAutoGainPolicy.NextPeakHold(0, 1, .05), .00001);
+        Assert.AreEqual(Math.Pow(.92, 10), SpectrumAutoGainPolicy.NextPeakHold(0, 1, .5), .00001);
+        Assert.AreEqual(1f, SpectrumAutoGainPolicy.NextPeakHold(0, 1, double.NaN));
         Assert.IsTrue(AudioCapturePump.IsFresh(9, 220));
         Assert.IsFalse(AudioCapturePump.IsFresh(9, 320));
         Assert.IsFalse(AudioCapturePump.IsFresh(AudioCapturePump.Music, 220));
@@ -259,7 +263,10 @@ public sealed class AuditRecoveryTests
     public void MachineInstallUsesMachineRuntimeAndRetainsCrossSessionGuard()
     {
         string setup = Source("installer/AFMediaBar.iss");
-        StringAssert.Contains(setup, InstallCoordinatorMutex.MachineName);
+        StringAssert.Contains(setup, "while InstalledImageInUse do");
+        StringAssert.Contains(setup, "RmGetList@rstrtmgr.dll");
+        StringAssert.Contains(setup, "RegisterUsagePath(Session, 1, Address");
+        Assert.IsFalse(setup.Contains("CheckForMutexes(", StringComparison.Ordinal));
         StringAssert.Contains(setup, "if IsAdminInstallMode then Exit;");
         StringAssert.Contains(setup, "Result := LastError = 87");
         StringAssert.Contains(setup, "LastError = 5");

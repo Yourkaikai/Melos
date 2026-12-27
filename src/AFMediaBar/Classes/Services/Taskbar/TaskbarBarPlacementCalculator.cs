@@ -105,11 +105,8 @@ public static class TaskbarBarPlacementCalculator
         if (candidates.Length == 0)
             candidates = [fallbackRange];
 
-        var fitting = candidates.Where(range => range.Length >= primarySize).ToArray();
-        var pool = fitting.Length > 0
-            ? fitting
-            : [candidates.OrderByDescending(range => range.Length).First()];
-
+        // Every usable slot participates, since the live bar can shrink on entry.
+        var pool = candidates;
         var chosen = pool[0];
         var bestClamped = ClampToRange(desiredPrimary, chosen, primarySize);
         var bestDistance = Math.Abs((long)desiredPrimary - bestClamped);
@@ -126,6 +123,7 @@ public static class TaskbarBarPlacementCalculator
             }
         }
 
+        primarySize = Math.Min(primarySize, chosen.Length);
         var maximumInChosen = Math.Max(chosen.Start, chosen.End - primarySize);
         TaskbarBarPosition position;
         if (pool.Length == 1)

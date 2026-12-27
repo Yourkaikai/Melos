@@ -6,6 +6,14 @@
     <meta name="theme-color" content="#172f43" />
     <script>
       // Select the preview before first paint so that the poster and type agree.
+      try {
+        if (localStorage.getItem('melos-language') === 'en') document.documentElement.lang = 'en';
+      } catch { /* Storage is optional. */ }
+      const hero = document.createElement('link');
+      hero.rel = 'preload';
+      hero.as = 'image';
+      hero.href = './assets/capsules/teal-' + (document.documentElement.lang === 'en' ? 'en' : 'zh') + '.png';
+      document.head.appendChild(hero);
       const scene = new URLSearchParams(location.search).get('scene');
       if (scene === 'lake') {
         delete document.documentElement.dataset.film;
@@ -50,8 +58,6 @@
     <meta name="twitter:image:alt" content="The Melos taskbar player above the harbor at dusk." />
     <link rel="icon" href="./favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="./assets/touch-icon.png" />
-    <link rel="preload" href="./assets/capsules/teal-zh.png" as="image" />
-    <link rel="preload" href="/fonts/noto-sans-sc-display.woff2" as="font" type="font/woff2" crossorigin />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",

@@ -365,7 +365,20 @@ export function GradFlowCanvas({
     });
     if (!gl) return;
 
+    let lost = gl.isContextLost();
+    let rafId = 0;
+    const onLost = (event: Event) => {
+      event.preventDefault();
+      lost = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+    };
+    const onRestored = () => setGeneration(value => value + 1);
+    canvas.addEventListener('webglcontextlost', onLost);
+    canvas.addEventListener('webglcontextrestored', onRestored);
     const release = () => {
+      canvas.removeEventListener('webglcontextlost', onLost);
+      canvas.removeEventListener('webglcontextrestored', onRestored);
       // StrictMode and dependency changes can immediately reuse the same DOM
       // canvas. Only retire the actual detached surface after React commits.
       queueMicrotask(() => {
@@ -374,6 +387,7 @@ export function GradFlowCanvas({
         canvas.width = canvas.height = 0;
       });
     };
+    if (lost) return release;
     const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
     const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
     if (!vs || !fs) {
@@ -400,6 +414,12 @@ export function GradFlowCanvas({
 
     gl.useProgram(program);
     const buffer = gl.createBuffer();
+    if (!buffer) {
+      gl.deleteProgram(program);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      return release;
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     // Single full-screen triangle (1 draw call, zero diagonal seam overdraw)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -435,15 +455,6 @@ export function GradFlowCanvas({
     let simTime = 1.6;
     let lastNow = performance.now();
     let lastDraw = 0;
-    let rafId = 0;
-    const onLost = (event: Event) => {
-      event.preventDefault();
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = 0;
-    };
-    const onRestored = () => setGeneration(value => value + 1);
-    canvas.addEventListener('webglcontextlost', onLost);
-    canvas.addEventListener('webglcontextrestored', onRestored);
     let rect = canvas.getBoundingClientRect();
     let pointerScrollY = window.scrollY;
     let firstVisibleFrame = true;
@@ -466,7 +477,7 @@ export function GradFlowCanvas({
     }
 
     function drawFrame(now: number, force = false) {
-      if (!gl || !canvas || gl.isContextLost()) return;
+      if (!gl || !canvas || lost || gl.isContextLost()) return;
       const cfg = configRef.current;
       const minInterval = 1000 / Math.max(1, maxFps);
       const elapsed = now - lastDraw;
@@ -533,13 +544,13 @@ export function GradFlowCanvas({
     }
 
     function loop(now: number) {
-      if (!gl || gl.isContextLost()) { rafId = 0; return; }
+      if (!gl || lost || gl.isContextLost()) { rafId = 0; return; }
       drawFrame(now, false);
       rafId = requestAnimationFrame(loop);
     }
 
     function kick() {
-      const onScreen = visible && !skipped && !docHidden && !gl?.isContextLost();
+      const onScreen = visible && !skipped && !docHidden && !lost && !gl?.isContextLost();
       const animate = onScreen && !reduced && !configRef.current.paused;
       if (!animate && rafId) {
         cancelAnimationFrame(rafId);
@@ -639,9 +650,8 @@ export function GradFlowCanvas({
         parent.removeEventListener('pointerleave', onPointerLeave);
       }
       unsubScroll?.();
-      canvas.removeEventListener('webglcontextlost', onLost);
-      canvas.removeEventListener('webglcontextrestored', onRestored);
       release();
+      if (lost || gl.isContextLost()) return;
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);
       gl.deleteShader(vs);

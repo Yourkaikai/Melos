@@ -189,7 +189,21 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
         if (item.Instrumental)
             return (null, true);
 
-        return (CreateResult(request, item, LyricsAdoptionPolicy.ToScore(match.MatchType)), false);
+        var result = CreateResult(request, item, LyricsAdoptionPolicy.ToScore(match.MatchType));
+        if (result is not null) return (result, false);
+        // An unusable timeline should not conceal another copy of this same recording.
+        var track = LyricsSearch.ToTrackMetadata(request);
+        foreach (var entry in entries)
+        {
+            if (entry.Item == item || entry.Item.Instrumental ||
+                !string.Equals(entry.Item.AlbumName, item.AlbumName, StringComparison.OrdinalIgnoreCase) ||
+                Math.Abs(entry.Item.Duration - item.Duration) > 2) continue;
+            var score = LyricsMatchPolicy.Evaluate(track, entry.Metadata, request.ArtistSeparators);
+            if (score < LyricsMatchPolicy.ToMinimumMatch(request.MatchStrictness)) continue;
+            if (CreateResult(request, entry.Item, LyricsAdoptionPolicy.ToScore(score)) is { } playable)
+                return (playable, false);
+        }
+        return (null, false);
     }
 
     private static LyricsResult? CreateResult(LyricsRequest request, SearchResultItem item, int score)

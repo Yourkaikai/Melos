@@ -53,6 +53,25 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
     private MediaSnapshot? _qqClientTrack;
     private bool _qqRequireTrackNumber;
     private CancellationTokenSource? _resolveCts;
+    // A cloud write targets an identified song, not the current player window.
+    // Only changing credentials or disposing the service retires that authority.
+    private CancellationTokenSource? _cloudWrites;
+    private CancellationToken CloudWriteTokenUnlocked() =>
+        _disposed ? new CancellationToken(true) : (_cloudWrites ??= new()).Token;
+
+    private void RetireCloudWritesUnlocked()
+    {
+        if (_cloudWrites is not { } pending) return;
+        _cloudWrites = null;
+        _ = CancelAndDisposeAsync(pending);
+
+        static async Task CancelAndDisposeAsync(CancellationTokenSource source)
+        {
+            try { await source.CancelAsync().ConfigureAwait(false); }
+            catch (AggregateException ex) { Debug.WriteLine(ex); }
+            finally { source.Dispose(); }
+        }
+    }
     private int _generation;
     // Saved-login checks can outlive a track and may run with no active playback at all.
     private int _libraryRevision;
@@ -106,9 +125,11 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             // 把别的响应 Set-Cookie 混进来污染鉴权头。
             // UseCookies=false: cookies are injected per request by us (the user's login credential); the container must not
             // manage a cookie jar that could mix other responses' Set-Cookie into the auth header.
+            MaxResponseContentBufferSize = 8 * 1024 * 1024,
             Timeout = TimeSpan.FromSeconds(8)
         };
         _mediaSessions.SnapshotChanged += OnSnapshotChanged;
+        AFMediaBar.Resources.Translations.LanguageChanged += OnSourceLanguageChanged;
         SpotifyTransport.Current.ConnectionChanged += OnSpotifyAuthorizationChanged;
         SettingsManager.SettingsChanged += OnSettingsChanged;
         if (_mediaSessions.CurrentSnapshot is { IsConnected: true }) EvaluateNow();
@@ -149,11 +170,13 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
     public void Dispose()
     {
         _mediaSessions.SnapshotChanged -= OnSnapshotChanged;
+        AFMediaBar.Resources.Translations.LanguageChanged -= OnSourceLanguageChanged;
         SpotifyTransport.Current.ConnectionChanged -= OnSpotifyAuthorizationChanged;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         lock (_gate)
         {
             _disposed = true;
+            RetireCloudWritesUnlocked();
             InvalidateResolutionUnlocked();
             _state = QQMusicFavoriteState.Disabled;
         }
@@ -180,6 +203,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             }
             _noMatchDeferredKey = null;
             _noMatchDeferredCount = 0;
+            RetireCloudWritesUnlocked();
             _libraryRevision++;
             _likedMids.Clear();
             _likedIds.Clear();
@@ -213,7 +237,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
         bool target;
         bool previous;
         MediaSnapshot? qqTrack;
-        CancellationToken nativeTrackToken;
+        CancellationToken writeToken;
         lock (_gate)
         {
             var before = _state;
@@ -255,7 +279,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             originalKey = _resolvedTrackKey;
             qqTrack = _qqClientTrack;
             if (_resolveCts is null) return;
-            nativeTrackToken = _resolveCts.Token;
+            writeToken = qqTrack is null ? CloudWriteTokenUnlocked() : _resolveCts.Token;
             previous = before.Liked == true;
             target = !previous;
             PublishUnlocked(before with
@@ -290,7 +314,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             var outcome = QQMusicFavoriteOutcome.Failed;
             try
             {
-                outcome = await SendSetLikedAsync(liked: target, mid, songId, generation, qqTrack, nativeTrackToken,
+                outcome = await SendSetLikedAsync(liked: target, mid, songId, generation, qqTrack, writeToken,
                     OnConfirmationChanged).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
@@ -502,7 +526,6 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             // QQ initially reports a zero-length timeline and fills it in a moment later.
             // Keep observing a pending click on that recording, including its confirmation.
             if (_state.IsBusy && _qqClientTrack is { } pending &&
-                (pending.Duration <= 0 || snapshot.Duration <= 0) &&
                 QQMusicFavoriteResolveKey.SameRecording(pending, snapshot))
                 return;
 
@@ -561,7 +584,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
 
             var cacheOutcome = await EnsureFavoritesCacheAsync(credentials, libraryRevision, cancellationToken);
             if (cacheOutcome == QQMusicFavoriteOutcome.NotLoggedIn &&
-                await EnsureFreshCredentialsAsync(cancellationToken, forceRefresh: true) is { } renewed &&
+                await EnsureFreshCredentialsAsync(cancellationToken, forceRefresh: true, observed: credentials) is { } renewed &&
                 renewed.RawCookie != credentials.RawCookie)
             {
                 credentials = renewed;
@@ -1023,6 +1046,9 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
         _nextClientRead = 0;
         _clientSpotifyTrack = null;
         _clientReading = false;
+        _clientRead?.Cancel();
+        _clientRead?.Dispose();
+        _clientRead = null;
         _playlistReadPending = false;
         _qqClientTrack = null;
         _qqRequireTrackNumber = false;
@@ -1066,8 +1092,22 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
         }
     }
 
+    private void OnSourceLanguageChanged(object? sender, EventArgs e)
+    {
+        lock (_gate)
+        {
+            if (!_disposed && _state.ClientName.Length > 0) PublishUnlocked(_state);
+        }
+    }
+
     private void PublishUnlocked(QQMusicFavoriteState state)
     {
+        if (state.ClientName.Length > 0 && _mediaSessions.CurrentSnapshot is { IsConnected: true } active &&
+            !YouTubeMusicFavorite.Supports(active))
+        {
+            var translated = MediaSourceNameFormatter.Localize(active.SourceId, state.ClientName);
+            if (translated != state.ClientName) state = state with { ClientName = translated };
+        }
         _state = state;
         var generation = _generation;
         _ = _dispatcher.BeginInvoke(() =>
@@ -1130,7 +1170,8 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
         int generation,
         MediaSnapshot? qqTrack,
         CancellationToken cancellationToken,
-        Action<bool> confirmationChanged)
+        Action<bool> confirmationChanged,
+        bool retryExpired = true)
     {
         var credentials = qqTrack is null
             ? await EnsureFreshCredentialsAsync(cancellationToken).ConfigureAwait(false)
@@ -1142,8 +1183,9 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
 
         lock (_gate)
         {
-            if (generation != _generation || (qqTrack is not null &&
-                (_mediaSessions.CurrentSnapshot is not { } current || !QQMusicFavoriteResolveKey.SameRecording(qqTrack, current))))
+            if (_disposed || cancellationToken.IsCancellationRequested || (qqTrack is not null &&
+                (generation != _generation || _mediaSessions.CurrentSnapshot is not { } current ||
+                 !QQMusicFavoriteResolveKey.SameRecording(qqTrack, current))))
             {
                 return QQMusicFavoriteOutcome.Failed;
             }
@@ -1178,7 +1220,13 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
                 $"红心写入回包 / heart write reply: liked={liked} mid={mid} id={songId} outcome={writeOutcome}");
             if (writeOutcome == QQMusicFavoriteOutcome.NotLoggedIn)
             {
-                // 票据刚刷过仍 1000：按未登录处理。/ Still 1000 after a refresh: treat as not logged in.
+                if (retryExpired && await EnsureFreshCredentialsAsync(cancellationToken,
+                    forceRefresh: true, observed: credentials).ConfigureAwait(false) is { } renewed &&
+                    renewed.RawCookie != credentials.RawCookie)
+                {
+                    return await SendSetLikedAsync(liked, mid, songId, generation, null,
+                        cancellationToken, confirmationChanged, retryExpired: false).ConfigureAwait(false);
+                }
                 return QQMusicFavoriteOutcome.NotLoggedIn;
             }
 
@@ -1215,10 +1263,10 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             int libraryRevision;
             lock (_gate)
             {
-                if (generation != _generation || _disposed) return QQMusicFavoriteOutcome.Failed;
+                if (_disposed || nativeClient && generation != _generation) return QQMusicFavoriteOutcome.Failed;
                 libraryRevision = _libraryRevision;
-                // A signed write has already been sent. Its readback belongs to this resolution only.
-                cancellationToken = _resolveCts?.Token ?? cancellationToken;
+                // Cloud readback belongs to the original click and account, even after a song change.
+                credentials = _sessionCredentials ?? credentials;
             }
 
             var retry = QQMusicFavoriteWriteVerifyPolicy.ShouldRetryVerify(attempt);
@@ -1305,7 +1353,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
 
             // 1000：强制换票再查一次（绕过 30 分钟节流）。
             // 1000: force one refresh and retry (bypass the 30-minute throttle).
-            var fresh = await EnsureFreshCredentialsAsync(cancellationToken, forceRefresh: true).ConfigureAwait(false);
+            var fresh = await EnsureFreshCredentialsAsync(cancellationToken, forceRefresh: true, observed: credentials).ConfigureAwait(false);
             if (fresh is null)
             {
                 return result;
@@ -1400,14 +1448,32 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
     /// </summary>
     private readonly SemaphoreSlim _ticketRefreshGate = new(1, 1);
 
-    private async Task<QQMusicCookieCredentials?> EnsureFreshCredentialsAsync(CancellationToken cancellationToken, bool forceRefresh = false)
+    private int _ticketRefreshVersion;
+    private int _manualLoginVersion;
+
+    private async Task<QQMusicCookieCredentials?> EnsureFreshCredentialsAsync(CancellationToken cancellationToken,
+        bool forceRefresh = false, QQMusicCookieCredentials? observed = null)
     {
+        var version = Volatile.Read(ref _ticketRefreshVersion);
         await _ticketRefreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await RefreshTicketAsync(cancellationToken, forceRefresh).ConfigureAwait(false); }
+        try
+        {
+            CancellationToken account;
+            lock (_gate)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                account = CloudWriteTokenUnlocked();
+            }
+            // A completed rotation must survive a track change. Retire it on account change only.
+            var result = await RefreshTicketAsync(account, forceRefresh, version, observed).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
+        }
         finally { _ticketRefreshGate.Release(); }
     }
 
-    private async Task<QQMusicCookieCredentials?> RefreshTicketAsync(CancellationToken cancellationToken, bool forceRefresh)
+    private async Task<QQMusicCookieCredentials?> RefreshTicketAsync(CancellationToken cancellationToken,
+        bool forceRefresh, int version, QQMusicCookieCredentials? observed)
     {
         QQMusicCookieCredentials credentials;
         string? initialCipher;
@@ -1418,6 +1484,8 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             if ((_sessionCredentials ?? QQMusicCookieVault.Load(initialCipher)) is not { HasMusicTicket: true } current)
                 return null;
             credentials = current;
+            if (version != _ticketRefreshVersion || observed is not null && observed.RawCookie != current.RawCookie)
+                return current;
             if (!forceRefresh && _lastMusickeyRefreshUtc != DateTime.MinValue
                 && DateTime.UtcNow >= _lastMusickeyRefreshUtc && DateTime.UtcNow - _lastMusickeyRefreshUtc < TimeSpan.FromMinutes(30))
             {
@@ -1437,7 +1505,16 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             }
 
             if (refreshed.RawCookie == credentials.RawCookie)
+            {
+                lock (_gate)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (_disposed || SettingsManager.Current.QQMusicFavorite.CookieCipher != initialCipher) return null;
+                    _lastMusickeyRefreshUtc = DateTime.UtcNow;
+                    _ticketRefreshVersion++;
+                }
                 return credentials;
+            }
 
             // Apply on the same dispatcher as account changes and resets. A late refresh from
             // the previous login must never restore that account or overwrite its replacement.
@@ -1450,6 +1527,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
                     cancellationToken.ThrowIfCancellationRequested();
                     if (_disposed || settings.CookieCipher != initialCipher) return null;
                     _sessionCredentials = refreshed;
+                    _ticketRefreshVersion++;
                     _lastMusickeyRefreshUtc = DateTime.UtcNow;
                 }
                 if (cipher is not null)
@@ -1483,6 +1561,8 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
         cancellationToken.ThrowIfCancellationRequested();
         var failed = new QQMusicFavoriteVerification(QQMusicFavoriteOutcome.Failed, string.Empty);
         var initialCipher = SettingsManager.Current.QQMusicFavorite.CookieCipher;
+        var version = Interlocked.Increment(ref _manualLoginVersion);
+        var revision = Volatile.Read(ref _libraryRevision);
         var candidate = QQMusicCookiePolicy.Parse(input);
         if (!candidate.HasMusicTicket || _disposed) return failed;
 
@@ -1510,7 +1590,15 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
         {
             cancellationToken.ThrowIfCancellationRequested();
             var current = SettingsManager.Current.QQMusicFavorite;
-            if (_disposed || current.CookieCipher != initialCipher) return failed;
+            if (_disposed || revision != Volatile.Read(ref _libraryRevision) ||
+                version != Volatile.Read(ref _manualLoginVersion)) return failed;
+            if (current.CookieCipher != initialCipher)
+            {
+                var before = QQMusicCookieVault.Load(initialCipher);
+                var after = QQMusicCookieVault.Load(current.CookieCipher);
+                if (before is not { Uin.Length: > 0 } || before.Uin != after?.Uin ||
+                    after != _sessionCredentials) return failed;
+            }
             SettingsManager.SetQQMusicFavoriteSettings(current with { CookieCipher = cipher });
             return new QQMusicFavoriteVerification(QQMusicFavoriteOutcome.Success, candidate.Uin);
         }

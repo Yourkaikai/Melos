@@ -1,4 +1,7 @@
+using System.Windows.Interop;
+using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Utils;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -9,6 +12,37 @@ public sealed class PassiveWindowDpiTests
 {
     private static string Source(string path) => File.ReadAllText(Path.Combine(
         AppContext.BaseDirectory, "../../../../../src/AFMediaBar", path));
+
+    [TestMethod]
+    public void Bug992_TheEnlargedDeckClosesBeforeASettingsMove()
+    {
+        var source = Source("Views/Windows/DesktopMusicCardWindow.xaml.cs");
+        int start = source.IndexOf("bool shouldReposition =", StringComparison.Ordinal);
+        int close = source.IndexOf("if (shouldReposition) CloseTurntableZoom();", start, StringComparison.Ordinal);
+        int move = source.IndexOf("RestorePosition(settings);", start, StringComparison.Ordinal);
+        Assert.IsTrue(start > 0 && close > start && move > close);
+    }
+
+    [STATestMethod]
+    public void Bug965_ResizeAndZoomReassertTheWholeTargetWithoutShowingTheWindow()
+    {
+        using var hidden = new HwndSource(new HwndSourceParameters("hidden card bounds", 858, 450)
+        {
+            WindowStyle = unchecked((int)0x80000000), PositionX = -382, PositionY = 200
+        });
+        Assert.IsTrue(DesktopCardNativePlacement.Apply(hidden.Handle, new System.Windows.Rect(-382, 200, 382, 200)));
+        Assert.IsTrue(NativeMethods.GetWindowRect(hidden.Handle, out var bounds));
+        Assert.AreEqual(-382, bounds.Left);
+        Assert.AreEqual(0, bounds.Right);
+        Assert.AreEqual(200, bounds.Bottom - bounds.Top);
+        Assert.IsFalse(NativeMethods.IsWindowVisible(hidden.Handle));
+        var zoom = Source("Views/Windows/DesktopMusicCardWindow.TurntableZoom.cs");
+        var stage = Source("Views/Windows/DesktopCardResizeStageWindow.cs");
+        StringAssert.Contains(zoom, "WindowHelper.SetNoActivate(host)");
+        StringAssert.Contains(stage, "WindowHelper.SetNoActivate(this)");
+        StringAssert.Contains(zoom, "DesktopCardNativePlacement.Apply(");
+        StringAssert.Contains(stage, "DesktopCardNativePlacement.Apply(");
+    }
 
     [TestMethod]
     public void Bug929_StartupNeverActivatesTheTrayHostOrRestoredDesktopCard()

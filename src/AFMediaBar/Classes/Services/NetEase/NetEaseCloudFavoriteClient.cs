@@ -219,7 +219,7 @@ public sealed class NetEaseCloudFavoriteClient
             }
             return (QQMusicFavoriteOutcome.Success, set);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return (QQMusicFavoriteOutcome.Failed, []);
         }
@@ -244,7 +244,7 @@ public sealed class NetEaseCloudFavoriteClient
                 _ => QQMusicFavoriteOutcome.Failed
             };
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return QQMusicFavoriteOutcome.Failed;
         }
@@ -275,7 +275,7 @@ public sealed class NetEaseCloudFavoriteClient
             if (code == 301) return (QQMusicFavoriteOutcome.NotLoggedIn, string.Empty, string.Empty);
             if (code != 200) return (QQMusicFavoriteOutcome.Failed, string.Empty, string.Empty);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return (QQMusicFavoriteOutcome.Failed, string.Empty, string.Empty);
         }

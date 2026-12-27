@@ -190,4 +190,22 @@ public sealed class UpdateScheduleAndInstallPolicyTests
             mandatory,
             phase == UpdatePhase.Skipped,
             installBlockedReason);
+
+    [TestMethod]
+    public void Bug1364_OnlyTheExplicitFolderActionOpensSetupAtTheCurrentLocation()
+    {
+        var record = new InstalledApplicationInfo(true, false, @"D:\我的 应用\Melos\", "2.0.22", null);
+        foreach (var allUsers in new[] { false, true })
+        {
+            var install = record with { IsMachineWide = allUsers };
+            var args = UpdateInstallPlanPolicy.BuildArguments(install, "log", 42, false, chooseDirectory: true);
+            StringAssert.Contains(args, allUsers ? " /ALLUSERS " : " /CURRENTUSER ");
+            StringAssert.Contains(args, "/DIR=\"D:\\我的 应用\\Melos\" /WAITFORPID=42");
+            Assert.IsFalse(args.Contains("/SILENT") || args.Contains("/AUTORELAUNCH"));
+            var startup = UpdateInstallPlanPolicy.BuildArguments(install, "log", 42, true, chooseDirectory: true);
+            Assert.AreEqual(UpdateInstallPlanPolicy.BuildArguments(install, "log", 42, true), startup);
+            StringAssert.Contains(startup, "/DIR=\"D:\\我的 应用\\Melos\"");
+        }
+    }
+
 }

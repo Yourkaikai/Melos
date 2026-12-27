@@ -13,6 +13,16 @@ internal sealed class TrayTrackPreview : IDisposable
     private readonly ShellTrayIconService _tray;
     private readonly MediaSessionService _media;
     private Window? _window;
+    private Window? _retiring;
+    private bool _suspended;
+
+    internal void SetSuspended(bool suspended)
+    {
+        _suspended = suspended;
+        if (!suspended) return;
+        _retiring?.Close();
+        Dismiss();
+    }
     private TrayPreviewContent? _content;
     private TrayIconBounds _anchor;
     private int _request;
@@ -34,7 +44,8 @@ internal sealed class TrayTrackPreview : IDisposable
 
     private async void Open(object? sender, EventArgs e)
     {
-        if (_disposed || !_tray.HasTrackPreview || _window != null || !NativeMethods.GetCursorPos(out var start)) return;
+        if (_disposed || _suspended || !_tray.HasTrackPreview || _window != null || !NativeMethods.GetCursorPos(out var start)) return;
+        _retiring?.Close();
         int request = ++_request;
         try
         {
@@ -129,13 +140,19 @@ internal sealed class TrayTrackPreview : IDisposable
         _media.SnapshotChanged -= OnSongChanged;
         _window = null;
         _content = null;
-        if (!_disposed && window.Content is TrayPreviewContent content) content.Retire(window);
+        if (!_disposed && !_suspended && window.Content is TrayPreviewContent content)
+        {
+            _retiring = window;
+            window.Closed += (_, _) => { if (_retiring == window) _retiring = null; };
+            content.Retire(window);
+        }
         else window.Close();
     }
 
     public void Dispose()
     {
         _disposed = true;
+        _retiring?.Close();
         _tray.TooltipOpening -= Open;
         _tray.TooltipClosing -= Dismiss;
         _tray.ShellRestarted -= Restarted;

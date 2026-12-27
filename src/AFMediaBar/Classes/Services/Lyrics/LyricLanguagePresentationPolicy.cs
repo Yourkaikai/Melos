@@ -41,8 +41,8 @@ public static class LyricLanguagePresentationPolicy
             return new LyricDisplayContent(string.Empty, string.Empty, null, UsedTranslationAsPrimary: false);
 
         string original = line.Text?.Trim() ?? string.Empty;
-        string translation = line.Translation?.Trim() ?? string.Empty;
-        string romanization = line.Romanization?.Trim() ?? string.Empty;
+        string translation = LyricsTextParser.CleanSecondaryLyricText(line.Translation) ?? string.Empty;
+        string romanization = LyricsTextParser.CleanSecondaryLyricText(line.Romanization) ?? string.Empty;
 
         switch (mode)
         {
@@ -54,7 +54,8 @@ public static class LyricLanguagePresentationPolicy
                 {
                     var timingLine = string.Equals(translation, original, StringComparison.Ordinal)
                         ? line
-                        : new LyricLine(line.Start, line.End, translation);
+                        : new LyricLine(line.Start, line.End, translation)
+                            { HasExplicitEnd = line.HasExplicitEnd, IsBackground = line.IsBackground };
                     return new LyricDisplayContent(translation, string.Empty, timingLine, UsedTranslationAsPrimary: true);
                 }
                 return new LyricDisplayContent(original, string.Empty, line, UsedTranslationAsPrimary: false);
@@ -62,7 +63,7 @@ public static class LyricLanguagePresentationPolicy
             case LyricsLanguageMode.Bilingual:
             default:
             {
-                string secondary = !string.IsNullOrEmpty(translation) ? translation : romanization;
+                string secondary = translation.Length > 0 && translation != original ? translation : romanization;
                 if (string.Equals(secondary, original, StringComparison.Ordinal))
                     secondary = string.Empty;
                 return new LyricDisplayContent(original, secondary, line, UsedTranslationAsPrimary: false);

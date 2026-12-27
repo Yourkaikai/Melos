@@ -105,7 +105,9 @@ internal static class SupportDiagnostics
                 "Prune" when body.Contains("panel idle expired", StringComparison.Ordinal) =>
                     body.Contains("深度 deep", StringComparison.Ordinal) ? "panel.idle.deep" : "panel.idle.gentle",
                 "Prune" when body.Contains("panel closed", StringComparison.Ordinal) => "panel.closed",
-                "Prune" when body.Contains("idle prune L1", StringComparison.Ordinal) => "idle.enter",
+                "Prune" when body.Contains("display-off prune L2", StringComparison.Ordinal) => "display.off",
+            "Prune" when body.Contains("suspend prune L3", StringComparison.Ordinal) => "suspend.enter",
+            "Prune" when body.Contains("idle prune L1", StringComparison.Ordinal) => "idle.enter",
                 "Prune" when body.Contains("back to normal operation", StringComparison.Ordinal) => "idle.resume",
                 "Perf" when body.Contains("graphics changed", StringComparison.Ordinal) => "gpu.change",
                 "Perf" when body.Contains("power profile changed", StringComparison.Ordinal) => "power.change",
@@ -138,7 +140,10 @@ internal static class SupportDiagnostics
                 "iTunes" when body is "itunes.connected" or "itunes.noTrack" or "itunes.accessDenied" or
                     "itunes.notRegistered" or "itunes.typeLibraryMissing" or "itunes.busy" or "itunes.readFailed" or "itunes.connectFailed" or
                     "itunes.timeout" => body,
-                "Artwork" when body == "apple.verify.requested" => "apple.verify.requested",
+                "Artwork" when body is "netease.verify.requested" or "netease.verify.deferred" or
+                "netease.verify.matched" or "netease.verify.stale" or "browser.verify.requested" or
+                "browser.verify.deferred" or "browser.verify.matched" or "browser.verify.stale" => body,
+            "Artwork" when body == "apple.verify.requested" => "apple.verify.requested",
                 "Artwork" when body == "apple.verify.deferred" => "apple.verify.deferred",
                 "Artwork" when body == "apple.verify.matched" => "apple.verify.matched",
                 "Artwork" when body == "apple.verify.stale" => "apple.verify.stale",

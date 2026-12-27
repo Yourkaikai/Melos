@@ -77,12 +77,14 @@ public sealed class LegacyAnchorTests
     public async Task Bug029_FocusReplacementsAndCloseRetirePendingCommandsAndLateReadbacks()
     {
         const string path = "Views/Windows/FocusLyricsWindow.cs";
-        var seek = Section(path, "case \"seek\"", "break;");
+        var seek = Section(path, "case \"seek\"", "var error = result");
         StringAssert.Contains(Read(path), "volatile bool _closed");
         StringAssert.Contains(seek, "var version = Interlocked.Increment(ref _seekVersion);");
         StringAssert.Contains(seek, "bool Current() => !_closed && version == Volatile.Read(ref _seekVersion) && track == _trackId;");
         StringAssert.Contains(seek, "SeekWithReadbackAsync(target, Current)");
-        StringAssert.Contains(seek, "if (!Current() || !IsPageReady)");
+        StringAssert.Contains(seek, "if (!Current() || !IsPageReady || ShouldSuspendBrowser || _suspendInFlight");
+        StringAssert.Contains(seek, "error = \"seekUnavailable\"");
+        StringAssert.Contains(seek, "_core is not { IsSuspended: false }");
 
         // Use one shared request so only the Focus lifetime guard can reject a stale result.
         var coordinator = new MediaSeekCoordinator();

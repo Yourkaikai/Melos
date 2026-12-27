@@ -73,7 +73,10 @@ public sealed class SettingsPersistenceService : IDisposable
 
     /// <summary>当前进程是否启用了隔离数据目录覆盖。 / Whether the current process is running with an isolated data-directory override.</summary>
     public static bool HasIsolatedDataDirectoryOverride =>
-        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DataDirectoryEnvironmentVariable));
+        !string.Equals(ResolveDefaultDataDirectory(), DefaultDataDirectory, StringComparison.OrdinalIgnoreCase);
+
+    private static string DefaultDataDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AFMediaBar");
 
     /// <summary>
     /// 解析应用默认数据目录：当 <see cref="DataDirectoryEnvironmentVariable"/> 非空且路径合法时使用它，否则回退到 <c>%LOCALAPPDATA%\AFMediaBar</c>。
@@ -82,19 +85,29 @@ public sealed class SettingsPersistenceService : IDisposable
     public static string ResolveDefaultDataDirectory(string? envOverride = null)
     {
         var candidate = (envOverride ?? Environment.GetEnvironmentVariable(DataDirectoryEnvironmentVariable))?.Trim();
-        if (!string.IsNullOrWhiteSpace(candidate))
+        // Reject ambiguous paths before both single-instance selection and persistence.
+        if (candidate is not { Length: >= 4 and <= 32767 } || !char.IsAsciiLetter(candidate[0]) ||
+            candidate[1] != ':' || candidate[2] is not ('\\' or '/')) return DefaultDataDirectory;
+        try
         {
-            try
+            string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+            if (full.Length <= 3) return DefaultDataDirectory;
+            var invalid = Path.GetInvalidFileNameChars();
+            foreach (string part in full[3..].Split('\\'))
             {
-                return Path.GetFullPath(candidate);
+                if (part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') || part.IndexOfAny(invalid) >= 0)
+                    return DefaultDataDirectory;
+                string stem = part.Split('.')[0].TrimEnd().ToUpperInvariant();
+                if (stem is "CON" or "AUX" or "NUL" or "PRN" or "CONIN$" or "CONOUT$" ||
+                    stem is ['C', 'O', 'M', >= '0' and <= '9'] or ['L', 'P', 'T', >= '0' and <= '9'])
+                    return DefaultDataDirectory;
             }
-            catch (Exception)
-            {
-                // Invalid path characters fall back safely to LocalApplicationData.
-            }
+            return full;
         }
-
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AFMediaBar");
+        catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException)
+        {
+            return DefaultDataDirectory;
+        }
     }
 
     /// <summary>创建设置存储服务；目录和防抖间隔可覆盖以便测试。 / Creates the settings store; directory and debounce can be overridden for tests.</summary>
@@ -147,7 +160,7 @@ public sealed class SettingsPersistenceService : IDisposable
     public void OpenSettingsFolder()
     {
         Directory.CreateDirectory(_directoryPath);
-        Process.Start(new ProcessStartInfo { FileName = "explorer.exe", UseShellExecute = true, ArgumentList = { _directoryPath } });
+        using var launched = Process.Start(new ProcessStartInfo { FileName = "explorer.exe", UseShellExecute = true, ArgumentList = { _directoryPath } });
     }
 
     /// <summary>等待当前防抖写入并同步落盘（独立在 <c>_saveGate</c> 上串行化物理磁盘刷写，不阻塞 UI 线程的设置变更通知）。 / Flushes pending debounced writes synchronously under a dedicated save lock without blocking UI-thread setting updates on <c>_gate</c>.</summary>
@@ -268,6 +281,7 @@ public sealed class SettingsPersistenceService : IDisposable
             Directory.CreateDirectory(_directoryPath);
             WriteSnapshot(temp, snapshot);
             digest = DefaultsDigest(File.ReadAllText(temp));
+            PrepareOwnedFile(_userDefaultsPath);
             File.Move(temp, _userDefaultsPath, overwrite: true);
         }
         catch (Exception exception)
@@ -403,8 +417,8 @@ public sealed class SettingsPersistenceService : IDisposable
 
         try
         {
-            if (File.Exists(_userDefaultsPath))
-                File.Delete(_userDefaultsPath);
+            PrepareOwnedFile(_userDefaultsPath);
+            File.Delete(_userDefaultsPath);
         }
         catch (Exception exception)
         {
@@ -732,7 +746,11 @@ public sealed class SettingsPersistenceService : IDisposable
     {
         foreach (var (key, value) in defaults)
         {
-            if (value is null || key.Equals("contentHeightDip", StringComparison.OrdinalIgnoreCase)) continue;
+            if (value is null) continue;
+            // Missing fields in a saved section use the record's legacy init defaults.
+            if (!current.ContainsKey(key) && (key is "contentHeightDip" or "componentSpacingDip" or
+                "rhythmModeEnabled" or "capsuleMotionMode" or "fullPanelEntryVisible" or "mediaFontSizePercent" ||
+                key == "style" && defaults.ContainsKey("contentHeightDip"))) continue;
             if (current[key] is null) current[key] = value.DeepClone();
             else if (value is JsonObject nested && current[key] is JsonObject child)
                 FillMissing(child, nested);
@@ -748,9 +766,31 @@ public sealed class SettingsPersistenceService : IDisposable
 
     private AppSettings ReadEnvelope(string path, out StartupMarker startupMarker, string? json = null)
     {
+        try { return ReadEnvelopeCore(path, out startupMarker, json); }
+        catch (ArgumentException error)
+        {
+            // Case-insensitive duplicate object keys can surface only when JsonNode materializes a child.
+            throw new JsonException("Invalid or conflicting settings keys.", error);
+        }
+    }
+
+    private static void FilterUnknown<T>(JsonNode? section, string name, string? field = null) where T : struct, Enum
+    {
+        if (section is not JsonObject parent || parent[name] is not JsonArray entries) return;
+        for (var i = entries.Count - 1; i >= 0; i--)
+        {
+            var item = field is null ? entries[i] : (entries[i] as JsonObject)?[field];
+            if (item is JsonValue v && Enum.TryParse<T>(v.ToString(), true, out var value) && Enum.IsDefined(value)) continue;
+            entries.RemoveAt(i);
+        }
+    }
+
+    private AppSettings ReadEnvelopeCore(string path, out StartupMarker startupMarker, string? json)
+    {
         bool legacyNull = false;
         var node = JsonNode.Parse(json ?? File.ReadAllText(path), new JsonNodeOptions { PropertyNameCaseInsensitive = true }, documentOptions: new JsonDocumentOptions
         {
+            AllowDuplicateProperties = false,
             AllowTrailingCommas = _jsonOptions.AllowTrailingCommas,
             CommentHandling = _jsonOptions.ReadCommentHandling
         }) as JsonObject ?? throw new JsonException("Settings envelope must be an object.");
@@ -774,9 +814,24 @@ public sealed class SettingsPersistenceService : IDisposable
 
             // A partial value-type section would otherwise be deserialized with zeroed constructor
             // parameters. Merge only known option objects, never account data, maps or collections.
+            // Older theme + backdrop records predate artwork accents. Preserve their system accent.
+            if (settings["appearance"] is JsonObject appearance &&
+                appearance.ContainsKey("applicationThemeMode") && appearance.ContainsKey("backdropMode") &&
+                !appearance.ContainsKey("accentColorMode"))
+            {
+                appearance["accentColorMode"] = "System";
+                if (!appearance.ContainsKey("backdropTintOpacityPercent"))
+                    appearance["backdropTintOpacityPercent"] = AppearanceSettings.DefaultBackdropTintOpacityPercent;
+            }
+            FilterUnknown<TaskbarRestComponent>(settings["taskbarExperience"], "idleComponents");
+            FilterUnknown<TaskbarRestComponent>(settings["taskbarExperience"], "restComponentOrder");
+            FilterUnknown<LyricsSecondaryLineMode>(settings["lyricsSecondaryLine"], "order");
+            FilterUnknown<AFMediaBar.Classes.Models.MetricKind>(settings["performanceComponent"], "metrics");
+            FilterUnknown<AFMediaBar.Classes.Models.QuickLaunchTargetKind>(settings["quickLaunch"], "entries", "kind");
+            FilterUnknown<TaskbarBarPosition>(settings, "monitorDocks", "position");
             foreach (var section in new[] { "interaction", "update", "spectrumComponent", "performanceComponent",
                 "taskbarExperience", "trackChangeNotification", "qqMusicFavorite", "netEaseFavorite",
-                "fullPanelPresentation", "desktopCard" })
+                "fullPanelPresentation", "desktopCard", "appearance", "taskbarSurface", "dynamicIslandSurface" })
             {
                 if (settings[section] is JsonObject current && Defaults()[section] is JsonObject defaults)
                     FillMissing(current, defaults);
@@ -794,6 +849,9 @@ public sealed class SettingsPersistenceService : IDisposable
         startupMarker = legacyNull ? StartupMarker.LegacyNull :
             envelope.StartupRegistrationPending ? StartupMarker.Pending : StartupMarker.None;
         _loadedSchemaVersion = envelope.SchemaVersion;
+        if ((node["settings"] as JsonObject)?["appearance"] is JsonObject saved &&
+            saved["customPlayerFont"] is JsonValue font && font.TryGetValue<string>(out var name))
+            envelope.Settings.RestoreSavedFont(name);
         return envelope.Settings.Normalize();
     }
 
@@ -809,16 +867,29 @@ public sealed class SettingsPersistenceService : IDisposable
         stream.Flush(flushToDisk: true);
     }
 
+    private static void PrepareOwnedFile(string path)
+    {
+        if (!File.Exists(path)) return;
+        var flags = File.GetAttributes(path);
+        if (flags.HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("Settings destination is a link.");
+        if (flags.HasFlag(FileAttributes.ReadOnly))
+            File.SetAttributes(path, flags & ~FileAttributes.ReadOnly);
+    }
+
     private bool SaveCore(AppSettings settings)
     {
         var temp = Path.Combine(_directoryPath, $"settings.{Guid.NewGuid():N}.tmp");
         try
         {
             Directory.CreateDirectory(_directoryPath);
+            PrepareOwnedFile(_settingsPath);
+            var backup = File.Exists(_settingsPath) ? ResolveBackupDestination() : null;
+            if (backup is not null) PrepareOwnedFile(backup);
             WriteSnapshot(temp, settings, RecoveredStartupUnknown);
 
-            if (File.Exists(_settingsPath))
-                File.Replace(temp, _settingsPath, ResolveBackupDestination());
+            if (backup is not null)
+                File.Replace(temp, _settingsPath, backup);
             else
                 File.Move(temp, _settingsPath);
             return true;
@@ -910,6 +981,7 @@ public sealed class SettingsPersistenceService : IDisposable
         {
             if (reader.TokenType == JsonTokenType.String && Enum.TryParse<TEnum>(reader.GetString(), true, out var parsed) && Enum.IsDefined(parsed)) return parsed;
             if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var number) && Enum.IsDefined(typeof(TEnum), number)) return (TEnum)Enum.ToObject(typeof(TEnum), number);
+            reader.Skip();
             return DefaultValue();
         }
         public override void Write(Utf8JsonWriter writer, TEnum value, JsonSerializerOptions options) => writer.WriteStringValue(value.ToString());

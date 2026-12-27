@@ -212,7 +212,7 @@ internal static partial class NetEaseProgress
     internal static async Task<bool> WithModeRendererAsync(nint host, int pid, Func<bool> stillSelected,
         Func<nint, Func<bool>, Task<bool>> cycle)
     {
-        await Gate.WaitAsync().ConfigureAwait(false);
+        if (!await Gate.WaitAsync(TimeSpan.FromMilliseconds(1200)).ConfigureAwait(false)) return false;
         try
         {
             bool Ready() => stillSelected() && Owns(host, pid);

@@ -127,4 +127,17 @@ public sealed class LyricsProviderCandidateTests
     private static SearchResultItem Lrc(string title, string artist, string album, double seconds, string text) =>
         new() { TrackName = title, ArtistName = artist, AlbumName = album, Duration = seconds,
             SyncedLyrics = $"[00:01.00]{text}" };
+
+    [TestMethod]
+    public void Bug1250_TryNextTimelineForTheSameRecording()
+    {
+        var request = new LyricsRequest("Song", "Artist", "Album", 216, null);
+        var plain = Lrc("Song", "Artist", "Album", 216, "plain");
+        plain.SyncedLyrics = null;
+        foreach (var first in new[] { plain, Lrc("Song", "Artist", "Album", 216, "暂无歌词") })
+        {
+            var (result, _) = LrclibLyricsProvider.Select(request, [first, Lrc("Song", "Artist", "Album", 216.2, "expected")]);
+            Assert.AreEqual("expected", result?.Document.Lines.First().Text);
+        }
+    }
 }

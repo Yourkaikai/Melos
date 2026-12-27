@@ -27,29 +27,42 @@ public sealed record SongLyricsChoice(string Track, string Provider, string Entr
         return Applied.TryGetValue(this, out var weak) && weak.TryGetTarget(out result);
     }
 
+    // A user can select the first saved row again after a provider failure.
+    // Its stable identity is unchanged, but a live result replaces the fallback.
+    internal static bool Changed(SongLyricsChoice? previous, SongLyricsChoice? current) =>
+        !ReferenceEquals(previous, current) && (previous != current || current is not null && Applied.TryGetValue(current, out _));
+
     internal bool Valid =>
         (OverlayTrack is null || OverlayTrack.Length == 64 && OverlayTrack.All(char.IsAsciiHexDigit)) &&
         Track is { Length: 64 } && Track.All(char.IsAsciiHexDigit) &&
-        LyricsSourceCatalog.IsKnown(Provider) && Entry is { Length: > 0 and <= 256 } &&
+        (LyricsSourceCatalog.IsKnown(Provider) || Provider == LocalLyricsFolder.Provider &&
+            Entry is { Length: 82 } && Entry.StartsWith("LocalSidecar:file:", StringComparison.Ordinal) &&
+            Entry.AsSpan(18).IndexOfAnyExcept("0123456789ABCDEF") < 0) && Entry is { Length: > 0 and <= 256 } &&
         !string.IsNullOrWhiteSpace(Entry);
 
     internal static LyricsRequest Request(MediaSnapshot track)
     {
         var source = track.LyricsSourceId ?? track.SourceId;
         var album = track.LyricsAlbum ?? track.QQAlbumTitle ?? track.KugouSession?.Album ?? "";
+        var artist = track.LyricsArtist ?? track.Artist;
         var metadata = track.NormalizeLyricsMetadata
-            ? TrackMetadataNormalizer.NormalizeForEnrichment(track.Title, track.Artist, source, album)
-            : new NormalizedTrackMetadata(track.Title, track.Artist);
+            ? TrackMetadataNormalizer.NormalizeForEnrichment(track.Title, artist, source, album)
+            : new NormalizedTrackMetadata(track.Title, artist);
+        var duration = track.LyricsSourceDuration ?? track.Duration;
+        var kuwo = KuwoShareLyrics.IsSource(source);
+        var hint = kuwo ? KuwoClientControls.ResolveLyricsDurationHint(duration) : duration;
         return new LyricsRequest(string.IsNullOrWhiteSpace(metadata.Title) ? track.Title : metadata.Title,
-            metadata.Artist, album, track.LyricsSourceDuration ?? track.Duration,
+            metadata.Artist, album, hint,
             track.NetEaseRecordingId is { Length: > 0 } id && id.All(char.IsAsciiDigit) ? id : null,
-            SourceAppId: source) { QQTrackNumber = track.QQTrackNumber };
+            SourceAppId: source) { QQTrackNumber = track.QQTrackNumber, ChoiceDurationSeconds = kuwo ? duration : null };
     }
 
     // A stable ID wins. Otherwise keep versions, album, player and a whole-second
     // duration in the lookup key. Never fall back to a title-only preference.
     internal static string? Key(LyricsRequest request)
     {
+        if (request.DurationSeconds is null && request.ChoiceDurationSeconds is > 0 and < 86400)
+            request = request with { DurationSeconds = request.ChoiceDurationSeconds };
         if (string.IsNullOrWhiteSpace(request.SourceAppId) || string.IsNullOrWhiteSpace(request.Title))
             return null;
 
@@ -130,6 +143,25 @@ public sealed record SongLyricsChoice(string Track, string Provider, string Entr
 
 internal sealed record LyricsAlternative(string Provider, LyricsResult Lyrics)
 {
+    internal bool ArtistConfirmed { get; init; }
+    internal string? LocalName { get; init; }
+
+    internal bool IsPlaying(LyricsResult? playing)
+    {
+        if (ReferenceEquals(playing, Lyrics)) return true;
+        if (playing?.TimingKey is not { Length: > 0 } key || key != Lyrics.TimingKey) return false;
+        if (LocalName is null) return true;
+        // Re-reading an edited file retains the calibration key but must allow reapplication.
+        var lines = Lyrics.Document.Lines;
+        return lines.Count == playing.Document.Lines.Count && lines.Zip(playing.Document.Lines).All(pair =>
+        {
+            var (a, b) = pair;
+            return a.Start == b.Start && a.End == b.End && a.Text == b.Text && a.HasExplicitEnd == b.HasExplicitEnd &&
+                   a.IsBackground == b.IsBackground && a.Translation == b.Translation &&
+                   a.Romanization == b.Romanization && a.Words.SequenceEqual(b.Words);
+        });
+    }
+
     internal static bool CanDisplay(LyricsResult? result) => result is not null &&
         result.Document.Lines.Any(line => !string.IsNullOrWhiteSpace(line.Text));
 }

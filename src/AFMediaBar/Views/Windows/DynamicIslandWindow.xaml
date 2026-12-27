@@ -54,10 +54,10 @@
             <Button.Template>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Ellipse Stroke="#50FFFFFF" Fill="{TemplateBinding Background}" />
-                        <Ellipse Margin="3" Stroke="#50FFFFFF" StrokeThickness="0.75" />
+                        <Ellipse Stroke="{TemplateBinding Foreground}" Opacity="0.36" Fill="{TemplateBinding Background}" />
+                        <Ellipse Margin="3" Stroke="{TemplateBinding Foreground}" Opacity="0.36" StrokeThickness="0.75" />
                         <ContentPresenter />
-                        <Ellipse x:Name="Rim" Stroke="#A0FFFFFF" Opacity="0" />
+                        <Ellipse x:Name="Rim" Stroke="{TemplateBinding Foreground}" StrokeThickness="2" Opacity="0" />
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Rim" Property="Opacity" Value="1" /></Trigger>

@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Abstractions;
 using System.Diagnostics;
 using System.Windows.Threading;
 
@@ -101,6 +102,9 @@ public sealed class UiFreezeWatchdog : IDisposable
     private readonly ProcessMemoryTrimmer _trimmer;
     private readonly object _gate = new();
     private bool _suspended;
+    private MemoryPruneCoordinator? _coordinator;
+    private Action _heartbeat = null!;
+    private long _generation;
 
     private Dispatcher? _dispatcher;
     private Timer? _timer;
@@ -127,11 +131,14 @@ public sealed class UiFreezeWatchdog : IDisposable
 
             _dispatcher = dispatcher;
             _uiThread = dispatcher.Thread.ManagedThreadId;
-            _lastTimerTicks = Stopwatch.GetTimestamp();
-            Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerChanged;
-            _timer = new Timer(OnProbeTick, null,
-                UiFreezeWatchdogPolicy.ProbeIntervalMilliseconds,
-                UiFreezeWatchdogPolicy.ProbeIntervalMilliseconds);
+            _coordinator = MemoryPruneCoordinator.Current;
+            if (_coordinator != null)
+            {
+                _coordinator.LevelChanged += OnLevelChanged;
+                _coordinator.Power.PowerSignal += OnPowerSignal;
+            }
+            _timer = new Timer(OnProbeTick, null, Timeout.Infinite, Timeout.Infinite);
+            ResetTimer(_coordinator?.CurrentLevel >= MemoryPruneLevel.DisplayOff);
         }
     }
 
@@ -143,7 +150,7 @@ public sealed class UiFreezeWatchdog : IDisposable
         long now = Stopwatch.GetTimestamp();
         int warnStage = 0;
         long stalledMs = 0;
-        bool shouldDispatchProbe = false;
+        Action? probe = null;
 
         lock (_gate)
         {
@@ -156,8 +163,7 @@ public sealed class UiFreezeWatchdog : IDisposable
 
             if (UiFreezeWatchdogPolicy.IsLikelySystemWakeGap(deltaMs))
             {
-                _pendingSinceTicks = 0;
-                _emittedStage = 0;
+                ResetTimer(false);
                 return;
             }
 
@@ -167,7 +173,7 @@ public sealed class UiFreezeWatchdog : IDisposable
             if (_pendingSinceTicks == 0)
             {
                 _pendingSinceTicks = now;
-                shouldDispatchProbe = true;
+                probe = _heartbeat;
             }
             else
             {
@@ -180,13 +186,13 @@ public sealed class UiFreezeWatchdog : IDisposable
             }
         }
 
-        if (shouldDispatchProbe)
+        if (probe is not null)
         {
             try
             {
                 // A Normal callback can keep running while frames starve clicks.
                 // Measure the same queue priority as the input we are diagnosing.
-                _ = dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => OnUiThreadHeartbeat(now)));
+                _ = dispatcher.BeginInvoke(DispatcherPriority.Input, probe);
             }
             catch (Exception)
             {
@@ -205,24 +211,45 @@ public sealed class UiFreezeWatchdog : IDisposable
         }
     }
 
-    private void OnPowerChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    private void OnPowerSignal()
     {
-        if (e.Mode == Microsoft.Win32.PowerModes.StatusChange) return;
         lock (_gate)
         {
-            _suspended = e.Mode == Microsoft.Win32.PowerModes.Suspend;
-            _pendingSinceTicks = 0;
-            _emittedStage = 0;
-            _lastTimerTicks = Stopwatch.GetTimestamp();
+            if (_disposed || _coordinator is null) return;
+            var power = _coordinator.Power;
+            ResetTimer(power.IsSuspended || power.IsSessionLocked || power.IsDisplayOff);
         }
     }
 
-    private void OnUiThreadHeartbeat(long sent)
+    private void OnLevelChanged(object? sender, MemoryPruneLevelChangedEventArgs e)
+    {
+        lock (_gate)
+        {
+            bool suspended = e.Level >= MemoryPruneLevel.DisplayOff;
+            if (!_disposed && _suspended != suspended) ResetTimer(suspended);
+        }
+    }
+
+    // Reuse one delegate per active epoch. Never let a stale queued callback
+    // acknowledge a new probe following a lock, power transition or long clock gap.
+    private void ResetTimer(bool suspended)
+    {
+        _suspended = suspended;
+        _pendingSinceTicks = 0;
+        _emittedStage = 0;
+        _lastTimerTicks = Stopwatch.GetTimestamp();
+        long generation = ++_generation;
+        _heartbeat = () => OnUiThreadHeartbeat(generation);
+        int period = suspended ? Timeout.Infinite : UiFreezeWatchdogPolicy.ProbeIntervalMilliseconds;
+        _timer!.Change(period, period);
+    }
+
+    private void OnUiThreadHeartbeat(long generation)
     {
         long recoveredAfterMs = 0;
         lock (_gate)
         {
-            if (_disposed || _pendingSinceTicks != sent) return;
+            if (_disposed || _suspended || _generation != generation || _pendingSinceTicks == 0) return;
             if (_emittedStage > 0)
             {
                 recoveredAfterMs = (long)Stopwatch.GetElapsedTime(_pendingSinceTicks, Stopwatch.GetTimestamp()).TotalMilliseconds;
@@ -251,7 +278,12 @@ public sealed class UiFreezeWatchdog : IDisposable
                 _uiThread = 0;
             _dispatcher = null;
         }
-        if (timer != null) Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerChanged;
+        if (_coordinator != null)
+        {
+            _coordinator.Power.PowerSignal -= OnPowerSignal;
+            _coordinator.LevelChanged -= OnLevelChanged;
+        }
+        _coordinator = null;
         timer?.Dispose();
     }
 }

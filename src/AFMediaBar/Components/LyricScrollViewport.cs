@@ -67,10 +67,17 @@ public sealed class LyricScrollViewport : Decorator
         return Math.Min(overflow, Math.Floor(sung / step) * step);
     }
 
+    internal static double DirectedOffset(double content, double viewport, double progress, bool continuous, bool rtl)
+    {
+        double distance = Offset(content, viewport, progress, continuous);
+        return rtl ? Math.Max(0, content - viewport - distance) : distance;
+    }
+
     private void Move(bool animate, double? width = null)
     {
         if (Child == null) return;
-        double distance = _progress.HasValue ? Offset(_contentWidth, width ?? ActualWidth, _progress.Value, _continuous) : 0;
+        double distance = _progress.HasValue ? DirectedOffset(_contentWidth, width ?? ActualWidth, _progress.Value, _continuous,
+            Child is TextBlock text && KineticLyricPresenter.UseRtlShaping(text.Text)) : 0;
         if (distance == 0 && _target == 0 && Child.RenderTransform is not TranslateTransform) return;
         // A secondary lyric may already have a Y translation for a line change.
         if (Child.RenderTransform is not TranslateTransform shift || shift.IsFrozen)

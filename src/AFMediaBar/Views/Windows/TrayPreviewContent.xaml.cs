@@ -163,6 +163,17 @@ internal partial class TrayPreviewContent : UserControl
 
     // The preview itself is click-through. Reveal a long caption once while the
     // original icon stays hovered, without a mouse hook or polling timer.
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!IsLoaded) return;
+            if (Track.Parent is Grid title) FitCaption(Track, title);
+            if (ArtistSlot.IsVisible) FitCaption(Artist, ArtistSlot);
+        });
+    }
+
     private void FitCaption(TextBlock block, Grid slot)
     {
         double width = slot.ActualWidth;
@@ -192,7 +203,7 @@ internal partial class TrayPreviewContent : UserControl
                 line.MaxTextWidth = balanced;
                 if (line.Height <= 2 * block.LineHeight + .5)
                 {
-                    block.HorizontalAlignment = HorizontalAlignment.Left;
+                    block.HorizontalAlignment = AFMediaBar.Components.KineticLyricPresenter.UseRtlShaping(block.Text) ? HorizontalAlignment.Right : HorizontalAlignment.Left;
                     block.MaxWidth = balanced + 1;
                     block.TextWrapping = TextWrapping.Wrap;
                     return;
@@ -207,14 +218,15 @@ internal partial class TrayPreviewContent : UserControl
         }
         if (!Animate) return;
         block.TextTrimming = TextTrimming.None;
-        block.HorizontalAlignment = HorizontalAlignment.Left;
+        bool rtl = AFMediaBar.Components.KineticLyricPresenter.UseRtlShaping(block.Text);
+        block.HorizontalAlignment = rtl ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         block.Width = natural + 2;
         var shift = new TranslateTransform();
         block.RenderTransform = shift;
         double overhang = block.Width - width;
         var duration = TimeSpan.FromSeconds(Math.Max(.5, overhang / MarqueeTiming.ScrollSpeedDipPerSecond));
         var lead = MarqueeTiming.LeadInDuration;
-        var scroll = new DoubleAnimation(0, -overhang, duration) { BeginTime = lead };
+        var scroll = new DoubleAnimation(0, rtl ? overhang : -overhang, duration) { BeginTime = lead };
         DisplayRefreshRatePolicy.ApplyDesiredFrameRate(scroll);
         shift.BeginAnimation(TranslateTransform.XProperty, scroll);
 
@@ -225,7 +237,7 @@ internal partial class TrayPreviewContent : UserControl
         var right = new GradientStop(clear, 1);
         slot.OpacityMask = new LinearGradientBrush(new GradientStopCollection
             { left, new(Colors.Black, .075), new(Colors.Black, .925), right }, 0)
-            { MappingMode = BrushMappingMode.Absolute, StartPoint = new(0, 0), EndPoint = new(width, 0) };
+            { MappingMode = BrushMappingMode.Absolute, StartPoint = new(rtl ? width : 0, 0), EndPoint = new(rtl ? 0 : width, 0) };
         var fade = TimeSpan.FromMilliseconds(160);
         var fadeLeft = new ColorAnimation(clear, fade) { BeginTime = lead };
         var fadeRight = new ColorAnimation(Colors.Black, fade) { BeginTime = lead + duration - fade };
@@ -252,7 +264,12 @@ internal partial class TrayPreviewContent : UserControl
         var slot = showArtist ? ArtistSlot : Footer;
         bool changed = (ArtistSlot.Visibility == Visibility.Visible) != showArtist;
         ArtistSlot.Visibility = showArtist ? Visibility.Visible : Visibility.Hidden;
-        if (changed && IsLoaded && Animate) FadeIn(slot, 90);
+        if (changed)
+        {
+            if (showArtist) FitCaption(Artist, ArtistSlot);
+            else Artist.RenderTransform = Transform.Identity;
+            if (IsLoaded && Animate) FadeIn(slot, 90);
+        }
         if (volume is not { } audio) return;
 
         Gesture.Text = Translations.Get(audio.Modifier switch

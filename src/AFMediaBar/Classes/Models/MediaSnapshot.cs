@@ -79,6 +79,8 @@ public sealed record MediaSnapshot(
 
     // Album/track are independent edition evidence. A title-only preview carries neither.
     internal string? QQAlbumTitle { get; init; }
+    // A verified window caption can supplement lyric search but never authorizes playback controls.
+    internal string? LyricsArtist { get; init; }
     internal string? LyricsAlbum { get; init; }
     // A provider can merge into a system session with a different AUMID.
     // Retain its lookup identity without rerouting playback commands.

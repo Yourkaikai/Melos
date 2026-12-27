@@ -23,7 +23,10 @@ internal sealed record KugouClientState(
     bool CanSeek = false,
     bool UsesPercentFallback = false,
     string? VerifiedCredits = null,
-    string? CaptionLyricsArtist = null);
+    string? CaptionLyricsArtist = null,
+    nint ClockWindow = default,
+    int ClockProcessId = 0,
+    DateTimeOffset CaptionVerifiedAt = default);
 
 /// <summary>
 /// 酷狗客户端单次非阻塞读取结果，区分"锁正被其他酷狗操作占用"与"窗口确实不可读"。
@@ -113,31 +116,29 @@ internal static partial class KugouClientControls
         MediaSnapshot snapshot,
         CancellationToken token,
         double knownDurationSeconds = 0,
-        bool uniqueNativeSession = false)
+        bool uniqueNativeSession = false,
+        KugouClientState? previous = null)
     {
         if (!IsPlayable(snapshot))
             return new KugouReadOutcome(null, IsBusy: false);
 
-        var acquired = false;
         try
         {
-            if (!Access.Wait(0, token))
-                return new KugouReadOutcome(null, IsBusy: true);
-            acquired = true;
-            var state = await Task.Run(
-                () => ReadPlayer(snapshot, token, keepModeButton: false, knownDurationSeconds)?.State
-                      ?? ReadCaptionLyricsClock(snapshot, uniqueNativeSession, token),
-                token).ConfigureAwait(false);
-            return new KugouReadOutcome(state, IsBusy: false);
+            // A hidden player can stop responding midway through a tree walk. The
+            // worker keeps the KuGou permit, not the global playback-mode queue.
+            var outcome = await PlayerWindowAccess.ReadBoundedAsync<KugouReadOutcome?>(Access, deadline =>
+            {
+                var state = ReadPlayer(snapshot, deadline, keepModeButton: false, knownDurationSeconds)?.State;
+                deadline.ThrowIfCancellationRequested();
+                state ??= ReadCaptionLyricsClock(snapshot, uniqueNativeSession, deadline, previous);
+                return Task.FromResult<KugouReadOutcome?>(new(state, IsBusy: false));
+            }, token, TimeSpan.FromSeconds(2), waitForAccess: false,
+                busyResult: new KugouReadOutcome(null, IsBusy: true)).ConfigureAwait(false);
+            return outcome ?? new KugouReadOutcome(null, IsBusy: false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             return new KugouReadOutcome(null, IsBusy: false);
-        }
-        finally
-        {
-            if (acquired)
-                Access.Release();
         }
     }
 
@@ -460,8 +461,13 @@ internal static partial class KugouClientControls
             return false;
 
         var down = SendPointerWithWindowDpi(slider.TargetHwnd, 0x201, 1, clickX, slider.Y);
-        await Task.Delay(PointerSettleDelayMs, token).ConfigureAwait(false);
-        var up = SendPointerWithWindowDpi(slider.TargetHwnd, 0x202, 0, clickX, slider.Y);
+        bool up = false;
+        try { await Task.Delay(PointerSettleDelayMs, token).ConfigureAwait(false); }
+        finally
+        {
+            if (BackgroundPlayerWindow.Owns(slider.TargetHwnd, processId))
+                up = SendPointerWithWindowDpi(slider.TargetHwnd, 0x202, 0, clickX, slider.Y);
+        }
         return down && up;
     }
 
@@ -602,7 +608,7 @@ internal static partial class KugouClientControls
         double knownDurationSeconds = 0)
     {
         var (hwnd, processId) = FindWindow(snapshot);
-        if (hwnd == 0)
+        if (hwnd == 0 || !BackgroundPlayerWindow.Responsive(hwnd, processId))
             return null;
 
         return ReadPlayerForWindow(hwnd, processId, snapshot, token, keepModeButton, knownDurationSeconds);
@@ -643,7 +649,8 @@ internal static partial class KugouClientControls
                         duration,
                         observedAt,
                         modeButton is null ? MediaRepeatMode.Unavailable : ReadMode(Name(modeButton)),
-                        CanSeek: progressSlider is not null, UsesPercentFallback: usedPercentFallback, VerifiedCredits: credits),
+                        CanSeek: progressSlider is not null, UsesPercentFallback: usedPercentFallback, VerifiedCredits: credits,
+                        ClockWindow: hwnd, ClockProcessId: processId),
                     preserved,
                     usedPercentFallback);
             }
@@ -981,7 +988,8 @@ internal static partial class KugouClientControls
                 duration,
                 observedAt,
                 modeButton is null ? MediaRepeatMode.Unavailable : ReadMode(Name(modeButton)),
-                CanSeek: true, UsesPercentFallback: usedPercentFallback, VerifiedCredits: credits);
+                CanSeek: true, UsesPercentFallback: usedPercentFallback, VerifiedCredits: credits,
+                ClockWindow: hwnd, ClockProcessId: processId);
             return true;
         }
         catch (Exception error) when (IsAccessibilityFailure(error))
@@ -1050,12 +1058,13 @@ internal static partial class KugouClientControls
         // 只要底部控制栏中存在唯一有效的 MM:SS / MM:SS 时钟文本即可安全采用。
         // Fallback: the owning window caption already matched the track, so if a skin separates the title and clock
         // into sibling footer groups, accept the footer's clock when it is unique.
-        return TryReadUniqueClock(footer, token, acquired, out position, out duration);
+        return TryReadUniqueClock(footer, token, acquired, out position, out duration, out _);
     }
 
     private static bool TryReadUniqueClock(IAccessible footer, CancellationToken token,
-        ICollection<IAccessible> acquired, out double position, out double duration)
+        ICollection<IAccessible> acquired, out double position, out double duration, out bool conflict)
     {
+        conflict = false;
         position = duration = 0;
         var matchedClockCount = 0;
         double uniquePos = 0;
@@ -1073,6 +1082,7 @@ internal static partial class KugouClientControls
             }
             else if (Math.Abs(uniquePos - pos) > 0.01 || Math.Abs(uniqueDur - dur) > 0.01)
             {
+                conflict = true;
                 return false;
             }
         }
@@ -1128,6 +1138,7 @@ internal static partial class KugouClientControls
 
     private static IAccessible? OpenAccessibility(nint hwnd, ICollection<IAccessible> acquired)
     {
+        if (!BackgroundPlayerWindow.Responsive(hwnd)) return null;
         var iid = typeof(IAccessible).GUID;
         if (NetEaseClientFavorite.AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var value) == 0 && value is not null)
         {
@@ -1146,17 +1157,17 @@ internal static partial class KugouClientControls
         RegexOptions.Compiled);
     private static readonly Regex CaptionSuffixRegex = new(
         @"\s*[-–—]\s*酷狗(?:音乐|概念版)(?:\s*\d+(?:\.\d+)*)?$",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex MarqueeSuffixRegex = new(
         @"\s*[-–—]\s*酷狗(?:音乐|概念版)(?:\s*\d+(?:\.\d+)*)?\s*",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly char[] CaptionDashChars = ['-', '–', '—'];
     private static readonly Regex CaptionSeparatorRegex = new(
         @"\s+[-–—]\s+",
         RegexOptions.Compiled);
     private static readonly Regex CollaborationSeparatorRegex = new(
         @"\s+(?:feat\.?|ft\.?|featuring)\s+",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly char[] ArtistSeparators = ['/', '、', ',', '&', ';', '\\', '×'];
 
     private static bool HasTrack(IAccessible[] groupNodes, MediaSnapshot snapshot)
@@ -1221,11 +1232,12 @@ internal static partial class KugouClientControls
         int depth,
         bool skipInvisible,
         CancellationToken token,
-        ICollection<IAccessible> acquired)
+        ICollection<IAccessible> acquired,
+        Func<IAccessible, IAccessible[], bool>? acceptPanel = null)
     {
         token.ThrowIfCancellationRequested();
         var children = Children(node, acquired);
-        if (children.Any(IsProgressSlider))
+        if (acceptPanel?.Invoke(node, children) ?? children.Any(IsProgressSlider))
             return node;
         if (depth == 0)
             return null;
@@ -1240,7 +1252,7 @@ internal static partial class KugouClientControls
                 continue;
             if (skipInvisible && (State(child) & StateInvisible) != 0)
                 continue;
-            if (FindFooterCore(child, depth - 1, skipInvisible, token, acquired) is { } footer)
+            if (FindFooterCore(child, depth - 1, skipInvisible, token, acquired, acceptPanel) is { } footer)
                 return footer;
         }
         return null;
@@ -1336,7 +1348,7 @@ internal static partial class KugouClientControls
             try
             {
                 using var process = Process.GetProcessById(pid);
-                if (!PlayerProcesses.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase))
+                if (!PlayerProcesses.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase) || !PlayerWindowAccess.CanControl(pid))
                     return true;
             }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception)

@@ -11,13 +11,23 @@ namespace AFMediaBar.ViewModels.Pages;
 /// 外观页 ViewModel：管理字体、播放器文字、应用主题和窗口材质设置。
 /// Appearance-page ViewModel: manages font, player text, application theme, and window material settings.
 /// </summary>
-public partial class AppearanceViewModel : ObservableObject
+public partial class AppearanceViewModel : ObservableObject, IDisposable
 {
     private readonly LocalizationService _localization;
     private LatinFontPreset _latinFont;
     private CjkFontPreset _cjkFont;
     private string _customPlayerFont;
-    private PlayerFontChoice[]? _playerFontChoices;
+    private System.Collections.ObjectModel.ObservableCollection<PlayerFontChoice>? _playerFontChoices;
+    private System.Windows.Threading.Dispatcher? _fontDispatcher;
+    private bool _disposed;
+
+    public void Dispose()
+    {
+        _disposed = true;
+        SettingsManager.SettingsChanged -= OnSettingsChanged;
+        _localization.LanguageChanged -= OnLanguageChanged;
+    }
+    private bool _updatingPlayerFontChoices;
     private int _fontWeight;
     private bool _applyFontsToPlayerAndLyrics;
     private PlayerForegroundMode _playerForegroundMode;
@@ -45,7 +55,9 @@ public partial class AppearanceViewModel : ObservableObject
     {
         _localization = localization;
 
-        var appearance = SettingsManager.Current.Appearance.Normalize();
+        // The settings boundary already normalizes new choices. Keep a previously
+        // selected family visible if Windows removed it during this session.
+        var appearance = SettingsManager.Current.Appearance;
         _latinFont = appearance.LatinFont;
         _cjkFont = appearance.CjkFont;
         _customPlayerFont = appearance.CustomPlayerFont;
@@ -93,19 +105,37 @@ public partial class AppearanceViewModel : ObservableObject
         public string Value { get => _value; internal set => SetProperty(ref _value, value); }
     }
 
-    private IEnumerable<KeyValuePair<string, string>> LocalizedFonts() =>
-        InstalledPlayerFonts.Choices(_localization.CurrentLanguage, Translations.Get("Appearance.PlayerFont.Presets"));
+    private IEnumerable<KeyValuePair<string, string>> LocalizedFonts()
+    {
+        foreach (var choice in InstalledPlayerFonts.Choices(_localization.CurrentLanguage, Translations.Get("Appearance.PlayerFont.Presets")))
+        {
+            yield return choice;
+            if (choice.Key.Length == 0 && !string.IsNullOrEmpty(_customPlayerFont) &&
+                InstalledPlayerFonts.Resolve(_customPlayerFont).Length == 0)
+                yield return new(_customPlayerFont, _customPlayerFont + " · " + Translations.Get("Appearance.PlayerFont.Unavailable"));
+        }
+    }
 
-    public IReadOnlyList<PlayerFontChoice> PlayerFontChoices => _playerFontChoices ??=
-        LocalizedFonts().Select(item => new PlayerFontChoice(item.Key, item.Value)).ToArray();
+    public IReadOnlyList<PlayerFontChoice> PlayerFontChoices
+    {
+        get
+        {
+            _fontDispatcher ??= System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            return _playerFontChoices ??= new(LocalizedFonts().Select(item => new PlayerFontChoice(item.Key, item.Value)));
+        }
+    }
 
     public string CustomPlayerFont
     {
         get => _customPlayerFont;
         set
         {
-            if (value == null || !SetProperty(ref _customPlayerFont, InstalledPlayerFonts.Resolve(value))) return;
+            if (_updatingPlayerFontChoices || value == null || value == _customPlayerFont) return;
+            if (!_isRefreshing && value.Length > 0 && InstalledPlayerFonts.Resolve(value).Length == 0) return;
+            bool removeMissing = _customPlayerFont.Length != 0 && InstalledPlayerFonts.Resolve(_customPlayerFont).Length == 0;
+            if (!SetProperty(ref _customPlayerFont, value)) return;
             if (!_isRefreshing) Publish();
+            if (removeMissing) RefreshInstalledFonts();
         }
     }
 
@@ -233,7 +263,11 @@ public partial class AppearanceViewModel : ObservableObject
         private set => SetProperty(ref _showAccentColorError, value);
     }
 
-    public void ValidateAccentColor() => ShowAccentColorError = !ColorHex.TryParse(AccentColorHex, out _);
+    public void ValidateAccentColor()
+    {
+        ShowAccentColorError = !ColorHex.TryParse(AccentColorHex, out var color);
+        if (!ShowAccentColorError) AccentColorHex = ColorHex.Format(color);
+    }
 
     /// <summary>材质底色浓度（0–100）。写入即发布设置，供滑杆双向绑定。/ Material tint concentration (0-100). Writing publishes the setting for a two-way slider.</summary>
     public int BackdropTintOpacityPercent
@@ -292,21 +326,40 @@ public partial class AppearanceViewModel : ObservableObject
     /// <summary>界面语言变化后让 WPF 重读全部绑定，本页由代码产出的读数因此一起换语言。/ Makes WPF re-read every binding after a language change, so the readings this page builds in code change language with it.</summary>
     internal void RefreshInstalledFonts()
     {
-        if (_playerFontChoices is null) return;
-        _playerFontChoices = null;
-        OnPropertyChanged(nameof(PlayerFontChoices));
-        OnPropertyChanged(nameof(CustomPlayerFont));
+        if (_disposed || _playerFontChoices is null) return;
+        if (_fontDispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            if (!dispatcher.HasShutdownStarted) dispatcher.InvokeAsync(RefreshInstalledFonts);
+            return;
+        }
+        _updatingPlayerFontChoices = true;
+        try
+        {
+            // Preserve row identity so WPF never clears a still-valid SelectedValue.
+            var rows = _playerFontChoices;
+            int index = 0;
+            foreach (var pair in LocalizedFonts())
+            {
+                int found = index;
+                while (found < rows.Count && rows[found].Key != pair.Key) ++found;
+                if (found == rows.Count) rows.Insert(index, new PlayerFontChoice(pair.Key, pair.Value));
+                else
+                {
+                    if (found != index) rows.Move(found, index);
+                    rows[index].Value = pair.Value;
+                }
+                ++index;
+            }
+            while (rows.Count > index) rows.RemoveAt(rows.Count - 1);
+            OnPropertyChanged(nameof(CustomPlayerFont));
+        }
+        finally { _updatingPlayerFontChoices = false; }
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
-        if (_playerFontChoices != null)
-        {
-            // Replacing ItemsSource clears the visual selection even if SelectedValue survives.
-            var labels = LocalizedFonts().ToDictionary();
-            foreach (var choice in _playerFontChoices)
-                if (labels.TryGetValue(choice.Key, out var label)) choice.Value = label;
-        }
+        // Refresh both the localized ordering and the selected key.
+        RefreshInstalledFonts();
         RefreshMotion();
     }
 

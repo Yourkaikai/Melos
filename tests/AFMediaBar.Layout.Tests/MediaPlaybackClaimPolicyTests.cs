@@ -17,6 +17,17 @@ public sealed class MediaPlaybackClaimPolicyTests
     private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2026-09-25T12:00:00Z");
 
     [TestMethod]
+    public void Bug969_RollingTheClockBackDoesNotGrantPermanentPlaybackOwnership()
+    {
+        Assert.IsFalse(MediaPlaybackClaimPolicy.IsTimelineFresh(Now.AddHours(1), Now));
+        Assert.IsTrue(MediaPlaybackClaimPolicy.IsTimelineFresh(Now.AddMilliseconds(100), Now));
+        Assert.IsTrue(MediaSessionRecoveryPolicy.ShouldRebuild(true, true, Now, Now.AddHours(1), TimeSpan.FromSeconds(10)));
+        var target = new MediaPlaybackExpectation();
+        target.Arm(AFMediaBar.Classes.Models.MediaSnapshot.Disconnected, true, Now);
+        Assert.IsTrue(target.HasExpired(Now.AddHours(-1)));
+    }
+
+    [TestMethod]
     public void RecentlyUpdatedTimelineBacksTheClaim()
     {
         Assert.IsTrue(MediaPlaybackClaimPolicy.IsTimelineFresh(Now.AddSeconds(-2), Now));

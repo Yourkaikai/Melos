@@ -12,8 +12,18 @@
       const end = Math.min(lineEnd, word.end);
       const token = word.text.trim();
       if (!token || end <= start) continue;
-      const offset = text.indexOf(token, cursor);
+      const known = Number.isInteger(word.textStart) && word.textStart >= cursor && text.startsWith(token, word.textStart);
+      let offset = known ? word.textStart : text.indexOf(token, cursor);
       if (offset < 0) continue;
+      if (!known && offset > cursor && /^[a-z0-9]/i.test(token)) {
+        while (offset > 0 && /[a-z0-9]/i.test(text[offset - 1])) {
+          const next = text.indexOf(token, offset + 1);
+          if (next < 0) break;
+          offset = next;
+        }
+      }
+      if (!spans.length && offset > 0 && start > lineStart && text.slice(0, offset).trim())
+        spans.push({ offset: 0, textEnd: offset, start: 0, end: start - lineStart });
       cursor = offset + token.length;
       spans.push({ offset, textEnd: cursor, start: start - lineStart, end: end - lineStart });
     }
@@ -44,12 +54,12 @@
   function requiresNativeText(text) {
     // Preserve bidi runs and Arabic joining. Bound both segmentation and
     // the single-line O(n²) row chooser before allocating any glyph masks.
-    return text.length > 720 || /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(text) ||
+    return text.length > 720 || /[\u0590-\u109f\u1780-\u17ff\u200e\u200f\u202a-\u202e\u2066-\u2069\ufb1d-\ufdff\ufe70-\ufeff]|\S{42,}/u.test(text) ||
       (text.length > 180 && splitGraphemes(text).length > 180);
   }
 
   function prepareLyrics(lines) {
-    return lines
+    const result = lines
       .filter(({ text, start, end }) => typeof text === 'string' && text.trim() &&
         Number.isFinite(start) && Number.isFinite(end) && end > start)
       .map(({ text, start, end, words }) => ({
@@ -58,6 +68,12 @@
           : alignWords(text, Array.isArray(words) ? words : [], start, end)),
       }))
       .sort((a, b) => a.start - b.start);
+    let longest = 0;
+    result.forEach((line, i) => {
+      if (line.end >= result[longest].end) longest = i;
+      else line.longest = longest;
+    });
+    return result;
   }
 
   // Index the most recently started cue. The preceding index also makes seeking through gaps possible.
@@ -87,10 +103,15 @@
   // neighbours to anchor, so release it at its own end without starting a rest.
   function presentationAt(lines, position, duration, keepContext = false) {
     if (!lines.length) return null;
-    const index = precedingLine(lines, position);
-    const line = lines[index];
+    let index = precedingLine(lines, position);
     const next = lines[index + 1];
-    const start = line?.end ?? 0;
+    let line = lines[index];
+    const longest = line?.longest ?? index;
+    if (line && position >= line.end && lines[longest]?.end > position) {
+      index = longest;
+      line = lines[index];
+    }
+    const start = lines[longest]?.end ?? 0;
     const end = next?.start ?? duration;
     const minimum = !line ? 2.6 : next ? 3.8 : 3.2;
     if (position >= start && position < end && end - start >= minimum)
@@ -178,5 +199,5 @@
     return Math.max(0, 1 - Math.abs(offset) / (offset < 0 ? 3 : 6));
   }
 
-  window.focusMediaTimeline = { verseMotionMs, translationOffset, translationOpacity, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, presentationAt, showRestCover, restMotion, dotPose };
+  window.focusMediaTimeline = { requiresNativeText, verseMotionMs, translationOffset, translationOpacity, verseRange, prepareLyrics, precedingLine, adjacentLines, positionAt, presentationAt, showRestCover, restMotion, dotPose };
 })();

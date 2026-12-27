@@ -35,7 +35,7 @@ public partial class TaskBarMediaControl
             return;
         }
         var line = _currentLyricLine!;
-        var cues = _capsuleCues ??= CapsuleLyricCues.From(line);
+        var cues = _capsuleCues ??= CapsuleLyricCues.ForDisplay(line, _activeLyric);
         if (position >= cues.SettledAt)
         {
             _lyricHighlightTimer.Stop();
@@ -46,7 +46,8 @@ public partial class TaskBarMediaControl
 
         var state = GetMarqueeState(SongLyrics)!;
         bool preview = IsFittingPreview(state);
-        string text = preview ? state.Base : line.Text;
+        string text = preview && state.Base.StartsWith(_activeLyric, StringComparison.Ordinal)
+            ? state.Base : _activeLyric;
         var culture = Translations.ActiveCulture;
         var key = new MarqueeMeasureKey(text, SongLyrics.FontFamily, SongLyrics.FontStyle,
             SongLyrics.FontWeight, SongLyrics.FontStretch, SongLyrics.FontSize,
@@ -56,7 +57,7 @@ public partial class TaskBarMediaControl
         {
             _capsuleGlyphKey = key;
             _glyphPreviewSize = previewSize;
-            CapsuleGlyphInk.Shape(text, line.Text.Length, SongLyrics, key.PixelsPerDip, culture,
+            CapsuleGlyphInk.Shape(text, _activeLyric.Length, SongLyrics, key.PixelsPerDip, culture,
                 previewSize, cues.Groups);
             if (state.Following && CapsuleGlyphInk.TrailingInkOverhang > state.TrailingInkOverhang)
             {
@@ -84,8 +85,9 @@ public partial class TaskBarMediaControl
         {
             // The retained glyph runs use full-line source offsets, even as the ordinary
             // marquee drops UTF-16 prefixes. Apply its exact scroll distance to our origin.
-            x = -MarqueeFollowPolicy.ResolveWidthAt(state.PrefixWidths, state.PrefixMeasuredCharacters,
-                Math.Max(0, state.WindowStart)) + state.Transform.X;
+            double prefix = MarqueeFollowPolicy.ResolveWidthAt(state.PrefixWidths, state.PrefixMeasuredCharacters,
+                Math.Max(0, state.WindowStart));
+            x = (state.RightToLeft ? state.AvailableWidth - CapsuleGlyphInk.InkWidth + prefix : -prefix) + state.Transform.X;
         }
         else
         {
@@ -116,6 +118,7 @@ public sealed class CapsuleLyricGlyphLayer : FrameworkElement
         internal readonly LinearGradientBrush Brush = new() { MappingMode = BrushMappingMode.Absolute };
         internal Rect Bounds = Rect.Empty;
         internal bool RightToLeft;
+        internal double DirectionWidth;
         internal double Widening;
         internal double Feather;
         internal CapsuleLyricPose? LastPose;
@@ -136,7 +139,9 @@ public sealed class CapsuleLyricGlyphLayer : FrameworkElement
     internal void Shape(string text, int primaryLength, TextBlock source, double dpi, CultureInfo culture,
         double previewSize, CapsuleLyricCue[] cues)
     {
-        var formatted = new FormattedText(text, culture, source.FlowDirection,
+        primaryLength = Math.Clamp(primaryLength, 0, text.Length);
+        bool rtl = KineticLyricPresenter.UseRtlShaping(text);
+        var formatted = new FormattedText(text, culture, rtl ? FlowDirection.RightToLeft : source.FlowDirection,
             new Typeface(source.FontFamily, source.FontStyle, source.FontWeight, source.FontStretch),
             source.FontSize, Brushes.Transparent, dpi);
         if (text.Length > primaryLength)
@@ -153,10 +158,11 @@ public sealed class CapsuleLyricGlyphLayer : FrameworkElement
             marker.Freeze();
             var ink = _inks[i] = new Ink(cue);
             markers.Add(marker, ink);
-            formatted.SetForegroundBrush(marker, cue.Start, cue.Length);
+            if (cue.Start >= 0 && cue.Start < primaryLength && cue.Length > 0)
+                formatted.SetForegroundBrush(marker, cue.Start, Math.Min(cue.Length, primaryLength - cue.Start));
         }
         var drawing = new DrawingGroup();
-        using (var context = drawing.Open()) context.DrawText(formatted, new Point());
+        using (var context = drawing.Open()) context.DrawText(formatted, new Point(rtl ? formatted.WidthIncludingTrailingWhitespace : 0, 0));
         InkWidth = formatted.WidthIncludingTrailingWhitespace;
         TrailingInkOverhang = Math.Max(0, drawing.Bounds.Right - InkWidth);
         _motionEm = Math.Min(16, source.FontSize);
@@ -202,8 +208,16 @@ public sealed class CapsuleLyricGlyphLayer : FrameworkElement
             {
                 if (markers.TryGetValue(glyphs.ForegroundBrush, out var ink))
                 {
-                    ink.Bounds.Union(glyphs.Bounds);
-                    ink.RightToLeft = (glyphs.GlyphRun.BidiLevel & 1) != 0;
+                    var bounds = glyphs.Bounds;
+                    ink.Bounds.Union(bounds);
+                    // A trailing space can form its own run in the paragraph direction.
+                    // Follow the widest visible part of the word, regardless of run order.
+                    if (bounds.Width > ink.DirectionWidth &&
+                        (glyphs.GlyphRun.Characters is not { Count: > 0 } chars || !chars.All(char.IsWhiteSpace)))
+                    {
+                        ink.DirectionWidth = bounds.Width;
+                        ink.RightToLeft = (glyphs.GlyphRun.BidiLevel & 1) != 0;
+                    }
                     var part = new DrawingGroup
                     {
                         Transform = new TransformGroup { Children = { ink.Scale, ink.Shift } }

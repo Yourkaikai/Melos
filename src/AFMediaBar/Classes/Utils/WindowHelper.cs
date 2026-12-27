@@ -44,17 +44,27 @@ public static class WindowHelper
     // WPF applies the suggested rectangle during WM_DPICHANGED using its own nested
     // SetWindowPos without SWP_NOACTIVATE. WS_EX_NOACTIVATE and WINDOWPOSCHANGING alone
     // do not stop that second call. Veto only this HWND on this UI thread for one dispatch.
+    internal static void MarkCardAsToolWindow(nint handle)
+    {
+        const int toolWindow = 0x80;
+        if (handle != 0) SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | toolWindow);
+    }
+
+    internal static bool GuardDpiActivation(bool noActivate, bool inactive) => noActivate || inactive;
+
     internal static void OnPassiveWindowDpiChanged(object? sender, HwndDpiChangedEventArgs e)
     {
         if (sender is not HwndSource source || source.IsDisposed || source.Dispatcher.HasShutdownStarted)
             return;
         nint target = source.Handle;
-        if (target == 0 || (GetWindowLong(target, GWL_EXSTYLE) & WS_EX_NOACTIVATE) == 0)
+        bool Guard() => GuardDpiActivation((GetWindowLong(target, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0,
+            source.RootVisual is Window { IsActive: false });
+        if (target == 0 || !Guard())
             return;
 
         const int whCbt = 5;
         HookProc callback = (code, window, data) => IsPassiveActivation(code, window, target) &&
-            (GetWindowLong(target, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0
+            Guard()
             ? 1 : CallNextHookEx(0, code, window, data);
         nint hook = 0;
 

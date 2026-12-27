@@ -110,15 +110,37 @@ public sealed class SpectrumCancellationTests
         }
     }
 
+    [DataTestMethod]
+    [DataRow(96000)]
+    [DataRow(192000)]
+    [DataRow(384000)]
+    public void Bug1053_CancellationRecoveryKeepsTheSameFrequencyAtHighRates(int rate)
+    {
+        var normal = Read(2, false, 1, rate: rate);
+        var opposite = Read(2, false, -1, rate: rate);
+        Assert.AreEqual(normal.Peak, opposite.Peak, .005);
+        Assert.AreEqual(Array.IndexOf(normal.Bands, normal.Peak), Array.IndexOf(opposite.Bands, opposite.Peak));
+    }
+
+    [TestMethod]
+    public void Bug1054_SystemSoundsAndSharedSessionsCannotBecomeApplicationRows()
+    {
+        uint pid = 110;
+        Assert.IsFalse(ApplicationVolumeService.TryClassifySession(0x0889000D, 1, ref pid));
+        Assert.IsTrue(ApplicationVolumeService.TryClassifySession(0, 0, ref pid));
+        Assert.AreEqual(0u, pid);
+    }
+
     private static (bool Audible, float Peak, double LightRms, float[] Bands) Read(
-        int channels, bool pcm, float right, float amplitude = 0.65f, int[]? packets = null, int silentTail = 0, float phase = 0)
+        int channels, bool pcm, float right, float amplitude = 0.65f, int[]? packets = null, int silentTail = 0, float phase = 0, int rate = 48000)
     {
         const int frames = 5639;
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         using var monitor = new AudioMonitorService();
         void Set(string field, object value) => typeof(AudioMonitorService).GetField(field, flags)!.SetValue(monitor, value);
         int step = (pcm ? 2 : 4) * channels;
-        Set("_sampleRate", 48000);
+        Set("_sampleRate", rate);
+        Set("_sampleRing", new float[4096 * AudioMonitorService.SpectrumStride(rate)]);
         Set("_channelCount", channels);
         Set("_blockAlign", step);
         Set("_bitsPerSample", pcm ? 16 : 32);
@@ -126,7 +148,7 @@ public sealed class SpectrumCancellationTests
         var data = new float[frames * channels];
         for (int i = 0; i < frames - silentTail; i++)
         {
-            float angle = 2f * MathF.PI * 10 * i / 512;
+            float angle = 2f * MathF.PI * 10 * i / 512 * 48000 / rate;
             float sample = amplitude * MathF.Sin(angle);
             // Last pair, including the back pair on surround systems.
             data[(i + 1) * channels - 2] = sample;

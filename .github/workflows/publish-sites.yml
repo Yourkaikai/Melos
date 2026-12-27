@@ -14,21 +14,19 @@ on:
       - '.github/workflows/publish-sites.yml'
 
 permissions:
-  contents: write
-  pages: write
+  contents: read
 
 concurrency:
   group: melos-websites
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     if: >-
       github.repository == 'Yourkaikai/Melos' && github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
-    environment: melos-azure
     timeout-minutes: 20
     steps:
       # A tag may predate both the published manifest and the latest site design.
@@ -55,14 +53,60 @@ jobs:
           node --test --test-concurrency=1 scripts/*.test.mjs
           pnpm build
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: melos-pages
+          path: website/dist/
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Prepare Azure sharing metadata and media types
+        run: node website/scripts/publish-sites.mjs azure
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: melos-azure
+          path: website/dist/
+          if-no-files-found: error
+          retention-days: 2
+
+  pages:
+    outputs:
+      superseded: ${{ steps.sync.outputs.superseded }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: melos-pages
+          path: website/dist/
+
       - name: Publish GitHub Pages without overwriting the updater
+        id: sync
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           pages="$RUNNER_TEMP/pages"
           git clone --quiet --branch gh-pages --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$pages"
-          cmp website/dist/latest.json "$pages/latest.json"
-          rsync -a --exclude=latest.json --exclude=.nojekyll --exclude=BingSiteAuth.xml website/dist/ "$pages/"
+          if ! cmp -s website/dist/latest.json "$pages/latest.json"; then
+            git -C "$pages" fetch --quiet --depth=1 origin main
+            git -C "$pages" show FETCH_HEAD:docs/latest.json > "$RUNNER_TEMP/current-manifest"
+            if ! cmp -s website/dist/latest.json "$RUNNER_TEMP/current-manifest"; then
+              echo 'superseded=true' >> "$GITHUB_OUTPUT"
+              echo 'A newer manifest has its own site build. Skip both stale deployments.'
+              exit 0
+            fi
+            git -C "$pages" pull --ff-only origin gh-pages
+            cmp website/dist/latest.json "$pages/latest.json"
+          fi
+          test -s website/dist/index.html && test -s website/dist/release.json || exit 1
+          test -d "$pages/.git"
+          rsync -a --delete --exclude=/.git --exclude=/latest.json --exclude=/.nojekyll \
+            --exclude=/CNAME --exclude=/BingSiteAuth.xml --filter='P /*.txt' --exclude=/.well-known/ website/dist/ "$pages/"
           cd "$pages"
           git add -A
           if ! git diff --cached --quiet; then
@@ -75,8 +119,18 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
           fi
 
-      - name: Prepare Azure sharing metadata and media types
-        run: node website/scripts/publish-sites.mjs azure
+  azure:
+    if: needs.pages.outputs.superseded != 'true'
+    needs: [build, pages]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    environment: melos-azure
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: melos-azure
+          path: website/dist/
 
       - name: Deploy the same build to Azure Free
         uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1
@@ -87,6 +141,25 @@ jobs:
           app_location: website/dist
           skip_app_build: true
           skip_api_build: true
+
+  verify:
+    needs: [pages, azure]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: melos-azure
+          path: website/dist/
 
       - name: Verify both public sites and background video
         run: node website/scripts/publish-sites.mjs verify

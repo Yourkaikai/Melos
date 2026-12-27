@@ -30,6 +30,7 @@ internal static class CapsulePalette
         var field = Tint(source, accent, secondary, focus, album, light);
         if (mode != PlayerForegroundMode.Automatic)
             return field with { DockInk = light ? CapsuleContrastPolicy.DarkText : Colors.White };
+
         if (!album) return field;
 
         // Pause is the least opaque state. Keep the same ink when playback resumes

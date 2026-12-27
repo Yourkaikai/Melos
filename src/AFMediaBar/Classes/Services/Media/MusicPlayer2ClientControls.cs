@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services.Lyrics;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -56,28 +57,21 @@ public static class MusicPlayer2ClientControls
     // ON_COMMAND(ID_ADD_REMOVE_FROM_FAVOURITE, &CMusicPlayerDlg::OnAddRemoveFromFavourite)
     internal const int CommandIdAddRemoveFromFavourite = 33103;
 
-    private const int MaxKnownTrackCacheEntries = 32;
     private static readonly SemaphoreSlim Access = new(1, 1);
-    private static readonly object KnownCacheGate = new();
-    private static readonly Dictionary<string, string> KnownTrackEntries = new(StringComparer.Ordinal);
-    private static readonly Queue<string> KnownTrackOrder = new();
-
     private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
     private static readonly Regex LeadingTrackNumberRegex = new(
         @"^(?:\d{1,2}\s*[-–—.]\s*\d{1,3}|\d{1,3})\s*(?:[-–—.、]|(?=\s))\s*",
         RegexOptions.Compiled);
-    private static readonly Regex TrailingParentheticalRegex = new(
-        @"\s*(?:\([^()]*\)|\[[^\[\]]*\]|【[^【】]*】)\s*$",
-        RegexOptions.Compiled);
+    private static readonly Regex FeaturedArtist = new(@"\s+(?:feat\.?|ft\.?|featuring)\s+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex CaptionSeparatorRegex = new(
         @"\s+[-–—]\s+",
         RegexOptions.Compiled);
     private static readonly Regex WindowTitleSuffixRegex = new(
         @"\s*[-–—]\s*MusicPlayer2(?:\s*\([^)]*\))*\s*$",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex IdleWindowTitleRegex = new(
         @"^MusicPlayer2(?:\s*\([^)]*\))*\s*$",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly char[] ArtistSeparators = ['/', '、', ',', '，', '&', ';', '\\'];
     private static readonly HashSet<string> AudioFileExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -164,8 +158,14 @@ public static class MusicPlayer2ClientControls
                     return null;
                 }
 
+                if (Path.GetDirectoryName(Path.GetDirectoryName(playlistPath)) is not { } directory) return null;
+                var recent = Path.Combine(directory, "recent_list.dat");
+                var current = MusicPlayer2LocalLyrics.ReadCurrentPath(recent);
+                if (current is null || !MusicPlayer2LocalLyrics.MatchesRecording(current, track)) return null;
+
                 var beforeLines = await ReadPlaylistLinesAsync(playlistPath, token).ConfigureAwait(false);
-                var currentlyLiked = IsTrackInPlaylist(beforeLines, track, player.Caption);
+                if (ExactFavorite(beforeLines, current) is not bool currentlyLiked ||
+                    !CurrentPathUnchanged(recent, current)) return null;
                 if (!target.HasValue || target.Value == currentlyLiked)
                 {
                     return currentlyLiked;
@@ -184,7 +184,9 @@ public static class MusicPlayer2ClientControls
                     return null;
                 }
 
-                if (!PlayerWindowAccess.CanControl(player.ProcessId)) return null;
+                if (!PlayerWindowAccess.CanControl(player.ProcessId) || !CurrentPathUnchanged(recent, current) ||
+                    !Enumerable.SequenceEqual(beforeLines, await ReadPlaylistLinesAsync(playlistPath, token).ConfigureAwait(false))) return null;
+                token.ThrowIfCancellationRequested();
                 if (!PostMessageW(player.Window, WmCommand, (nint)CommandIdAddRemoveFromFavourite, 0))
                 {
                     PlayerWindowAccess.Warn($"MusicPlayer2 WM_COMMAND failed ({Marshal.GetLastWin32Error()})", player.ProcessId);
@@ -200,20 +202,8 @@ public static class MusicPlayer2ClientControls
                     }
 
                     var afterLines = await ReadPlaylistLinesAsync(playlistPath, token).ConfigureAwait(false);
-                    var (added, removed) = ComputePlaylistDiff(beforeLines, afterLines);
-                    if (added.Count == 1 && removed.Count == 0)
-                    {
-                        RememberTrackEntry(track.Title, track.Artist, added[0]);
-                        return true;
-                    }
-
-                    if (removed.Count == 1 && added.Count == 0)
-                    {
-                        RememberTrackEntry(track.Title, track.Artist, removed[0]);
-                        return false;
-                    }
-
-                    var observed = IsTrackInPlaylist(afterLines, track, liveCaption);
+                    if (!CurrentPathUnchanged(recent, current)) return null;
+                    var observed = ExactFavorite(afterLines, current);
                     if (observed == target.Value)
                     {
                         return target.Value;
@@ -227,7 +217,8 @@ public static class MusicPlayer2ClientControls
         {
             throw;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException
+            or InvalidDataException or ArgumentException or NotSupportedException)
         {
             return null;
         }
@@ -282,7 +273,7 @@ public static class MusicPlayer2ClientControls
                     token.ThrowIfCancellationRequested();
                     try
                     {
-                        if (process.HasExited)
+                        if (PlayerWindowAccess.CreationTime(process.Id) == 0)
                         {
                             continue;
                         }
@@ -573,8 +564,8 @@ public static class MusicPlayer2ClientControls
     }
 
     /// <summary>
-    /// 判断曲目是否存在于给定 <c>favourite.playlist</c> 行集合中（结合本会话已确认的路径缓存）。
-    /// Checks whether the track is present in the supplied <c>favourite.playlist</c> lines, honoring session-learned exact paths.
+    /// 判断曲目是否存在于给定 <c>favourite.playlist</c> 行集合中。
+    /// Checks whether the track is present in the supplied <c>favourite.playlist</c> lines.
     /// </summary>
     internal static bool IsTrackInPlaylist(
         IReadOnlyList<string> playlistLines,
@@ -584,13 +575,6 @@ public static class MusicPlayer2ClientControls
         if (playlistLines.Count == 0 || string.IsNullOrWhiteSpace(track.Title))
         {
             return false;
-        }
-
-        var rememberedEntry = TryGetRememberedTrackEntry(track.Title, track.Artist);
-        if (rememberedEntry is not null &&
-            playlistLines.Any(line => string.Equals(line.Trim(), rememberedEntry, StringComparison.OrdinalIgnoreCase)))
-        {
-            return true;
         }
 
         TryExtractWindowTrackCaption(windowCaption, out var windowTrackCaption);
@@ -719,7 +703,7 @@ public static class MusicPlayer2ClientControls
             return true;
         }
 
-        return string.Equals(StripTrailingParenthetical(left), StripTrailingParenthetical(right), StringComparison.Ordinal);
+        return false;
     }
 
     private static bool ArtistsMatch(string leftRaw, string rightRaw)
@@ -767,31 +751,9 @@ public static class MusicPlayer2ClientControls
         return stripped.Length > 0 ? stripped : value;
     }
 
-    private static string StripTrailingParenthetical(string value)
-    {
-        var current = value;
-        while (true)
-        {
-            var match = TrailingParentheticalRegex.Match(current);
-            if (!match.Success)
-            {
-                break;
-            }
-
-            var stripped = current[..match.Index].Trim();
-            if (stripped.Length == 0)
-            {
-                break;
-            }
-
-            current = stripped;
-        }
-
-        return current;
-    }
-
     private static string[] SplitArtists(string normalized) =>
-        normalized.Split(ArtistSeparators, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        FeaturedArtist.Replace(normalized.Replace("ac/dc", "ac∕dc", StringComparison.Ordinal), ",")
+            .Split(ArtistSeparators, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     private static bool IsUnknownArtist(string artist) =>
         UnknownArtistPlaceholders.Contains(artist.Trim());
@@ -830,7 +792,7 @@ public static class MusicPlayer2ClientControls
         try
         {
             var inConfigSection = false;
-            using var stream = new FileStream(globalCfgPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = PlayerLocalFile.Open(globalCfgPath, 1024 * 1024);
             using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true);
             while (reader.ReadLine() is { } rawLine)
             {
@@ -911,7 +873,7 @@ public static class MusicPlayer2ClientControls
             try
             {
                 var lines = new List<string>();
-                using var stream = new FileStream(playlistPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var stream = PlayerLocalFile.Open(playlistPath);
                 using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
                 while (reader.ReadLine() is { } line)
                 {
@@ -933,68 +895,28 @@ public static class MusicPlayer2ClientControls
         }
     }
 
-    private static string BuildTrackCacheKey(string title, string artist) =>
-        $"{NormalizeText(title)}\u001f{NormalizeText(artist)}";
+    private static bool CurrentPathUnchanged(string recent, string expected) =>
+        string.Equals(expected, MusicPlayer2LocalLyrics.ReadCurrentPath(recent), StringComparison.OrdinalIgnoreCase);
 
-    private static void RememberTrackEntry(string title, string artist, string entryLine)
+    internal static bool? ExactFavorite(IEnumerable<string> entries, string current)
     {
-        var key = BuildTrackCacheKey(title, artist);
-        var trimmedEntry = entryLine.Trim();
-        if (key.Length <= 1 || trimmedEntry.Length == 0)
+        bool uncertain = false;
+        foreach (var entry in entries)
         {
-            return;
-        }
-
-        lock (KnownCacheGate)
-        {
-            if (!KnownTrackEntries.ContainsKey(key))
+            if (string.IsNullOrWhiteSpace(entry)) continue;
+            var line = entry.Trim();
+            var separator = line.IndexOf('|');
+            var path = separator < 0 ? line : line[..separator].Trim();
+            if (!Path.IsPathFullyQualified(path))
             {
-                while (KnownTrackEntries.Count >= MaxKnownTrackCacheEntries && KnownTrackOrder.TryDequeue(out var oldest))
-                {
-                    KnownTrackEntries.Remove(oldest);
-                }
-
-                KnownTrackOrder.Enqueue(key);
+                uncertain = true;
+                continue;
             }
-
-            KnownTrackEntries[key] = trimmedEntry;
+            if (!Path.GetFullPath(path).Equals(current, StringComparison.OrdinalIgnoreCase)) continue;
+            if (separator < 0) return true;
+            uncertain = true;
         }
-    }
-
-    private static string? TryGetRememberedTrackEntry(string title, string artist)
-    {
-        var key = BuildTrackCacheKey(title, artist);
-        lock (KnownCacheGate)
-        {
-            return KnownTrackEntries.TryGetValue(key, out var entry) ? entry : null;
-        }
-    }
-
-    internal static void ClearKnownTrackCache()
-    {
-        lock (KnownCacheGate)
-        {
-            KnownTrackEntries.Clear();
-            KnownTrackOrder.Clear();
-        }
-    }
-
-    internal static void TrimKnownTrackCache(int maxEntries)
-    {
-        lock (KnownCacheGate)
-        {
-            if (maxEntries <= 0)
-            {
-                KnownTrackEntries.Clear();
-                KnownTrackOrder.Clear();
-                return;
-            }
-
-            while (KnownTrackEntries.Count > maxEntries && KnownTrackOrder.TryDequeue(out var oldest))
-            {
-                KnownTrackEntries.Remove(oldest);
-            }
-        }
+        return uncertain ? null : false;
     }
 
     private static bool TryInspectMusicPlayer2Process(int pid, out string? executableDirectory)
@@ -1003,7 +925,7 @@ public static class MusicPlayer2ClientControls
         try
         {
             using var process = Process.GetProcessById(pid);
-            if (process.HasExited || !string.Equals(process.ProcessName, ProcessName, StringComparison.OrdinalIgnoreCase))
+            if (PlayerWindowAccess.CreationTime(pid) == 0 || !PlayerWindowAccess.MatchesProcess(pid, ProcessName))
             {
                 return false;
             }

@@ -215,6 +215,7 @@ public sealed class QQMusicQrLoginService
         };
         var client = new HttpClient(handler)
         {
+            MaxResponseContentBufferSize = 2 * 1024 * 1024,
             Timeout = TimeSpan.FromSeconds(10)
         };
         try
@@ -258,6 +259,7 @@ public sealed class QQMusicQrLoginService
         // WeChat's lp.open.weixin.qq.com holds each long-poll for ~25s; keep HttpClient timeout comfortably above it.
         var client = new HttpClient(handler)
         {
+            MaxResponseContentBufferSize = 2 * 1024 * 1024,
             Timeout = TimeSpan.FromSeconds(35)
         };
         try
@@ -351,6 +353,7 @@ public sealed class QQMusicQrLoginService
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var url = BuildPtqrLoginUrl(session.PtqrToken, now, session.LoginSig);
         using var resp = await session.Client.GetAsync(url, cancellationToken).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
         var text = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
         return await ParsePollResponseAsync(text, session, cancellationToken).ConfigureAwait(false);
@@ -365,6 +368,7 @@ public sealed class QQMusicQrLoginService
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.Referrer = new Uri("https://open.weixin.qq.com/");
             using var resp = await session.Client.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
             var text = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return await ParseWeChatPollResponseAsync(text, session, cancellationToken).ConfigureAwait(false);
         }
@@ -846,7 +850,7 @@ public sealed class QQMusicQrLoginService
                 LoginType: loginType,
                 Nick: ReadJsonString(data, "nick"));
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return null;
         }
@@ -924,7 +928,7 @@ public sealed class QQMusicQrLoginService
             }
         }
 
-        return string.Join("; ", merged.Select(kv => $"{kv.Key}={kv.Value}"));
+        return QQMusicCookiePolicy.Serialize(merged);
     }
 
     private static void SetIfNonEmpty(Dictionary<string, string> target, string key, string? value)

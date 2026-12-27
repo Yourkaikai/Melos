@@ -58,10 +58,15 @@
                 <ui:MenuItem.Style>
                     <Style BasedOn="{StaticResource TrayCommand}" TargetType="{x:Type ui:MenuItem}">
                         <Style.Triggers>
-                            <Trigger Property="Tag" Value="Highlight">
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="Tag" Value="Highlight" />
+                                    <Condition Property="IsHighlighted" Value="False" />
+                                    <Condition Property="IsEnabled" Value="True" />
+                                </MultiTrigger.Conditions>
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
-                                <Setter Property="FontWeight" Value="SemiBold" />
-                            </Trigger>
+                                <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
+                            </MultiTrigger>
                         </Style.Triggers>
                     </Style>
                 </ui:MenuItem.Style>

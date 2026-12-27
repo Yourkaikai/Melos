@@ -69,6 +69,11 @@ public sealed class NetEaseRouteTests
             bar.UpdateSongInfo(applied);
             Assert.AreEqual(readback, bar.TaskbarRestProgress.Value, .001);
 
+            var confirmed = bar.BeginProgressSeek(106, requests.Begin(), DateTimeOffset.UtcNow);
+            bar.CompleteProgressSeek(confirmed, SeekDispatchResult.Verified,
+                applied with { Position = 108, TimelineUpdatedAt = DateTimeOffset.UtcNow });
+            Assert.AreEqual(108, bar.TaskbarRestProgress.Value, .001);
+            bar.UpdateSongInfo(applied with { TimelineUpdatedAt = DateTimeOffset.UtcNow });
             var earlier = bar.BeginProgressSeek(90, requests.Begin(), DateTimeOffset.UtcNow);
             var latest = bar.BeginProgressSeek(145, requests.Begin(), DateTimeOffset.UtcNow);
             bar.CompleteProgressSeek(earlier, SeekDispatchResult.Failed);

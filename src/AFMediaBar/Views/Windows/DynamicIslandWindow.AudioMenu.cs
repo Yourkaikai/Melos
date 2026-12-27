@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -106,10 +107,21 @@ public partial class DynamicIslandWindow
         return flyout;
     }
 
-    private void OnTrayVolumeWriteFailed(ApplicationVolumeItemViewModel row)
+    private async void OnTrayVolumeWriteFailed(ApplicationVolumeItemViewModel row)
     {
-        if (!_isClosing && _menuVolume == row && _trayAudioMenu?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true)
-            _trayAudioMenu.ShowVolumeWriteFailure(row.Snapshot.VolumePercent);
+        if (_isClosing || _menuVolume != row || _trayAudioMenu?.IsShowing(TaskbarCompactFlyoutMode.Volume) != true) return;
+        _trayAudioMenu.ShowVolumeWriteFailure(row.Snapshot.VolumePercent);
+        if (_lastSnapshot is not { IsConnected: true } source) return;
+        int version = row.EditVersion;
+        try
+        {
+            var fresh = await _trayAudio.ReadMenuVolumeAsync(source);
+            if (_isClosing || _menuVolume != row || row.EditVersion != version || _lastSnapshot?.SourceId != source.SourceId ||
+                _trayAudioMenu?.IsShowing(TaskbarCompactFlyoutMode.Volume) != true) return;
+            _menuVolume = fresh;
+            _trayAudioMenu.ShowVolumeWriteFailure(fresh?.VolumePercent);
+        }
+        catch (Exception ex) { Debug.WriteLine(ex.GetType().Name); }
     }
 
     private void SyncTrayOutput()
@@ -137,8 +149,13 @@ public partial class DynamicIslandWindow
         _trayAudioMenu.SetOutputDevicePreview(_menuDevices[_menuDeviceIndex]);
     }
 
-    private void TrayAudioMenu_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+    private void TrayAudioMenu_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
         TrayAudioMenuVisibilityChanged?.Invoke(this, EventArgs.Empty);
+        if (!_isClosing && !DisplaySuspended && e.NewValue is false && !MediaControl.IsPlaying &&
+            !IsCursorWithinWindow() && SettingsManager.Current.DynamicIslandEdgeDocked)
+            Collapse(animated: true);
+    }
 
     /// <summary>在灵动岛托盘紧凑菜单隐藏时销毁其分层 HWND 并清空列表引用。 / Disposes the hidden Dynamic Island tray audio menu HWND during idle reclamation.</summary>
     internal bool ReleaseHiddenTrayAudioMenu()

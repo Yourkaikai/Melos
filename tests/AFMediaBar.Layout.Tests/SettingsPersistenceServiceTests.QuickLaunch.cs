@@ -19,14 +19,14 @@ public sealed partial class SettingsPersistenceServiceTests
     [TestMethod]
     public void Bug175_LauncherIdentitySurvivesConflictingAndMalformedImports()
     {
-        var a = new QuickLaunchEntry("same", "First", QuickLaunchTargetKind.Executable, "a.exe");
-        var b = new QuickLaunchEntry(" SAME ", "Second", QuickLaunchTargetKind.Shortcut, "b.lnk");
-        var c = new QuickLaunchEntry("third", "", QuickLaunchTargetKind.Executable, "c.exe");
+        var a = new QuickLaunchEntry("same", "First", QuickLaunchTargetKind.Executable, "C:/Test/a.exe");
+        var b = new QuickLaunchEntry(" SAME ", "Second", QuickLaunchTargetKind.Shortcut, "C:/Test/b.lnk");
+        var c = new QuickLaunchEntry("third", "", QuickLaunchTargetKind.Executable, "C:/Test/c.exe");
         var raw = new QuickLaunchSettings([
-            null!, a, c with { Target = " A.EXE " }, b, b with { Target = " " },
-            c with { Kind = (QuickLaunchTargetKind)99 }, c, a with { Id = "", Target = "d.exe" }]);
+            null!, a, c with { Target = " C:/Test/A.EXE " }, b, b with { Target = " " },
+            c with { Kind = (QuickLaunchTargetKind)99 }, c, a with { Id = "", Target = "C:/Test/d.exe" }]);
         var entries = raw.Normalize().Entries!.ToList();
-        CollectionAssert.AreEqual(new[] { "a.exe", "b.lnk", "c.exe", "d.exe" }, entries.Select(e => e.Target).ToArray());
+        CollectionAssert.AreEqual(new[] { "C:/Test/a.exe", "C:/Test/b.lnk", "C:/Test/c.exe", "C:/Test/d.exe" }, entries.Select(e => e.Target).ToArray());
         Assert.AreEqual("same", entries[0].Id);
         Assert.AreEqual("third", entries[2].Id);
         Assert.AreEqual("c", entries[2].DisplayName);
@@ -46,9 +46,9 @@ public sealed partial class SettingsPersistenceServiceTests
         File.WriteAllText(Path.Combine(_directory, "settings.json"), $$"""
             { "schemaVersion": {{SettingsPersistenceService.CurrentSchemaVersion}}, "settings": {
                 "quickLaunch": { "entries": [null,
-                    { "id": "X", "displayName": "Audio", "kind": "Executable", "target": "A.exe" },
-                    { "id": "X", "displayName": "Audio", "kind": "Shortcut", "target": "B.lnk" },
-                    { "id": "Y", "displayName": "Player C", "kind": "Executable", "target": "C.exe" }
+                    { "id": "X", "displayName": "Audio", "kind": "Executable", "target": "C:/Test/A.exe" },
+                    { "id": "X", "displayName": "Audio", "kind": "Shortcut", "target": "C:/Test/B.lnk" },
+                    { "id": "Y", "displayName": "Player C", "kind": "Executable", "target": "C:/Test/C.exe" }
                 ] } } }
             """);
         string secondId = "";
@@ -65,7 +65,7 @@ public sealed partial class SettingsPersistenceServiceTests
                 vm.MoveQuickLaunchUpCommand.Execute(second);
                 Assert.AreSame(second, entries[0]);
                 vm.RemoveQuickLaunchCommand.Execute(entries[1]);
-                CollectionAssert.AreEqual(new[] { "B.lnk", "C.exe" }, entries.Select(e => e.Target).ToArray());
+                CollectionAssert.AreEqual(new[] { "C:/Test/B.lnk", "C:/Test/C.exe" }, entries.Select(e => e.Target).ToArray());
                 writer.Flush();
             });
         }
@@ -73,7 +73,7 @@ public sealed partial class SettingsPersistenceServiceTests
         using var reader = new SettingsPersistenceService(_directory);
         reader.Initialize();
         var saved = SettingsManager.Current.QuickLaunch.Entries!;
-        CollectionAssert.AreEqual(new[] { "B.lnk", "C.exe" }, saved.Select(e => e.Target).ToArray());
+        CollectionAssert.AreEqual(new[] { "C:/Test/B.lnk", "C:/Test/C.exe" }, saved.Select(e => e.Target).ToArray());
         Assert.AreEqual(secondId, saved[0].Id);
     }
 
@@ -99,7 +99,7 @@ public sealed partial class SettingsPersistenceServiceTests
 
             var source = new MediaSourceDescriptor("demo", "Demo", QuickLaunchTargetKind.Shortcut, shortcut.ToUpperInvariant());
             var duplicate = new MediaSourceSettingItem(source, true);
-            var other = new MediaSourceSettingItem(source with { SourceId = "other", LaunchTarget = "other.lnk" }, true);
+            var other = new MediaSourceSettingItem(source with { SourceId = "other", LaunchTarget = "C:/Test/other.lnk" }, true);
             vm.Sources.Add(duplicate);
             vm.Sources.Add(other);
             vm.AddDetectedSourceCommand.Execute(duplicate);
@@ -136,7 +136,7 @@ public sealed partial class SettingsPersistenceServiceTests
         SettingsManager.SetQuickLaunchSettings(QuickLaunchSettings.Default);
         WithQuickLaunchPage(vm =>
         {
-            var first = new QuickLaunchEntry("a", "A", QuickLaunchTargetKind.Executable, "A.exe");
+            var first = new QuickLaunchEntry("a", "A", QuickLaunchTargetKind.Executable, "C:/Test/A.exe");
             var up = vm.MoveQuickLaunchUpCommand;
             var down = vm.MoveQuickLaunchDownCommand;
             var remove = vm.RemoveQuickLaunchCommand;
@@ -151,7 +151,7 @@ public sealed partial class SettingsPersistenceServiceTests
             Assert.IsFalse(down.CanExecute(first));
             Assert.IsTrue(remove.CanExecute(first));
             SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings([
-                first, first with { Id = "b", Target = "B.exe" }, first with { Id = "c", Target = "C.exe" }]));
+                first, first with { Id = "b", Target = "C:/Test/B.exe" }, first with { Id = "c", Target = "C:/Test/C.exe" }]));
             var row = vm.QuickLaunchEntries[0];
             upEvents = downEvents = 0;
             for (int i = 1; i < 3; i++)
@@ -167,10 +167,10 @@ public sealed partial class SettingsPersistenceServiceTests
             down.Execute(row);
             Assert.AreSame(row, vm.QuickLaunchEntries[^1]);
 
-            SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings([first with { Target = "replacement.exe" }]));
+            SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings([first with { Target = "C:/Test/replacement.exe" }]));
             Assert.IsFalse(remove.CanExecute(row));
             remove.Execute(row);
-            Assert.AreEqual("replacement.exe", vm.QuickLaunchEntries.Single().Target);
+            Assert.AreEqual("C:/Test/replacement.exe", vm.QuickLaunchEntries.Single().Target);
             Assert.AreEqual(string.Empty, vm.StatusText);
         });
     }
@@ -181,7 +181,7 @@ public sealed partial class SettingsPersistenceServiceTests
         WithQuickLaunchPage(vm =>
         {
             var rows = Enumerable.Range(0, QuickOpenMenuPolicy.MaximumItems + 1)
-                .Select(i => new QuickLaunchEntry(i.ToString(), $"Player {i}", QuickLaunchTargetKind.Executable, $"{i}.exe")).ToArray();
+                .Select(i => new QuickLaunchEntry(i.ToString(), $"Player {i}", QuickLaunchTargetKind.Executable, $"C:/Test/{i}.exe")).ToArray();
             SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings(rows));
             StringAssert.Contains(vm.QuickLaunchEntriesDescription, QuickOpenMenuPolicy.MaximumItems.ToString());
             Assert.IsFalse(QuickOpenMenuPolicy.Select(SettingsManager.Current.QuickLaunch).Contains(rows[^1]));
@@ -205,7 +205,7 @@ public sealed partial class SettingsPersistenceServiceTests
         Button Action(string id) => new()
         {
             ToolTip = hit.Title,
-            CommandParameter = new QuickLaunchEntry(id, id, QuickLaunchTargetKind.Executable, id + ".exe")
+            CommandParameter = new QuickLaunchEntry(id, id, QuickLaunchTargetKind.Executable, "C:/Test/" + id + ".exe")
         };
         var first = Action("a");
         first.IsEnabled = false;
@@ -260,9 +260,9 @@ public sealed partial class SettingsPersistenceServiceTests
     [DataRow(true)]
     public void Bug369_IdenticalRestoredRowsDoNotReviveRetiredButtons(bool background)
     {
-        var a = new QuickLaunchEntry("a", "A", QuickLaunchTargetKind.Executable, "a.exe");
-        var b = a with { Id = "b", Target = "b.exe" };
-        var c = a with { Id = "c", Target = "c.exe" };
+        var a = new QuickLaunchEntry("a", "A", QuickLaunchTargetKind.Executable, "C:/Test/a.exe");
+        var b = a with { Id = "b", Target = "C:/Test/b.exe" };
+        var c = a with { Id = "c", Target = "C:/Test/c.exe" };
         SettingsManager.SetQuickLaunchSettings(QuickLaunchSettings.Default);
         WithQuickLaunchPage(vm =>
         {
@@ -312,9 +312,9 @@ public sealed partial class SettingsPersistenceServiceTests
         Directory.CreateDirectory(_directory);
         var file = Path.Combine(_directory, "new.exe");
         File.WriteAllText(file, "");
-        var a = new QuickLaunchEntry("a", "A", QuickLaunchTargetKind.Executable, "a.exe");
-        var b = a with { Id = "b", Target = "b.exe" };
-        var x = a with { Id = "x", Target = action == "duplicate" ? file : "x.exe" };
+        var a = new QuickLaunchEntry("a", "A", QuickLaunchTargetKind.Executable, "C:/Test/a.exe");
+        var b = a with { Id = "b", Target = "C:/Test/b.exe" };
+        var x = a with { Id = "x", Target = action == "duplicate" ? file : "C:/Test/x.exe" };
         SettingsManager.SetQuickLaunchSettings(new([a, b]));
         WithQuickLaunchPage(vm =>
         {

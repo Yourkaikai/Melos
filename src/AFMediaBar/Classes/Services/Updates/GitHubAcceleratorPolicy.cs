@@ -53,7 +53,7 @@ public static class GitHubAcceleratorPolicy
         var text = template.Trim();
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
             !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrWhiteSpace(uri.Host))
+            !string.IsNullOrEmpty(uri.UserInfo) || string.IsNullOrWhiteSpace(uri.Host))
         {
             return string.Empty;
         }
@@ -65,7 +65,7 @@ public static class GitHubAcceleratorPolicy
             return string.Empty;
         }
 
-        return $"https://{uri.Host.ToLowerInvariant()}/";
+        return $"https://{uri.Authority.ToLowerInvariant()}/";
     }
 
     /// <summary>

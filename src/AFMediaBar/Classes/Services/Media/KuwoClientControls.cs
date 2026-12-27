@@ -44,7 +44,7 @@ internal static class KuwoClientControls
     /// 读取酷我当前播放曲目、播放状态、进度、时长、倍速及可控能力。
     /// Reads KuWo's active track metadata, playback state, position, duration, rate, and control capabilities.
     /// </summary>
-    internal static KuwoPlayerReading? Read(CancellationToken token)
+    internal static KuwoPlayerReading? Read(CancellationToken token, Audio.ApplicationVolumeService? audio = null)
     {
         if (FindCurrent(token) is not { } current)
         {
@@ -72,7 +72,8 @@ internal static class KuwoClientControls
             layout ??= footer?.ClientLayout;
         }
 
-        bool? playing = hasShared ? shared.IsPlaying : footer?.Playing;
+        bool? playing = hasShared ? shared.IsPlaying : footer?.Playing ??
+            (layout is not null ? audio?.IsProcessActive(current.ProcessId) : null);
         double position = hasShared ? shared.PositionSeconds : 0d;
         double duration = hasShared ? shared.DurationSeconds : 0d;
         double rate = hasShared ? shared.PlaybackRate : 1.0;
@@ -94,7 +95,8 @@ internal static class KuwoClientControls
     /// 使用缓存客户区坐标执行酷我播放/暂停/上一首/下一首命令，优先通过共享内存（约 50ms 内翻转）或标题变更确认结果。
     /// Executes Play/Pause/Previous/Next using cached client coordinates and confirms via shared-memory state/position changes or caption updates.
     /// </summary>
-    internal static bool Invoke(MediaTransportCommand command, MediaSnapshot expected, CancellationToken token)
+    internal static bool Invoke(MediaTransportCommand command, MediaSnapshot expected, CancellationToken token,
+        Audio.ApplicationVolumeService? audio = null)
     {
         var current = FindCurrent(token);
         if (current is not { } player || !Matches(player.Track, expected))
@@ -102,7 +104,8 @@ internal static class KuwoClientControls
             return false;
         }
 
-        if (!PlayerWindowAccess.CanControl(player.ProcessId)) return false;
+        if (!PlayerWindowAccess.CanControl(player.ProcessId) ||
+            !BackgroundPlayerWindow.Responsive(player.Window, player.ProcessId)) return false;
         var layout = KuwoFooter.GetOrReadClientLayout(player.Window);
         if (layout is null)
         {
@@ -114,7 +117,9 @@ internal static class KuwoClientControls
             ? beforeShared.IsPlaying
             : (!NativeMethods.IsIconic(player.Window) && NativeMethods.IsWindowVisible(player.Window)
                 ? KuwoFooter.Read(player.Window)?.Playing
-                : expected.IsPlaying);
+                : audio?.IsProcessActive(player.ProcessId));
+        if (beforePlaying is null && command is MediaTransportCommand.Play or MediaTransportCommand.Pause or MediaTransportCommand.TogglePlayPause)
+            return false;
 
         if ((command == MediaTransportCommand.Play && beforePlaying == true) ||
             (command == MediaTransportCommand.Pause && beforePlaying == false))
@@ -185,6 +190,10 @@ internal static class KuwoClientControls
                         return true;
                     }
                 }
+                else if (beforePlaying.HasValue && attempt % 4 == 3 &&
+                         (NativeMethods.IsIconic(after.Window) || !NativeMethods.IsWindowVisible(after.Window)) &&
+                         audio?.IsProcessActive(after.ProcessId) == !beforePlaying.Value)
+                    return true;
                 else if (beforePlaying.HasValue &&
                          !NativeMethods.IsIconic(after.Window) &&
                          NativeMethods.IsWindowVisible(after.Window) &&
@@ -207,7 +216,8 @@ internal static class KuwoClientControls
         double targetSeconds,
         double durationSeconds,
         Func<bool>? stillSelected,
-        CancellationToken token)
+        CancellationToken token,
+        Action<double>? confirmedPosition = null)
     {
         if (!double.IsFinite(targetSeconds) || targetSeconds < 0 || stillSelected?.Invoke() == false)
         {
@@ -272,8 +282,9 @@ internal static class KuwoClientControls
                     initialPlaying,
                     elapsed,
                     after.PositionSeconds,
-                    allowClampedProgress: attempt >= 5))
+                    allowClampedProgress: attempt >= 5, playbackRate: hasBefore ? before.PlaybackRate : expected.PlaybackRate))
                 {
+                    confirmedPosition?.Invoke(after.PositionSeconds);
                     return true;
                 }
             }
@@ -335,7 +346,7 @@ internal static class KuwoClientControls
         bool isPlaying,
         TimeSpan elapsed,
         double observedPosition,
-        bool allowClampedProgress = false)
+        bool allowClampedProgress = false, double playbackRate = 1)
     {
         if (!double.IsFinite(initialPosition) || !double.IsFinite(targetPosition) ||
             !double.IsFinite(duration) || duration <= 0 || !double.IsFinite(observedPosition))
@@ -344,7 +355,7 @@ internal static class KuwoClientControls
         }
 
         double clampedTarget = Math.Clamp(targetPosition, 0, duration);
-        double elapsedSeconds = Math.Max(0, elapsed.TotalSeconds);
+        double elapsedSeconds = Math.Max(0, elapsed.TotalSeconds) * MediaSessionGuard.Rate(playbackRate);
         double projectedTarget = Math.Clamp(clampedTarget + (isPlaying ? elapsedSeconds : 0), 0, duration);
         double unseekedProjected = Math.Clamp(initialPosition + (isPlaying ? elapsedSeconds : 0), 0, duration);
         double signedDelta = clampedTarget - initialPosition;
@@ -391,7 +402,7 @@ internal static class KuwoClientControls
             return null;
         }
 
-        if (!KuwoSharedMemory.IsKuwoProcess(pid))
+        if (!KuwoSharedMemory.IsKuwoProcess(pid) || !PlayerWindowAccess.CanControl(pid))
         {
             return null;
         }

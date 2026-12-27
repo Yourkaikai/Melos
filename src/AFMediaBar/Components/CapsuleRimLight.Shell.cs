@@ -5,6 +5,7 @@ namespace AFMediaBar.Components;
 
 public sealed partial class CapsuleRimLight
 {
+    internal double HostCornerRadius { get; set; } = double.PositiveInfinity;
     private const double ShellBorderInset = 0.5;
 
     // Fill, keyline, and bloom clip share this instance even as the host resizes.
@@ -25,7 +26,7 @@ public sealed partial class CapsuleRimLight
         double width = Math.Max(0, size.Width - 2 * ShellBorderInset);
         double height = Math.Max(0, size.Height - 2 * ShellBorderInset);
         var targetRect = new Rect(ShellBorderInset, ShellBorderInset, width, height);
-        double targetRadius = Math.Min(width, height) / 2;
+        double targetRadius = Math.Min(Math.Max(0, HostCornerRadius - ShellBorderInset), Math.Min(width, height) / 2);
         if (ShellGeometry.Rect != targetRect || Math.Abs(ShellGeometry.RadiusX - targetRadius) > 0.001)
         {
             ShellGeometry.Rect = targetRect;
@@ -39,10 +40,10 @@ public sealed partial class CapsuleRimLight
         UpdateShellGeometry(sizeInfo.NewSize);
     }
 
-    private static Point SampleShellEdge(double along, double straight, double radius, bool vertical,
+    private Point SampleShellEdge(double along, double straight, double radius, bool vertical,
         out Vector tangent, out double cap, out double bottom, out double leftCap)
     {
-        var point = SamplePerimeter(along, straight, radius, out tangent, out cap);
+        var point = SamplePerimeter(along, straight, radius, HostCornerRadius, out tangent, out cap);
         bottom = SmoothStep(0.32, 0.94, point.Y / (2 * radius));
         leftCap = tangent.Y < 0 ? tangent.Y * tangent.Y : 0;
         point += ShellBorderInset * new Vector(-tangent.Y, tangent.X);

@@ -51,11 +51,25 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
     private int _readFailures;
     private long? _failedAt;
 
-    private void DelayRetry(int generation, string reason)
+    private volatile int _activityVersion;
+
+    // Real playback activity invalidates the cooldown, including a failure
+    // reported late by a read that began before the playback event.
+    internal void ResumeAfterActivity()
     {
         lock (_nativeGate)
         {
-            if (_disposed || generation != _generation) return;
+            _activityVersion++;
+            _failedAt = null;
+            _readFailures = 0;
+        }
+    }
+
+    private void DelayRetry(int generation, int activity, string reason)
+    {
+        lock (_nativeGate)
+        {
+            if (_disposed || generation != _generation || activity != _activityVersion) return;
             _failedAt = _clock.GetTimestamp();
             _readFailures = Math.Min(6, _readFailures + 1);
             if (_readFailures is 1 or 5)
@@ -116,6 +130,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             return;
 
         _generation++;
+        ResumeAfterActivity();
         if (!ReferenceEquals(_session, session))
         {
             _fresh = null;
@@ -156,6 +171,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
     public void Invalidate()
     {
         _generation++;
+        ResumeAfterActivity();
         _lastMetadataReadAt = default;
         _metadataChange.Invalidate();
         _sessionChange.Invalidate();
@@ -171,7 +187,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         _fresh = _sample = _lastTimeline = null;
         _lastMetadataReadAt = default;
         WaitingForCommandSample = false;
-        lock (_nativeGate) { _failedAt = null; _readFailures = 0; }
+        ResumeAfterActivity();
         ResetNativeManager();
     }
 
@@ -208,7 +224,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
             if (sample.HasValue)
             {
-                lock (_nativeGate) { _failedAt = null; _readFailures = 0; }
+                ResumeAfterActivity();
                 _sessionChange.MarkRead(sessionStamp);
             }
             if (sample is { MetadataReadStamp: { } stamp })
@@ -267,6 +283,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         // A heartbeat already reading the previous position cannot publish its
         // transport or metadata after a verified jump.
         _generation++;
+        ResumeAfterActivity();
         WaitingForCommandSample = false;
         if (playback is { } confirmed && confirmed.ObservedAt >= _stateObservedAt)
         {
@@ -548,6 +565,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
         _sessionChange.Invalidate();
         _metadataChange.Invalidate();
+        ResumeAfterActivity();
         NativeStateChanged?.Invoke();
     }
 
@@ -556,6 +574,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         if (_disposed)
             return;
 
+        ResumeAfterActivity();
         NativeStateChanged?.Invoke();
     }
 
@@ -564,6 +583,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         if (_disposed)
             return;
 
+        ResumeAfterActivity();
         NativeStateChanged?.Invoke();
     }
 
@@ -573,6 +593,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             return;
 
         _metadataChange.Invalidate();
+        ResumeAfterActivity();
         NativeStateChanged?.Invoke();
     }
 
@@ -582,6 +603,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             return null;
 
         var generation = _generation;
+        var activity = _activityVersion;
         var previous = _fresh;
         var lastMetadataReadAt = _lastMetadataReadAt;
         var waitingForCommand = WaitingForCommandSample;
@@ -595,7 +617,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             if (generation != _generation) return null;
             if (manager is null)
             {
-                DelayRetry(generation, "manager");
+                DelayRetry(generation, activity, "manager");
                 return null;
             }
 
@@ -624,7 +646,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
                 }
                 catch (COMException)
                 {
-                    DelayRetry(generation, "sessions");
+                    DelayRetry(generation, activity, "sessions");
                 ResetNativeManager(generation);
                     return null;
                 }
@@ -681,7 +703,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             }
             catch (COMException)
             {
-                DelayRetry(generation, "playback");
+                DelayRetry(generation, activity, "playback");
                 _sessionChange.Invalidate();
                 AttachActiveSession(null, generation);
                 return null;
@@ -689,7 +711,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
             if (playback is null)
             {
-                DelayRetry(generation, "session");
+                DelayRetry(generation, activity, "session");
                 _sessionChange.Invalidate();
                 return null;
             }
@@ -740,13 +762,13 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         }
         catch (COMException)
         {
-            DelayRetry(generation, "COM");
+            DelayRetry(generation, activity, "COM");
             ResetNativeManager(generation);
             return null;
         }
         catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or System.IO.IOException)
         {
-            DelayRetry(generation, ex.GetType().Name);
+            DelayRetry(generation, activity, ex.GetType().Name);
             return null;
         }
     }

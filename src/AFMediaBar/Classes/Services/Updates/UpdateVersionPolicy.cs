@@ -164,11 +164,11 @@ public static class UpdateVersionPolicy
 
         var display = FormattableString.Invariant($"V{version.Major}.{version.Minor}");
         if (version.Revision > 0)
-        {
-            return FormattableString.Invariant($"{display}.{version.Build}.{version.Revision}");
-        }
-
-        return version.Build > 0 ? FormattableString.Invariant($"{display}.{version.Build}") : display;
+            display = FormattableString.Invariant($"{display}.{version.Build}.{version.Revision}");
+        else if (version.Build > 0)
+            display = FormattableString.Invariant($"{display}.{version.Build}");
+        var label = PreRelease(value!);
+        return label.Length == 0 ? display : $"{display}-{label}";
     }
 
     /// <summary>

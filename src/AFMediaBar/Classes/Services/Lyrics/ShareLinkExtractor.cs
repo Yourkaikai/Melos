@@ -26,7 +26,7 @@ internal static class ShareLinkExtractor
         var trimmed = input.Trim();
         if (IsSingleRawUrlToken(trimmed))
         {
-            return trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && trimmed.Length <= MaxUrlLength
+            return trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && trimmed.Length is > 8 and <= MaxUrlLength
                 ? [TrimTrailingUrlPunctuation(trimmed)]
                 : [];
         }
@@ -91,8 +91,11 @@ internal static class ShareLinkExtractor
             !text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             return false;
 
+        bool query = false;
         foreach (var ch in text)
         {
+            if (ch == '?') query = true;
+            if (query && ch > 127 && char.IsLetterOrDigit(ch)) continue;
             if (IsTokenDelimiter(ch))
                 return false;
         }
@@ -102,7 +105,7 @@ internal static class ShareLinkExtractor
 
     private static bool IsTokenDelimiter(char ch)
     {
-        if (char.IsWhiteSpace(ch) || char.IsControl(ch))
+        if (char.IsWhiteSpace(ch) || char.IsControl(ch) || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format)
             return true;
 
         // CJK unified ideographs and common full-width / Chinese punctuation act as natural URL boundaries in share copy.

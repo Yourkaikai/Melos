@@ -26,17 +26,19 @@ function ListenBar({ locale, player, ambientPaused }: HeroProps) {
     if (listen.current?.querySelector('.native-open:focus-visible')) {
       listen.current.querySelector<HTMLElement>('.melos-play-orb, .living-card__source-tag')?.focus({ preventScroll: true });
     }
-    const close = (event: PointerEvent) => {
+    const close = (event: PointerEvent | FocusEvent) => {
       if (!listen.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener('pointerdown', close);
+    document.addEventListener('focusin', close);
     const openedAt = window.scrollY;
-    const unsubscribe = scrollChoreographer.subscribe(({ scrollY }) => {
-      if (Math.abs(scrollY - openedAt) > 64) setOpen(false);
+    const unsubscribe = scrollChoreographer.subscribe(() => {
+      if (Math.abs(window.scrollY - openedAt) > 64) setOpen(false);
     });
     return () => {
       unsubscribe();
       document.removeEventListener('pointerdown', close);
+      document.removeEventListener('focusin', close);
     };
   }, [open]);
   return (

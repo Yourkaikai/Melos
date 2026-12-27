@@ -308,7 +308,7 @@ public sealed partial class SpotifyTransportTests
         new(new Handler(r => Task.FromResult(r.RequestUri!.AbsolutePath switch
         {
             "/api/token" => Json(new { access_token = "token", expires_in = 3600 }),
-            "/v1/me/player" => playback(),
+            "/v1/me/player" when HttpUtility.ParseQueryString(r.RequestUri.Query)["additional_types"] == "episode" => playback(),
             _ => write(r)
         })));
 

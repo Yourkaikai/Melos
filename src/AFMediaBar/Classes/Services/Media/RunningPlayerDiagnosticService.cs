@@ -100,7 +100,7 @@ public static class RunningPlayerDiagnosticPolicy
         new("anylisten", null, "AnyListen", "any-listen.exe",
             ["any-listen", "AnyListen"], MediaSourceKindPolicy.AnyListenIdFragments, "Media.Diagnostic.Guide.AnyListen"),
         new("aimp", null, "AIMP", "AIMP.exe",
-            ["AIMP"], MediaSourceKindPolicy.AimpIdFragments, "Media.Diagnostic.Guide.Aimp"),
+            MediaSourceKindPolicy.AimpProcessNames, MediaSourceKindPolicy.AimpIdFragments, "Media.Diagnostic.Guide.Aimp"),
         new("foobar2000", null, "foobar2000", "foobar2000.exe",
             ["foobar2000"], MediaSourceKindPolicy.FoobarIdFragments, "Media.Diagnostic.Guide.Foobar2000"),
         new("musicbee", null, "MusicBee", "MusicBee.exe",
@@ -129,11 +129,13 @@ public static class RunningPlayerDiagnosticPolicy
             ["HuaweiMusic", "HUAWEI Music"], MediaSourceKindPolicy.HuaweiMusicIds, "Media.Diagnostic.Guide.GenericSmtc"),
         new("itunes", null, "iTunes", "iTunes.exe",
             ["iTunes"], MediaSourceKindPolicy.ITunesIds, "Media.Diagnostic.Guide.ITunes"),
-        new("tidal", null, "TIDAL", "TIDAL", [], MediaSourceKindPolicy.TidalIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
-        new("qobuz", null, "Qobuz", "Qobuz", [], MediaSourceKindPolicy.QobuzIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
-        new("deezer", null, "Deezer", "Deezer", [], MediaSourceKindPolicy.DeezerIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("myplayergo", null, "MyPlayerGO", "WhiteBr1ck.MyPlayerGO",
+            ["MyPlayerGO"], MediaSourceKindPolicy.MyPlayerGoIds, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("tidal", null, "TIDAL", "TIDAL", ["TIDAL"], MediaSourceKindPolicy.TidalIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("qobuz", null, "Qobuz", "Qobuz", ["Qobuz"], MediaSourceKindPolicy.QobuzIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("deezer", null, "Deezer", "Deezer", ["Deezer"], MediaSourceKindPolicy.DeezerIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
         new("soundcloud", null, "SoundCloud", "SoundCloud", [], MediaSourceKindPolicy.SoundCloudIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
-        new("cider", null, "Cider", "Cider", [], MediaSourceKindPolicy.CiderIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("cider", null, "Cider", "Cider", ["Cider"], MediaSourceKindPolicy.CiderIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
         new("listen1", null, "Listen 1", MediaSourceKindPolicy.Listen1IdFragments[0], [], MediaSourceKindPolicy.Listen1IdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
         new("yesplaymusic", null, "YesPlayMusic", "YesPlayMusic.exe",
             ["YesPlayMusic"], MediaSourceKindPolicy.YesPlayMusicIdFragments, "Media.Diagnostic.Guide.GenericSmtc")
@@ -205,7 +207,13 @@ public static class RunningPlayerDiagnosticPolicy
                 MediaSourceKindPolicy.MatchesSourceId(sourceId, spec.SourceTokens));
             var connectedEmptyTitle = !filteredByAllowList && !string.IsNullOrWhiteSpace(emptyTitleSourceId);
 
-            var hasActiveAudio = spec.ProcessNames.Any(audioSet.Contains);
+            // Store Apple Music can route audio through its library agent. The helper alone
+            // is neither a player instance nor evidence that a song is playing.
+            var hasActiveAudio = spec.ProcessNames.Any(audioSet.Contains) ||
+                (discovered is not null && MediaSourceKindPolicy.IsDedicatedMusicWebApp(discovered) &&
+                    discovered.Contains("._", StringComparison.Ordinal) &&
+                    MediaSourceProcessResolver.ResolveOwner(discovered)?.Any(audioSet.Contains) == true) ||
+                (spec.PlayerId == "applemusic" && runningSet.Contains("AppleMusic") && audioSet.Contains("AMPLibraryAgent"));
             var state = filteredByAllowList
                 ? PlayerDiagnosticState.FilteredByAllowList
                 : connectedEmptyTitle
@@ -224,6 +232,8 @@ public static class RunningPlayerDiagnosticPolicy
                 : ResolveLocalizedName(spec.DisplayNameKey, spec.PlayerId);
 
             var guideKey = filteredByAllowList ? FilteredByAllowListGuideKey : spec.GuideKey;
+            if (spec.PlayerId == "applemusic" && state == PlayerDiagnosticState.PlayingWithoutSmtc)
+                guideKey = "Media.Diagnostic.Guide.AppleMusicPlaying";
             if (activeNetEaseIs32Bit && spec.PlayerId == "netease" && state == PlayerDiagnosticState.PlayingWithoutSmtc &&
                 MediaSourceFilterPolicy.IsAllowed(matchedSourceId, normalizedFilter) &&
                 !discoveredSourceIds.Any(id => MediaSourceKindPolicy.MatchesSourceId(id, spec.SourceTokens)))
@@ -327,12 +337,15 @@ public sealed class RunningPlayerDiagnosticService
         var runningProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
+            using var current = Process.GetCurrentProcess();
+            int sessionId = current.SessionId;
             foreach (var process in Process.GetProcesses())
             {
                 using (process)
                 {
                     try
                     {
+                        if (process.SessionId != sessionId) continue;
                         if (!string.IsNullOrWhiteSpace(process.ProcessName))
                         {
                             runningProcesses.Add(process.ProcessName);
@@ -400,7 +413,7 @@ public sealed class RunningPlayerDiagnosticService
 
         try
         {
-            return _audioVolumes.GetActiveAudioProcessNames();
+            return _audioVolumes.GetActiveAudioProcessNames(null, verifyBrowserOutput: true);
         }
         catch
         {

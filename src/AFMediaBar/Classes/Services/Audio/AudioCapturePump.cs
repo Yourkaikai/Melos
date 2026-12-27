@@ -31,7 +31,7 @@ internal sealed class AudioCapturePump(Action<int, AudioCapturePump.Frame> sampl
     private bool _disposed;
 
     internal static bool IsFresh(int slot, long ageMs) =>
-        ageMs >= 0 && ageMs <= (slot <= SpectrumComponentSettings.MaximumBandCount ? 280 : 180);
+        ageMs >= 0 && ageMs <= (slot <= SpectrumComponentSettings.MaximumBandCount || slot == Melody ? 280 : 180);
 
     internal bool Read(int slot, Span<float> bands, out MusicBandSample value)
     {

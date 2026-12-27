@@ -47,11 +47,12 @@ public partial class CardSettingsPreview : UserControl
         Surface.Opacity = contrast || squareArt ? 1 : backgroundOpacity;
         DesktopBackdrop.Visibility = Surface.Opacity < 1 ? Visibility.Visible : Visibility.Collapsed;
         DesktopWallpaper.Opacity = ink is SolidColorBrush { Color.R: < 128 } ? 0.18 : 1;
-        TextElement.SetForeground(Body, squareArt ? Brushes.White :
-            contrast ? SystemColors.WindowTextBrush : useSolid ? ink : Brushes.White);
+        TextElement.SetForeground(Body, contrast ? SystemColors.WindowTextBrush :
+            squareArt ? Brushes.White : useSolid ? ink : Brushes.White);
         ArtworkBrush.ImageSource = artwork;
         bool record = layout.TitleKey is "DesktopCard.Style.LandscapeVinyl" or "DesktopCard.Style.Turntable";
-        Turntable.Visibility = Show(record);
+        Turntable.Visibility = Show(record && !contrast);
+        ContrastTurntable.Visibility = Show(record && contrast);
         Artwork.Visibility = Show(!record);
         Vinyl.Visibility = Show(!record && artwork == null);
         if (artwork == null)
@@ -73,7 +74,12 @@ public partial class CardSettingsPreview : UserControl
         else
             Detail.Text = artist ?? string.Empty;
 
-        if (!changed) return;
+        if (!changed)
+        {
+            Caption.Background = Transport.Background = contrast ? SystemColors.WindowBrush :
+                squareArt ? Brushes.Black : Brushes.Transparent;
+            return;
+        }
         Hint.SetResourceReference(TextBlock.TextProperty, "Loc." + layout.HintKey);
         LayoutTitle.SetResourceReference(TextBlock.TextProperty, "Loc." + layout.TitleKey);
         SetTarget(LayoutLink, layout.LayoutTarget);
@@ -143,7 +149,8 @@ public partial class CardSettingsPreview : UserControl
         Place(Caption, fullBleed || !_layout.Square, left, top, captionWidth, captionHeight);
         Place(Transport, _layout.Transport, dockLeft, dockTop, w - dockLeft - audio, h - dockTop);
         Place(Audio, _layout.Audio, w - audio, dockTop, audio, h - dockTop);
-        Caption.Background = Transport.Background = fullBleed ? Brushes.Black : Brushes.Transparent;
+        Caption.Background = Transport.Background = SystemParameters.HighContrast ? SystemColors.WindowBrush :
+            fullBleed ? Brushes.Black : Brushes.Transparent;
         bool tiny = captionWidth < 112;
         TextLines.Visibility = Show(!tiny);
         MiniLines.Visibility = Show(tiny);

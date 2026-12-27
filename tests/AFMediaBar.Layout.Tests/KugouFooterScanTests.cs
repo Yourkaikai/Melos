@@ -30,17 +30,52 @@ public sealed class KugouFooterScanTests
         Assert.IsTrue(hidden.ChildrenRead > 0);
     }
 
+    [STATestMethod]
+    public void Bug936_ExpandedTransportClockWithoutSliderIsReadOnlyAndNotAPlaylistTime()
+    {
+        var elapsed = new Node { Role = 41, Label = "01:13 / 03:25" };
+        var play = new Node { Role = 43, Label = "暂停" };
+        var next = new Node { Role = 43, Label = "下一首" };
+        var details = new Node(play, next, elapsed);
+        var acquired = new List<IAccessible>();
+        var root = new Node(details, new Node(elapsed), new Node(play, elapsed));
+        Assert.IsNull(FindFooter(root, 6, CancellationToken.None, acquired));
+        Assert.IsTrue(KugouClientControls.TryReadCaptionPanel(root, CancellationToken.None, acquired,
+            out var position, out var duration, out var conflict));
+        Assert.AreEqual(73, position);
+        Assert.AreEqual(205, duration);
+        Assert.IsFalse(conflict);
+        var sliderOnly = new Node(new Node { IsProgress = true });
+        var mixed = new Node(details, sliderOnly);
+        Assert.AreSame(sliderOnly, FindFooter(mixed, 6, CancellationToken.None, acquired));
+        Assert.IsTrue(KugouClientControls.TryReadCaptionPanel(mixed, CancellationToken.None, acquired,
+            out position, out duration, out conflict));
+        Assert.AreEqual(73, position);
+        Assert.AreEqual(205, duration);
+        Assert.IsFalse(conflict);
+        var other = new Node { Role = 41, Label = "00:51 / 03:04" };
+        foreach (var nonPlayer in new[] { new Node(elapsed), new Node(play, elapsed),
+            new Node(play, next, elapsed, other), new Node(details) { Label = "内嵌页" } })
+            Assert.IsFalse(KugouClientControls.TryReadCaptionPanel(new Node(nonPlayer), CancellationToken.None,
+                acquired, out _, out _, out _));
+        Assert.IsFalse(KugouClientControls.TryReadCaptionPanel(new Node(details, new Node(play, next, elapsed, other)),
+            CancellationToken.None, acquired, out _, out _, out conflict));
+        Assert.IsTrue(conflict);
+    }
+
     /// <summary>仅提供扫描所需的 MSAA 成员。/ Provide just the MSAA properties read by the footer scan.</summary>
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
     public sealed class Node(params Node[] children) : IAccessible
     {
         public int State { get; init; }
         public bool IsProgress { get; init; }
+        public int Role { get; init; } = 10;
+        public string Label { get; init; } = "容器";
         public int ChildrenRead { get; private set; }
         public int accChildCount { get { ChildrenRead++; return children.Length; } }
         public object get_accChild(object index) => children[(int)index - 1];
-        public object get_accRole(object child) => IsProgress ? 51 : 10;
-        public string get_accName(object child) => IsProgress ? "进度条" : "容器";
+        public object get_accRole(object child) => IsProgress ? 51 : Role;
+        public string get_accName(object child) => IsProgress ? "进度条" : Label;
         public object get_accState(object child) => State;
         public object accFocus => throw new NotSupportedException();
         public object accParent => throw new NotSupportedException();

@@ -3,7 +3,8 @@
 
 param(
     [switch]$SkipPublish,
-    [string]$PublishPath = ''
+    [string]$PublishPath = '',
+    [string]$RollbackManifest = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,7 +30,21 @@ function Test-MelosPayload([string]$Directory) {
     $image = Get-Item -LiteralPath (Join-Path $Directory 'AFMediaBar.exe')
     if ($image.PSIsContainer -or $image.Length -eq 0) { throw 'The published executable is missing or empty.' }
     & (Join-Path $repoRoot 'installer\verify-native-runtime.ps1') -PublishDir $Directory
-    & (Join-Path $repoRoot 'installer\verify-focus-assets.ps1') -PublishDir $Directory
+    if ($RollbackManifest) {
+        if (!$SkipPublish) { throw 'Rollback requires a prebuilt payload.' }
+        $expected = @{}
+        foreach ($entry in Get-Content -LiteralPath $RollbackManifest -Raw | ConvertFrom-Json) {
+            $expected[$entry.Relative.Replace('/', '\')] = $entry.SHA256
+        }
+        foreach ($item in Get-ChildItem -LiteralPath $Directory -Recurse -Force -File) {
+            $relative = $item.FullName.Substring($Directory.TrimEnd('\').Length + 1)
+            if ($expected[$relative] -ne (Get-FileHash -LiteralPath $item.FullName).Hash) { throw "Invalid rollback file: $relative" }
+            $expected.Remove($relative)
+        }
+        if ($expected.Count) { throw 'Incomplete rollback payload.' }
+    } else {
+        & (Join-Path $repoRoot 'installer\verify-focus-assets.ps1') -PublishDir $Directory
+    }
 }
 
 function Start-InstalledMelos {
@@ -64,7 +79,7 @@ try {
         # Carry notices with the payload. Rollback archives can predate these files.
         foreach ($notice in @('COPYING', 'LICENSE', 'THIRD-PARTY-NOTICES-GradFlow.txt',
                 'Licenses\OFL-Inter.txt', 'Licenses\OFL-NotoSansSC.txt',
-                'Licenses\WebView2-LICENSE.txt', 'Licenses\WebView2-NOTICE.txt')) {
+                'Licenses\Dependency-LICENSES.txt', 'Licenses\Lyricify-LICENSE.txt', 'Licenses\WebView2-LICENSE.txt', 'Licenses\WebView2-NOTICE.txt')) {
             $sourceNotice = Join-Path $PublishPath $notice
             if ([IO.File]::Exists($sourceNotice)) { Get-Item -LiteralPath $sourceNotice }
         }
@@ -90,7 +105,11 @@ try {
     }
     Test-MelosPayload $staging
     Write-Host "Closing the installed AFMediaBar..." -ForegroundColor Yellow
-    foreach ($instance in @(Get-Process AFMediaBar -ErrorAction SilentlyContinue | Where-Object Path -eq $targetExe)) {
+    $running = @(Get-Process AFMediaBar -ErrorAction SilentlyContinue)
+    foreach ($candidate in $running) {
+        if (!$candidate.HasExited -and !$candidate.Path) { throw 'Cannot confirm the running Melos path. Close the elevated instance and retry.' }
+    }
+    foreach ($instance in @($running | Where-Object Path -eq $targetExe)) {
         if ($instance.HasExited) { continue }
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
         try { $exitName = "Local\Melos.$($identity.User.Value).ExitForUpdate.$($instance.Id)" }

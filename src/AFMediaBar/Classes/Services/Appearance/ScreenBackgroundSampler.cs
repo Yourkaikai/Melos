@@ -17,7 +17,7 @@ public sealed class ScreenBackgroundSampler
     private const int MaxCaptureWidth = 1024;
     private const int MaxCaptureHeight = 256;
 
-    internal readonly record struct TaskbarSurface(nint Host, nint Tray);
+    internal readonly record struct TaskbarSurface(nint Host, nint Tray, Int32Rect? FloatingBounds = null);
 
     /// <summary>异步采样指定物理像素矩形。/ Asynchronously samples the specified physical-pixel rectangle.</summary>
     public Task<IReadOnlyList<Color>> SampleAsync(Int32Rect bounds, CancellationToken cancellationToken) =>
@@ -40,6 +40,13 @@ public sealed class ScreenBackgroundSampler
     {
         if (taskbar is not { } target)
             return true;
+        if (target.FloatingBounds is { } floating && target.Host != 0)
+        {
+            var current = windowAt(new() { X = floating.X + floating.Width / 2, Y = floating.Y + floating.Height / 2 });
+            if (current != target.Host && ancestor(current, NativeMethods.GA_ROOT) != target.Host) return false;
+            nint exposed = windowAt(new() { X = bounds.X + bounds.Width / 2, Y = bounds.Y + bounds.Height / 2 });
+            return exposed != 0 && exposed != target.Host && ancestor(exposed, NativeMethods.GA_ROOT) != target.Host;
+        }
         if (target.Host == 0 || target.Tray == 0 || bounds.Width <= 0 || bounds.Height <= 0)
             return false;
 

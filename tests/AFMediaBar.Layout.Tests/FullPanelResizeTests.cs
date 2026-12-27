@@ -639,7 +639,9 @@ public sealed class FullPanelResizeTests
         Assert.AreEqual(new Size(1920, 1024), available);
         var reserved = new Rect(-1920, -120, 1920, 1000);
         Assert.AreEqual(reserved.Size, FullPanelResizePolicy.ResolveEffectiveWorkArea(reserved, capsule, TaskbarEdge.Bottom));
-        Assert.AreEqual(work.Size, FullPanelResizePolicy.ResolveEffectiveWorkArea(work, capsule, TaskbarEdge.Left));
+        Assert.AreEqual(new Size(1864, 1080), FullPanelResizePolicy.ResolveEffectiveWorkArea(work, new Rect(-1920, 30, 48, 260), TaskbarEdge.Left));
+        Assert.AreEqual(new Size(1864, 1080), FullPanelResizePolicy.ResolveEffectiveWorkArea(work, new Rect(-48, 30, 48, 260), TaskbarEdge.Right));
+        Assert.AreEqual(new Size(1920, 1024), FullPanelResizePolicy.ResolveEffectiveWorkArea(work, new Rect(-500, -120, 260, 48), TaskbarEdge.Top));
     }
 
     [TestMethod]

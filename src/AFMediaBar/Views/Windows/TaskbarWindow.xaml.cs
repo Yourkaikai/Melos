@@ -170,6 +170,16 @@ public partial class TaskbarWindow : Window
     private long _leftWheelPress;
     private long _rightWheelPress;
     private DateTime _skipOccupiedAreaProbeUntilUtc;
+    private TimeSpan RemainingProbeCooldown
+    {
+        get
+        {
+            var delay = _skipOccupiedAreaProbeUntilUtc - DateTime.UtcNow;
+            if (delay <= EnvironmentChangeProbeCooldown) return delay;
+            _skipOccupiedAreaProbeUntilUtc = DateTime.MinValue;
+            return TimeSpan.Zero;
+        }
+    }
     private TaskbarSafeRangeSnapshot? _lastStableSafeRange;
     private TaskbarFreeRangeCalculator.PendingProbe _pendingRangeProbe;
     private readonly TaskbarOccupiedAreaService.ColdProbeCheck _coldProbeCheck;
@@ -264,7 +274,7 @@ public partial class TaskbarWindow : Window
     private Task<ApplicationVolumeSnapshot?>? _pendingVolumeRead;
     private readonly PanelAudioCommandQueue _volumeWrites = new();
     private int? _lastWheelVolumePercent;
-    private DateTime _lastWheelVolumeUtc;
+    private long _lastWheelVolumeTick;
     private int _wheelVolumeGeneration;
     private int _metricCycleIndex;
     private int _metricSampleCount;
@@ -1080,7 +1090,7 @@ public partial class TaskbarWindow : Window
 
     // Do not spend the only post-reveal verification tick inside the motion cooldown.
     internal static TimeSpan RevealVerificationDelay(TimeSpan cooldownRemaining) =>
-        cooldownRemaining < TaskbarPostRevealVerifyDelay ? TaskbarPostRevealVerifyDelay
+        cooldownRemaining < TaskbarPostRevealVerifyDelay || cooldownRemaining > EnvironmentChangeProbeCooldown ? TaskbarPostRevealVerifyDelay
             : TimeSpan.FromMilliseconds(Math.Ceiling(cooldownRemaining.TotalMilliseconds) + 1);
 
     private void ApplyTaskbarPresentationState(TaskbarMotionState previous)
@@ -1102,8 +1112,9 @@ public partial class TaskbarWindow : Window
             UpdateAudioSampling();
             DisposeMetricsSubscription();
             _foregroundSamplingSession.Invalidate(clearDecision: false);
-            _compactFlyout?.Dismiss();
-            PlayerMenu.IsOpen = false;
+            // Moving the shell is expected when an independent menu gets focus.
+            // Let the menu handle dismissal (outside click, Escape or host teardown).
+            // In particular the tray can own this same compact flyout.
 
             if (_taskbarMotionState.IsHidden && !_taskbarMotionState.IsMoving)
             {
@@ -1135,7 +1146,7 @@ public partial class TaskbarWindow : Window
         {
             AppLogService.Current?.Info("Taskbar", $"任务栏动画稳定，宿主恢复 / taskbar motion settled; host resumed: {_targetMonitorDeviceId}");
             _taskbarPostRevealVerifyTimer.Stop();
-            _taskbarPostRevealVerifyTimer.Interval = RevealVerificationDelay(_skipOccupiedAreaProbeUntilUtc - DateTime.UtcNow);
+            _taskbarPostRevealVerifyTimer.Interval = RevealVerificationDelay(RemainingProbeCooldown);
             _taskbarPostRevealVerifyTimer.Start();
         }
 
@@ -1367,7 +1378,7 @@ public partial class TaskbarWindow : Window
         }
 
         if (!_isDragging &&
-            DateTime.UtcNow >= _skipOccupiedAreaProbeUntilUtc &&
+            RemainingProbeCooldown <= TimeSpan.Zero &&
             _pendingSizeRequest is { } request &&
             _appliedOrientation is { } orientation)
         {
@@ -1539,7 +1550,7 @@ public partial class TaskbarWindow : Window
                 return;
             }
 
-            if (_pendingDock != null)
+            if (_pendingDock != null || taskbarHandle == IntPtr.Zero)
                 return;
             if (_independentDock is not { } dock)
             {
@@ -1717,7 +1728,7 @@ public partial class TaskbarWindow : Window
             return default;
         }
         bool corner = WantsCorner && !_isDragging &&
-            FreeCorner(preferredRange, dpiScale, MediaControl.MinimumPrimaryLength);
+            FreeCorner(preferredRange, dpiScale, MediaControl.CornerMinimumPrimaryLength(taskbarHeight / dpiScale));
         if (MediaControl.IsTaskbarCorner != corner)
         {
             MediaControl.SetTaskbarCorner(corner);
@@ -1732,7 +1743,7 @@ public partial class TaskbarWindow : Window
             _lengthConstraints.Update(this, MediaControl.MinimumPrimaryLength, maximumPrimary);
         double currentPrimary = orientation == LayoutOrientation.Horizontal ? barWidth : barHeight;
         double fittedPrimary = Math.Min(currentPrimary, maximumPrimary);
-        bool probeSettled = !AvoidTaskbarIcons || DateTime.UtcNow >= _skipOccupiedAreaProbeUntilUtc;
+        bool probeSettled = !AvoidTaskbarIcons || RemainingProbeCooldown <= TimeSpan.Zero;
         if (!animationFrame && !_isDragging && probeSettled &&
             _lastDesiredSizeRequest is { } request && request.Orientation == orientation &&
             (_sizeDeferredForSafeRange ||
@@ -1754,8 +1765,8 @@ public partial class TaskbarWindow : Window
             barWidth = canvas?.Width ?? barWidth;
             barHeight = canvas?.Height ?? barHeight;
         }
-        int physicalWidth = (int)Math.Round(barWidth * dpiScale);
-        int physicalHeight = (int)Math.Round(barHeight * dpiScale);
+        int physicalWidth = (int)Math.Ceiling(barWidth * dpiScale);
+        int physicalHeight = (int)Math.Ceiling(barHeight * dpiScale);
 
         bool isVertical = _appliedOrientation == LayoutOrientation.Vertical;
         if (corner) physicalHeight = taskbarHeight;
@@ -2049,26 +2060,11 @@ public partial class TaskbarWindow : Window
             _compactFlyout?.SetTaskbarEdge(taskbarEdge);
         }
 
-        // 将 LayoutOrientationMode 转换为 LayoutOrientation
-        // Convert LayoutOrientationMode to LayoutOrientation
-        LayoutOrientation orientation;
-
-        if (orientationMode == LayoutOrientationMode.Auto)
-        {
-            // 自动模式直接根据当前任务栏边缘判定，任务栏在左右边缘时为竖向。
-            // Auto mode resolves the current taskbar edge; left/right docking is vertical.
-            orientation = taskbarEdge is TaskbarEdge.Left or TaskbarEdge.Right
-                ? LayoutOrientation.Vertical
-                : LayoutOrientation.Horizontal;
-        }
-        else
-        {
-            // 手动模式：直接映射
-            // Manual mode: direct mapping
-            orientation = orientationMode == LayoutOrientationMode.Horizontal
-                ? LayoutOrientation.Horizontal
-                : LayoutOrientation.Vertical;
-        }
+        // The dock and its exclusion ranges share the physical tray axis. A perpendicular
+        // preference remains available to independent surfaces, never to the UIA probe.
+        var orientation = taskbarEdge is TaskbarEdge.Left or TaskbarEdge.Right
+            ? LayoutOrientation.Vertical
+            : LayoutOrientation.Horizontal;
 
         // 应用布局到媒体控件
         // Apply layout to media control
@@ -2091,6 +2087,7 @@ public partial class TaskbarWindow : Window
             MediaControl.ApplyAppearanceSettings();
             MediaControl.ApplyTaskbarExperienceSettings();
             _floating?.Controls.ApplyTaskbarExperienceSettings();
+            _gameCapsule?.Controls.ApplyTaskbarExperienceSettings();
             _appliedWindowMode = windowMode;
             _appliedOrientation = orientation;
             if (orientationChanged) UpdateAudioSampling();
@@ -2211,7 +2208,7 @@ public partial class TaskbarWindow : Window
         var region = new AdaptiveForegroundSamplingSession.Region(
             bounds, Taskbar: new ScreenBackgroundSampler.TaskbarSurface(_windowHandle, _lastTaskbarHandle));
         if (!_lastSnapshot.IsConnected || !_taskBarService.TryGetTaskbarRect(_lastTaskbarHandle, out var tray))
-            return region;
+            return null;
 
         // Sample the exposed taskbar beside the lettering when there is room.
         // Sampling through a tinted shell can otherwise perpetuate its previous polarity.
@@ -2224,7 +2221,16 @@ public partial class TaskbarWindow : Window
         int trailingGap = far - (vertical ? capsule.Right : capsule.Bottom);
         int gap = Math.Max(leadingGap, trailingGap);
         if (gap < 6)
-            return region;
+        {
+            int before = vertical ? capsule.Top - tray.Top : capsule.Left - tray.Left;
+            int after = vertical ? tray.Bottom - capsule.Bottom : tray.Right - capsule.Right;
+            if (Math.Max(before, after) < 8) return null;
+            int startAlong = vertical ? (before >= after ? capsule.Top - 7 : capsule.Bottom + 2)
+                : (before >= after ? capsule.Left - 7 : capsule.Right + 2);
+            var side = vertical ? new Int32Rect(bounds.X, startAlong, bounds.Width, 5)
+                : new Int32Rect(startAlong, bounds.Y, 5, bounds.Height);
+            return region with { Bounds = side, Exposed = true };
+        }
         int start = leadingGap >= trailingGap ? near + 2 : far - gap + 2;
         var exposed = vertical ? new Int32Rect(start, bounds.Y, gap - 4, bounds.Height)
                          : new Int32Rect(bounds.X, start, bounds.Width, gap - 4);
@@ -2301,6 +2307,11 @@ public partial class TaskbarWindow : Window
 
     internal Rect? GetNotificationAnchor(DisplayMonitorInfo monitor)
     {
+        if (_floating is { IsVisible: true, Opacity: > 0 } floating)
+        {
+            var rect = TaskBarMediaControl.GetScreenBounds(floating.Controls).ToRect();
+            if (rect.Width > 0 && monitor.MonitorArea.Contains(new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2))) return rect;
+        }
         if (!IsVisible || !CanPresentCapsule || _lastAppliedPaintRegion is not { HasRect: true } ||
             PresentationSource.FromVisual(MediaControl) is null) return null;
         try
@@ -2323,6 +2334,7 @@ public partial class TaskbarWindow : Window
         _floating?.RefreshFloatingAppearance();
         _floating?.Controls.ApplyTaskbarExperienceSettings();
         _gameCapsule?.Controls.ApplyTaskbarExperienceSettings();
+        _floating?.SyncFocus();
         _floating?.RefreshPresentation();
         _gameCapsule?.RefreshPresentation();
         if (!CapsulePreviewEnabled && _cardPhase is CardPhase.HoverDelay or CardPhase.Peeking)
@@ -2460,6 +2472,8 @@ public partial class TaskbarWindow : Window
 
         _isEnvironmentSuspended = true;
         _pendingDock = null;
+        _independentDock = null;
+        _lastTaskbarHandle = IntPtr.Zero;
         SuspendTaskbarInput();
         UnregisterTaskbarLocationHook();
         _fullscreenProbeTimer.Stop();
@@ -2559,7 +2573,7 @@ public partial class TaskbarWindow : Window
         // The control's own timers are passed down by the host; the control never queries the power state, which keeps ownership and dependency
         // direction as IMPLEMENTATION_CONSTRAINTS requires.
         MediaControl.ApplyBackgroundPruneLevel(level);
-        _floating?.Controls.ApplyBackgroundPruneLevel(level);
+        _floating?.ApplyBackgroundPruneLevel(level);
 
         // L1 only throttles the controls. Repositioning every host here can
         // re-enter Explorer during the first click, before its liveness check.
@@ -2753,7 +2767,10 @@ public partial class TaskbarWindow : Window
         finally
         {
             if (Active())
-                control.CompleteProgressSeek(request, result);
+            {
+                control.CompleteProgressSeek(request, result,
+                    result == SeekDispatchResult.Verified ? _mediaSessions.CurrentSnapshot : null);
+            }
         }
     }
 
@@ -2786,14 +2803,14 @@ public partial class TaskbarWindow : Window
         if (isVolumeWheel)
         {
             int signedSteps = WheelInput.GetStepCount(e.Delta) * (e.Delta > 0 ? 1 : -1);
-            int? cachedPercent = _lastWheelVolumePercent.HasValue && (DateTime.UtcNow - _lastWheelVolumeUtc) < TimeSpan.FromSeconds(12)
+            int? cachedPercent = _lastWheelVolumePercent.HasValue && Environment.TickCount64 - _lastWheelVolumeTick < 12000
                 ? _lastWheelVolumePercent.Value
                 : _volume.Current?.VolumePercent;
             if (cachedPercent is int known)
             {
                 int predicted = Math.Clamp(known + signedSteps * 2, 0, 100);
                 _lastWheelVolumePercent = predicted;
-                _lastWheelVolumeUtc = DateTime.UtcNow;
+                _lastWheelVolumeTick = Environment.TickCount64;
                 MediaControl.ShowVolumeWaterFeedback(predicted, signedSteps, previousPercent: known);
                 optimisticStarted = true;
             }
@@ -2813,7 +2830,7 @@ public partial class TaskbarWindow : Window
             if (generation == _wheelVolumeGeneration)
             {
                 _lastWheelVolumePercent = confirmedVolume;
-                _lastWheelVolumeUtc = DateTime.UtcNow;
+                _lastWheelVolumeTick = Environment.TickCount64;
                 _volume.ConfirmPercent(confirmedVolume);
 
                 if (optimisticStarted)
@@ -2845,7 +2862,7 @@ public partial class TaskbarWindow : Window
         var volume = await ReadTaskbarVolumeAsync(_lastSnapshot);
         if (_isClosing || generation != _wheelVolumeGeneration || !_volume.AcceptRefresh(version, edit, volume)) return;
         _lastWheelVolumePercent = _volume.DisplayedPercent;
-        _lastWheelVolumeUtc = DateTime.UtcNow;
+        _lastWheelVolumeTick = Environment.TickCount64;
     }
 
     private void OnDefaultOutputChanged()
@@ -3095,6 +3112,9 @@ public partial class TaskbarWindow : Window
             return;
 
         var flyout = GetCompactFlyout();
+        DismissCapsuleGuide();
+        if (trayPress.HasValue && anchor is null && NativeMethods.GetCursorPos(out var cursor))
+            anchor = new TrayIconBounds(cursor.X, cursor.Y, cursor.X + 1, cursor.Y + 1);
         flyout.SetTaskbarEdge(anchor.HasValue ? null : CurrentTaskbarEdge);
         var press = trayPress ?? (InputManager.Current.MostRecentInputDevice is MouseDevice
             ? _mouseInputMonitor.LastLeftButtonPressId : 0);
@@ -3225,7 +3245,7 @@ public partial class TaskbarWindow : Window
     private void QueueVolume(int value)
     {
         _lastWheelVolumePercent = value;
-        _lastWheelVolumeUtc = DateTime.UtcNow;
+        _lastWheelVolumeTick = Environment.TickCount64;
         _wheelVolumeGeneration++;
         _volume.Queue(value, _audioInteractionService.BeginMediaEdit());
         _volumeApplyTimer.Stop();
@@ -3261,7 +3281,11 @@ public partial class TaskbarWindow : Window
         _volume.FinishWrite();
         _lastWheelVolumePercent = actual?.VolumePercent;
         if (actual is null) MediaControl.SetVolumeUnavailable();
-        else MediaControl.SetVolumePreview(actual.VolumePercent);
+        else
+        {
+            MediaControl.SetVolumePreview(actual.VolumePercent);
+            MediaControl.SyncVolumeWaterConfirmed(actual.VolumePercent);
+        }
         if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true &&
             presentation == _compactFlyout.PresentationVersion)
         {
@@ -3318,9 +3342,15 @@ public partial class TaskbarWindow : Window
 
     private void ShowQuickLaunchMenu()
     {
+        DismissCapsuleGuide();
         var flyout = GetCompactFlyout();
         flyout.SetTaskbarEdge(CurrentTaskbarEdge);
         var anchor = MediaControl.GetQuickLaunchAnchor();
+        if (anchor == default && _floating is { IsVisible: true } floating)
+            anchor = TaskBarMediaControl.GetScreenBounds(floating.Controls);
+        if (anchor == default && IsVisible && CanPresentCapsule) anchor = GetMediaBarScreenPhysicalBounds();
+        if (anchor == default && NativeMethods.GetCursorPos(out var cursor))
+            anchor = new TrayIconBounds(cursor.X, cursor.Y, cursor.X + 1, cursor.Y + 1);
         if (anchor != default) flyout.ShowQuickLaunch(SettingsManager.Current.QuickLaunch.Entries ?? [], anchor);
     }
 
@@ -3340,7 +3370,7 @@ public partial class TaskbarWindow : Window
 
     private void MediaControl_OpenTaskManagerRequested(object? sender, EventArgs e)
     {
-        try { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); }
+        try { using var launched = Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); }
         catch (Exception ex) { Debug.WriteLine($"[TaskbarWindow] Could not open Task Manager: {ex}"); }
     }
 
@@ -3379,6 +3409,8 @@ public partial class TaskbarWindow : Window
             ApplyExtraFeaturesSettings();
             MediaControl.ApplyAppearanceSettings();
             MediaControl.ApplyPerformanceTierSettings();
+            _floating?.Controls.ApplyAppearanceSettings();
+            _gameCapsule?.Controls.ApplyAppearanceSettings();
             _floating?.Controls.ApplyPerformanceTierSettings();
             _gameCapsule?.Controls.ApplyPerformanceTierSettings();
             UpdateAudioSampling();
@@ -3552,6 +3584,8 @@ public partial class TaskbarWindow : Window
         var performance = SettingsManager.Current.PerformanceComponent.Normalize();
         MediaControl.ApplyQuickLaunchEntries(SettingsManager.Current.QuickLaunch.Entries ?? []);
         _floating?.Controls.ApplyQuickLaunchEntries(SettingsManager.Current.QuickLaunch.Entries ?? []);
+        _floating?.Controls.ApplyTaskbarExperienceSettings();
+        _gameCapsule?.Controls.ApplyTaskbarExperienceSettings();
         _floating?.Controls.NotifyAudioPresentationChanged();
         _gameCapsule?.Controls.ApplyQuickLaunchEntries(SettingsManager.Current.QuickLaunch.Entries ?? []);
         MediaControl.ApplyTaskbarExperienceSettings();
@@ -3849,12 +3883,8 @@ public partial class TaskbarWindow : Window
         if (childWidth <= 0 || childHeight <= 0 || taskbarWidth <= 0 || taskbarHeight <= 0)
             return false;
 
-        int offsetX = childRect.Left - taskbarRect.Left;
-        int offsetY = childRect.Top - taskbarRect.Top;
-        return offsetX is >= 0 and <= 2 &&
-               offsetY is >= 0 and <= 2 &&
-               Math.Abs(childWidth - taskbarWidth) <= 4 &&
-               Math.Abs(childHeight - taskbarHeight) <= 4;
+        return childRect.Left == taskbarRect.Left && childRect.Top == taskbarRect.Top &&
+               childRect.Right == taskbarRect.Right && childRect.Bottom == taskbarRect.Bottom;
     }
 
     private void MediaControl_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -3968,7 +3998,7 @@ public partial class TaskbarWindow : Window
             return;
 
         _lastDesiredSizeRequest = request;
-        if (_isDragging || IsTaskbarPresentationSuspended || DateTime.UtcNow < _skipOccupiedAreaProbeUntilUtc)
+        if (_isDragging || IsTaskbarPresentationSuspended || RemainingProbeCooldown > TimeSpan.Zero)
         {
             _pendingSizeRequest = request;
             return;
@@ -4072,7 +4102,7 @@ public partial class TaskbarWindow : Window
             ? ResolveSteadyOccupiedProbeCacheDuration(HardwarePerformanceTierPolicy.CurrentTier)
             : null;
         if (_hostActions.IsEnvironmentRecovering || IsTaskbarPresentationSuspended || animationFrame ||
-            DateTime.UtcNow < _skipOccupiedAreaProbeUntilUtc ||
+            RemainingProbeCooldown > TimeSpan.Zero ||
             !TryReadOccupiedArea(taskbarRect, orientation, dpiScale, edgePadding, out var ranges, steadyCacheAge))
         {
             hasPrevious &= _lastStableSafeRange is not null;
@@ -4086,7 +4116,9 @@ public partial class TaskbarWindow : Window
         double requested = _lastDesiredSizeRequest is { } request && request.Orientation == orientation
             ? RequestedCapsuleLength(request, orientation)
             : CurrentCapsuleLength;
-        int requiredPixels = Math.Max(1, (int)Math.Round(requested * dpiScale));
+        int requiredPixels = TaskbarAutoPositionPolicy.AnchorBudget(configuredPosition,
+            IsContentSizedHorizontalCapsule && _lastSnapshot.IsConnected && !_isDragging,
+            requested, MediaControl.MinimumPrimaryLength, TaskBarMediaControl.PreferredConnectedCapsuleLengthDip, dpiScale);
         var effectivePosition = TaskbarAutoPositionPolicy.Resolve(
             configuredPosition,
             CurrentTaskbarEdge,
@@ -4096,7 +4128,8 @@ public partial class TaskbarWindow : Window
             primaryLength,
             dpiScale);
         if (WantsCorner && !_isDragging && ranges.Count > 0 &&
-            FreeCorner(ranges[0], dpiScale, MediaControl.MinimumPrimaryLength))
+            FreeCorner(ranges[0], dpiScale, MediaControl.CornerMinimumPrimaryLength(
+                (taskbarRect.Bottom - taskbarRect.Top) / dpiScale)))
         {
             // Fit long lyrics into the left slot even when another slot would be wider.
             effectivePosition = TaskbarBarPosition.Start;
@@ -4367,7 +4400,7 @@ public partial class TaskbarWindow : Window
 
     private async void OnFavoriteRequested(object? sender, QQMusicFavoriteState displayed)
     {
-        if (_isClosing || !_favoritePress.SameFavorite || !_lastSnapshot.IsConnected ||
+        if (_isClosing || (ReferenceEquals(sender, MediaControl) && !_favoritePress.SameFavorite) || !_lastSnapshot.IsConnected ||
             _mediaSessions.CurrentSnapshot is not { IsConnected: true } current ||
             PlaybackIdentity.From(_lastSnapshot) != PlaybackIdentity.From(current))
             return;
@@ -4451,7 +4484,7 @@ public partial class TaskbarWindow : Window
         foreach (var entry in entries.Take(QuickOpenMenuPolicy.MaximumItems))
         {
             var captured = entry;
-            var item = new Wpf.Ui.Controls.MenuItem { Header = captured.DisplayName };
+            var item = new Wpf.Ui.Controls.MenuItem { Header = new System.Windows.Controls.TextBlock { Text = captured.DisplayName } };
             item.Click += (_, _) => MediaControl_QuickLaunchRequested(captured);
             QuickOpenMenuItem.Items.Add(item);
         }
@@ -4486,7 +4519,7 @@ public partial class TaskbarWindow : Window
             }
 
             uint foregroundThread = NativeMethods.GetWindowThreadProcessId(hwnd, out var processId);
-            if (_gameCapsule is { } overlay && overlay.IsGameOverlay(hwnd)) return;
+            if (GameCapsuleWindow.IsSystemGameOverlay(hwnd)) return;
             var isOwnProcess = processId == Environment.ProcessId;
             var watch = isOwnProcess ? IntPtr.Zero : hwnd;
             var classNameBuilder = new System.Text.StringBuilder(256);
@@ -4521,7 +4554,7 @@ public partial class TaskbarWindow : Window
                         !DisplayMonitorService.IsShellSurface(className, processId);
                     if (!suspended && !isOwnProcess && (style & WS_POPUP) != 0 &&
                         (exStyle & WS_EX_TRANSPARENT) == 0 &&
-                        TryGetFullscreenOwner(hwnd, processId, monitor, monitorInfo, out var owner, out var ownerThread))
+                        DisplayMonitorService.TryGetFullscreenOwner(hwnd, processId, monitor, monitorInfo, out var owner, out var ownerThread))
                     {
                         // Keep the ordinary bar hidden; a controller is not a new
                         // game and must not open the optional game capsule.
@@ -4564,31 +4597,13 @@ public partial class TaskbarWindow : Window
         }
     }
 
-    private static bool TryGetFullscreenOwner(nint popup, int processId, nint monitor, MONITORINFOEX info,
-        out nint owner, out uint thread)
-    {
-        const uint rootOwner = 3; // GA_ROOTOWNER
-        owner = GetAncestor(popup, rootOwner);
-        thread = 0;
-        if (owner == 0 || owner == popup) return false;
-        thread = GetWindowThreadProcessId(owner, out int ownerPid);
-        if (thread == 0 || !FullscreenSuspensionPolicy.CanUseFullscreenOwner(processId, ownerPid,
-            GetWindowLong(owner, GWL_EXSTYLE), IsWindowVisible(owner), IsIconic(owner),
-            MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST) == monitor) ||
-            !GetWindowRect(owner, out var bounds) ||
-            !DisplayMonitorService.CoversDisplay(owner, GetWindowLong(owner, GWL_STYLE), bounds, info))
-            return false;
-        var name = new System.Text.StringBuilder(256);
-        return GetClassName(owner, name, name.Capacity) > 0 && !DisplayMonitorService.IsShellSurface(name.ToString(), ownerPid);
-    }
-
     private static Rect PhysicalRect(RECT bounds) =>
         bounds.Right > bounds.Left && bounds.Bottom > bounds.Top
             ? new Rect(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top)
             : Rect.Empty;
 
     /// <summary>shell 是否宣告 D3D 独占全屏（QUNS_RUNNING_D3D_FULL_SCREEN）。/ Whether the shell reports D3D exclusive fullscreen (QUNS_RUNNING_D3D_FULL_SCREEN).</summary>
-    private static bool IsExclusiveFullscreenReported()
+    internal static bool IsExclusiveFullscreenReported()
     {
         try
         {
@@ -4702,7 +4717,16 @@ public partial class TaskbarWindow : Window
     public event EventHandler? UpdateOverlayRestoreRequested;
 
     /// <summary>同步最小化后的软件更新胶囊进度状态到任务栏胶囊。 / Applies minimized software-update progress state onto the taskbar capsule.</summary>
-    public void ApplyUpdateOverlay(CapsuleUpdateBannerState state) => MediaControl.ApplyUpdateOverlay(state);
+    private CapsuleUpdateBannerState _banner = CapsuleUpdateBannerState.Inactive;
+
+    public void ApplyUpdateOverlay(CapsuleUpdateBannerState state)
+    {
+        _banner = state;
+        MediaControl.ApplyUpdateOverlay(state);
+        _floating?.Controls.ApplyUpdateOverlay(state);
+        _gameCapsule?.Controls.ApplyUpdateOverlay(state);
+        _pulling?.Controls.ApplyUpdateOverlay(state);
+    }
 
     private void MediaControl_UpdateOverlayRestoreRequested(object? sender, EventArgs e) =>
         UpdateOverlayRestoreRequested?.Invoke(this, EventArgs.Empty);

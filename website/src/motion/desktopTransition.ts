@@ -39,8 +39,11 @@ export function connectDesktop() {
   }
   function render(y: number) {
     const { start, end, from, to } = layout ??= measure();
-    const travel = Math.max(1, end.y - start.y - 96);
-    const p = Math.min(1, Math.max(0, (y - start.y) / travel));
+    // In a short viewport, let the entire bottom edge scroll into reach
+    // before the handoff starts to fade the controls or move the capsule.
+    const begin = start.y + Math.max(0, start.h - window.innerHeight);
+    const travel = Math.max(1, end.y - begin - 96);
+    const p = Math.min(1, Math.max(0, (y - begin) / travel));
     if (p === last) return;
     last = p;
 
@@ -66,7 +69,7 @@ export function connectDesktop() {
     scene.style.clipPath = p ? `inset(${insetY}px ${insetX}px round ${radius / scale}px ${radius / scale}px 0 0)` : '';
     if (film) {
       const zoom = Math.max(width, height * 16 / 9) / Math.max(start.w, start.h * 16 / 9);
-      film.style.transform = p ? `scale(${zoom})` : '';
+      film.style.transform = p ? `translate(-50%, -50%) scale(${zoom})` : '';
       scene.style.setProperty('--frame', String(frame));
     } else {
       scene.style.opacity = String(1 - smooth((p - .85) / .15));
@@ -75,7 +78,7 @@ export function connectDesktop() {
     const approach = smooth((p - .07) / .65);
     const size = 1 + (Math.min(to.w / from.w, to.h / from.h) - 1) * approach;
     const dx = (to.cx - from.cx) * approach;
-    const home = from.cy + (y - start.y) * .62;
+    const home = from.cy + (y - begin) * .62;
     const dy = home + (to.cy - home) * approach - from.cy;
     player.style.transform = p && p < 1 ? `translate3d(${dx}px,${dy}px,0) scale(${size})` : '';
 

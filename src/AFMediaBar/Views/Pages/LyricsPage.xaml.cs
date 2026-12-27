@@ -61,6 +61,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
     {
         _isUnloaded = false;
         AttachListeners();
+        UpdateFolderRow();
         UpdateChoiceRow(_mediaSessionService.CurrentSnapshot, force: true);
         CheckSubmittedTrack(_mediaSessionService.CurrentSnapshot);
         UpdateLocalizedFallbackText();
@@ -115,6 +116,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
             UpdateLocalizedFallbackText();
             if (_isUnloaded) return;
             UpdateChoiceRow(_mediaSessionService.CurrentSnapshot, force: true);
+            UpdateFolderRow();
             if (_comparison is not null) RenderChoices();
         });
 
@@ -145,7 +147,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
     {
         try
         {
-            Process.Start(new ProcessStartInfo(VisualEffectsSettingsUri) { UseShellExecute = true });
+            using var launched = Process.Start(new ProcessStartInfo(VisualEffectsSettingsUri) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -335,7 +337,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
         MediaSnapshot before, string input, bool soda, bool kuwo, CancellationToken token)
     {
         var settings = SettingsManager.Current;
-        var request = new LyricsRequest(before.Title, before.Artist, "", before.Duration, null,
+        var request = new LyricsRequest(before.Title, before.LyricsArtist ?? before.Artist, "", before.Duration, null,
             FilterInfoLines: settings.LyricsInfoLineFilterEnabled, SourceAppId: before.SourceId,
             ArtistSeparators: settings.LyricsArtistSeparators.Separators);
         if (soda)

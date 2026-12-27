@@ -42,8 +42,8 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     private const int ApiDisabledBackoffMilliseconds = 10_000;
     private const int IdlePollMilliseconds = 2_500;
 
-    private static readonly HttpClient SharedHttp = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
-        { Timeout = TimeSpan.FromMilliseconds(900) };
+    private static readonly HttpClient SharedHttp = new(new HttpClientHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false })
+        { MaxResponseContentBufferSize = 16 * 1024 * 1024, Timeout = TimeSpan.FromMilliseconds(900) };
 
     private readonly HttpClient _http;
     private readonly string _baseUrl;
@@ -62,13 +62,14 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     private readonly object _stateGate = new();
     private long _repeatGeneration;
     private CancellationTokenSource? _cancellation;
+    private readonly SemaphoreSlim _pollGate = new(1, 1);
     private volatile MemoryPruneLevel _pruneLevel;
     private CancellationTokenSource? _lyricsLookup;
     private string? _currentTrackKey;
     private readonly ProviderSnapshotState _snapshots = new();
     private BeefwebPlayerState? _lastState;
-    private DateTimeOffset _nextBeefwebProbeAt = DateTimeOffset.MinValue;
-    private DateTimeOffset _transientStopGraceUntil = DateTimeOffset.MinValue;
+    private long _nextBeefwebProbeAt;
+    private long _transientStopGraceUntil;
     private int _consecutiveStoppedPolls;
     private string? _lastFallbackExePath;
     private string? _lastFallbackTrackKey;
@@ -275,7 +276,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             {
                 if (command is MediaTransportCommand.Next or MediaTransportCommand.Previous)
                 {
-                    _transientStopGraceUntil = DateTimeOffset.UtcNow.AddMilliseconds(1500);
+                    _transientStopGraceUntil = Environment.TickCount64 + 1500;
                 }
 
                 SignalWake();
@@ -337,7 +338,10 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         lock (_stateGate) state = _lastState;
         if (state is null || !state.Value.HasPlaybackOrder)
         {
-            var refreshed = await FetchPlayerStateAsync(cancellationToken).ConfigureAwait(false);
+            BeefwebPlayerState? refreshed;
+            try { refreshed = await FetchPlayerStateAsync(cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return false; }
+            if (cancellationToken.IsCancellationRequested || !CanPoll()) return false;
             if (refreshed is null || !refreshed.Value.HasPlaybackOrder)
             {
                 return false;
@@ -394,7 +398,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         }
 
         _cachedProcessId = 0;
-        _nextBeefwebProbeAt = DateTimeOffset.MinValue;
+        _nextBeefwebProbeAt = 0;
         Start();
         SignalWake();
     }
@@ -475,19 +479,21 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     {
         try
         {
-            while (!token.IsCancellationRequested && CanPoll())
+            await _pollGate.WaitAsync().ConfigureAwait(false);
+            while (ReferenceEquals(Volatile.Read(ref _cancellation), cancellation) &&
+                   !token.IsCancellationRequested && CanPoll())
             {
                 if (!_isProcessRunning())
                 {
                     _beefwebAvailable = false;
-                    _nextBeefwebProbeAt = DateTimeOffset.MinValue;
+                    _nextBeefwebProbeAt = 0;
                     ClearActiveTrack();
                     await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, NotRunningPollMilliseconds), token).ConfigureAwait(false);
                     continue;
                 }
 
                 var generation = Volatile.Read(ref _repeatGeneration);
-                var now = DateTimeOffset.UtcNow;
+                var now = Environment.TickCount64;
                 var shouldProbeBeefweb = _beefwebAvailable || now >= _nextBeefwebProbeAt;
                 BeefwebPlayerState? state = null;
                 var apiReachable = _beefwebAvailable;
@@ -519,8 +525,8 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                     token.ThrowIfCancellationRequested();
                     _beefwebAvailable = apiReachable;
                     _nextBeefwebProbeAt = apiReachable
-                        ? DateTimeOffset.MinValue
-                        : DateTimeOffset.UtcNow.AddMilliseconds(ApiDisabledBackoffMilliseconds);
+                        ? 0
+                        : Environment.TickCount64 + ApiDisabledBackoffMilliseconds;
                 }
 
                 token.ThrowIfCancellationRequested();
@@ -533,7 +539,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                         continue;
                     }
 
-                    var windowState = _readWindowFallback();
+                    var windowState = await FoobarClientTimeline.ReadBoundedAsync(_readWindowFallback, token).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();
                     if (windowState is not null)
                     {
@@ -553,7 +559,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                 if (state is { IsStopped: false } active)
                 {
                     _consecutiveStoppedPolls = 0;
-                    _transientStopGraceUntil = DateTimeOffset.MinValue;
+                    _transientStopGraceUntil = 0;
                     lock (_stateGate)
                     {
                         if (generation != _repeatGeneration || token.IsCancellationRequested) continue;
@@ -569,7 +575,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                     // foo_beefweb briefly reports "stopped" for ~100ms while switching tracks on Next/Previous;
                     // hold the current snapshot across one fast retry so Melos does not flicker to another player.
                     var inSkipGrace = _snapshots.Current is { IsConnected: true } &&
-                                      (DateTimeOffset.UtcNow < _transientStopGraceUntil || _consecutiveStoppedPolls == 0);
+                                      (Environment.TickCount64 < _transientStopGraceUntil || _consecutiveStoppedPolls == 0);
                     _consecutiveStoppedPolls++;
                     if (inSkipGrace)
                     {
@@ -590,6 +596,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         }
         finally
         {
+            _pollGate.Release();
             Interlocked.CompareExchange(ref _cancellation, null, cancellation);
             cancellation.Dispose();
         }
@@ -637,7 +644,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         _lastFallbackPosition = windowState.Position;
 
         var audioActive = _hasActiveAudioSession();
-        var clockRecentlyAdvanced = !audioActive && (sampledAt - _lastFallbackAdvanceAt) <= TimeSpan.FromSeconds(2.5);
+        var clockRecentlyAdvanced = !audioActive && sampledAt >= _lastFallbackAdvanceAt && (sampledAt - _lastFallbackAdvanceAt) <= TimeSpan.FromSeconds(2.5);
         var isPlaying = audioActive || clockRecentlyAdvanced;
 
         // A hidden skin may keep reporting the same second while playback continues.
@@ -655,7 +662,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         }
 
         var version = _version;
-        var artwork = _artworkCache.Get(trackKey);
+        var artwork = _artworkCache.Select(trackKey);
         var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
         {
@@ -701,9 +708,9 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             PlaybackOrderNames: Array.Empty<string>(),
             RepeatMode: MediaRepeatMode.Unavailable);
 
-        if (artwork is null && _artworkCache.TryBeginLoad(trackKey))
+        if (artwork is null && _artworkCache.TryBeginLoad(trackKey, token, out var artworkToken))
         {
-            _ = LoadArtworkAsync(trackKey, enrichmentState, version, fetchFromBeefweb: false, token);
+            _ = LoadArtworkAsync(trackKey, enrichmentState, version, fetchFromBeefweb: false, artworkToken);
         }
 
         if (!hasCachedLyrics && !string.IsNullOrWhiteSpace(windowState.Title))
@@ -740,7 +747,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         }
 
         var version = _version;
-        var artwork = _artworkCache.Get(trackKey);
+        var artwork = _artworkCache.Select(trackKey);
         var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
         {
@@ -773,9 +780,9 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
 
         PublishSnapshot(snapshot);
 
-        if (artwork is null && _artworkCache.TryBeginLoad(trackKey))
+        if (artwork is null && _artworkCache.TryBeginLoad(trackKey, token, out var artworkToken))
         {
-            _ = LoadArtworkAsync(trackKey, state, version, fetchFromBeefweb: true, token);
+            _ = LoadArtworkAsync(trackKey, state, version, fetchFromBeefweb: true, artworkToken);
         }
 
         if (!hasCachedLyrics && !string.IsNullOrWhiteSpace(state.Title))
@@ -808,7 +815,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             {
                 var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(state.Title, state.Artist, FoobarSourceId, state.Album);
                 var lookupTitle = string.IsNullOrWhiteSpace(normalized.Title) ? state.Title : normalized.Title;
-                image = await _onlineArtworkService.GetArtworkAsync(lookupTitle, normalized.Artist, state.Album, token).ConfigureAwait(false);
+                image = await _onlineArtworkService.GetArtworkForSourceAsync(PrimarySourceId, lookupTitle, normalized.Artist, state.Album, token).ConfigureAwait(false);
             }
 
             var current = _snapshots.Current;
@@ -883,6 +890,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             }
         }
 
+        LyricsCache.Binding? binding = null;
         try
         {
             var settings = SettingsManager.Current;
@@ -899,7 +907,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                 SourceAppId: FoobarSourceId,
                 ArtistSeparators: settings.LyricsArtistSeparators.Separators);
 
-            var binding = new LyricsCache.Binding(request);
+            binding = new LyricsCache.Binding(request);
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
             if (!IsCurrentLookup())
             {
@@ -917,9 +925,9 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         }
         catch
         {
-            if (IsCurrentLookup())
+            if (binding is not null && IsCurrentLookup())
             {
-                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics);
+                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics, binding);
             }
         }
         finally
@@ -968,6 +976,16 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(AppSettings.SongLyricsChoices))
+        {
+            if (_lyricsCache.ConsumeChoiceChangeFor(_snapshots.Current))
+            {
+                CancelLyricsLookup();
+                SignalWake();
+            }
+            return;
+        }
+
         if (e.PropertyName == nameof(AppSettings.SmtcSourceFilter) ||
             e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
         {
@@ -987,6 +1005,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
 
         CancelLyricsLookup();
         _lyricsCache.Clear();
+        SignalWake();
     }
 
     private void CancelLyricsLookup()
@@ -1201,7 +1220,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                 RepeatMode: repeatMode);
             return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
         }

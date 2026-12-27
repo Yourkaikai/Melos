@@ -20,8 +20,8 @@ public sealed class CardLayoutGlyph : FrameworkElement
         double width = portrait ? 32 : square ? 39 : 78;
         double height = strip ? 20 : record ? 25 : wide ? 31 : 41;
         double scale = Math.Min(1, Math.Min(ActualHeight / height, ActualWidth / width));
-        dc.PushTransform(new TranslateTransform((ActualWidth - width * scale) / 2, (ActualHeight - height * scale) / 2));
-        dc.PushTransform(new ScaleTransform(scale, scale));
+        dc.PushTransform(FrozenDrawing.Value(new TranslateTransform((ActualWidth - width * scale) / 2, (ActualHeight - height * scale) / 2)));
+        dc.PushTransform(FrozenDrawing.Value(new ScaleTransform(scale, scale)));
         void Bar(double x, double y, double w, double h, double opacity, double radius = 1.2)
         {
             dc.PushOpacity(opacity);
@@ -32,13 +32,13 @@ public sealed class CardLayoutGlyph : FrameworkElement
         if (Layout == "Turntable")
         {
             dc.PushClip(Geometry.Parse("M0,0 H27 L19.5,25 H0 Z"));
-            dc.DrawEllipse(null,new Pen(ink,3.2),new Point(13.5,12.5),10,10);
+            dc.DrawEllipse(null,FrozenDrawing.Value(new Pen(ink,3.2)),new Point(13.5,12.5),10,10);
             dc.DrawEllipse(ink,null,new Point(13.5,12.5),6,6);
             dc.Pop();
             dc.PushOpacity(.13);
             dc.DrawGeometry(ink,null,Geometry.Parse("M31,0 H65.5 A12.5,12.5 0 0 1 65.5,25 H24 Q21,25 22,22 L28,2 Q29,0 31,0 Z"));
             dc.Pop();
-            dc.DrawLine(new Pen(ink,.9),new Point(30,3),new Point(24.5,22));
+            dc.DrawLine(FrozenDrawing.Value(new Pen(ink,.9)),new Point(30,3),new Point(24.5,22));
             dc.DrawEllipse(ink,null,new Point(28.6,8),1.15,1.15);
             Bar(35,5,25,1.5,.54);
             Bar(33,11,35,2.5,.95);
@@ -46,8 +46,8 @@ public sealed class CardLayoutGlyph : FrameworkElement
         }
         else if (record)
         {
-            dc.DrawEllipse(null, new Pen(ink, 5), new Point(13, 12.5), 7, 7);
-            dc.DrawLine(new Pen(ink, 1.6), new Point(26, 4), new Point(21, 17));
+            dc.DrawEllipse(null, FrozenDrawing.Value(new Pen(ink, 5)), new Point(13, 12.5), 7, 7);
+            dc.DrawLine(FrozenDrawing.Value(new Pen(ink, 1.6)), new Point(26, 4), new Point(21, 17));
             Bar(31, 5, 26, 3, .94);
             Bar(31, 11, 39, 2, .5);
             Bar(31, 18, 36, 1, .7);

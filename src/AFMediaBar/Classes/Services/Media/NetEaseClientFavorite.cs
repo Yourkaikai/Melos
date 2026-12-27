@@ -17,19 +17,15 @@ internal static class NetEaseClientFavorite
     private const int TextRole = 41;
     private const string RendererClass = "Chrome_RenderWidgetHostHWND";
     private const string WidgetClass = "Chrome_WidgetWin_0";
-    private static readonly SemaphoreSlim WriteGate = new(1, 1);
-
     internal static Task<bool?> ReadAsync(MediaSnapshot snapshot, CancellationToken token) =>
-        Task.Run(() => ReadHeart(snapshot, token, keepButton: false)?.Liked, token);
+        PlayerWindowAccess.ReadBoundedAsync<bool?>(NetEaseProgress.Gate, async limited =>
+            (await ReadHeartAsync(snapshot, limited, keepButton: false).ConfigureAwait(false))?.Liked,
+            token, TimeSpan.FromSeconds(3));
 
-    internal static async Task<bool?> SetAsync(MediaSnapshot snapshot, bool liked, CancellationToken token)
-    {
-        await WriteGate.WaitAsync(token).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run<bool?>(async () =>
+    internal static Task<bool?> SetAsync(MediaSnapshot snapshot, bool liked, CancellationToken parent) =>
+        PlayerWindowAccess.ReadBoundedAsync<bool?>(NetEaseProgress.Gate, async token =>
             {
-                var heart = ReadHeart(snapshot, token, keepButton: true);
+                var heart = await ReadHeartAsync(snapshot, token, keepButton: true).ConfigureAwait(false);
                 if (heart is null)
                     return null;
                 try
@@ -60,7 +56,7 @@ internal static class NetEaseClientFavorite
                 for (var attempt = 0; attempt < 24; attempt++)
                 {
                     await Task.Delay(200, token).ConfigureAwait(false);
-                    if (ReadHeart(snapshot, token, keepButton: false) is not { } next || next.Liked != liked)
+                    if (await ReadHeartAsync(snapshot, token, keepButton: false).ConfigureAwait(false) is not { } next || next.Liked != liked)
                         continue;
                     if (next.IconLiked == liked && heart.IconLiked != liked)
                         return liked;
@@ -70,13 +66,7 @@ internal static class NetEaseClientFavorite
                         return liked;
                 }
                 return null;
-            }, token).ConfigureAwait(false);
-        }
-        finally
-        {
-            WriteGate.Release();
-        }
-    }
+            }, parent, TimeSpan.FromSeconds(7));
 
     private sealed record Heart(IAccessible? Button, bool IconLiked, LibraryState? Library)
     {
@@ -85,7 +75,7 @@ internal static class NetEaseClientFavorite
 
     private sealed record LibraryState(long SongId, string Playlist, long UpdatedAt, bool Liked);
 
-    private static Heart? ReadHeart(MediaSnapshot snapshot, CancellationToken token, bool keepButton)
+    private static async Task<Heart?> ReadHeartAsync(MediaSnapshot snapshot, CancellationToken token, bool keepButton)
     {
         if (!snapshot.IsConnected ||
             !MediaSourceKindPolicy.MatchesSourceId(snapshot.SourceId, MediaSourceKindPolicy.NetEaseIdFragments) ||
@@ -98,7 +88,8 @@ internal static class NetEaseClientFavorite
             if (host == 0 || NativeMethods.GetWindowThreadProcessId(host, out var pid) == 0)
                 return null;
             using var player = Process.GetProcessById(pid);
-            if (!player.ProcessName.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase))
+            if (!player.ProcessName.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase) ||
+                !PlayerWindowAccess.CanControl(pid) || !BackgroundPlayerWindow.Responsive(host, pid))
                 return null;
 
             foreach (var hwnd in Renderers(host, pid))
@@ -127,17 +118,18 @@ internal static class NetEaseClientFavorite
 
                         // The player footer is near the end of the document. Search from that end
                         // so a long playlist or settings page does not have to be traversed.
-                        var button = Descendants(document, 18, token, acquired).Take(420).FirstOrDefault(node =>
-                            Role(node) == ButtonRole && LikedIcon(Name(node).Split(' ', 2)[0]) is not null);
-                        if (button?.accParent is not IAccessible track)
-                            break;
+                        foreach (var button in Descendants(document, 18, token, acquired).Take(1200).Where(node =>
+                            Role(node) == ButtonRole && LikedIcon(Name(node).Split(' ', 2)[0]) is not null))
+                        {
+                        if (button.accParent is not IAccessible track)
+                            continue;
                         acquired.Add(track);
                         var textGroups = Children(track, acquired).TakeWhile(child => Role(child) != ButtonRole)
                             .Select(child => Descendants(child, 5, token, acquired).Where(node => Role(node) == TextRole)
                                 .Select(Name).Reverse().ToArray())
                             .Where(group => group.Any(value => !string.IsNullOrWhiteSpace(value))).ToArray();
                         if (!MatchesTrackLabels(textGroups, snapshot.Title, snapshot.Artist))
-                            break;
+                            continue;
 
                         var icon = Descendants(button, 3, token, acquired).FirstOrDefault(node => Role(node) == ImageRole);
                         var liked = icon is null ? null : LikedIcon(Name(icon));
@@ -153,6 +145,7 @@ internal static class NetEaseClientFavorite
                             preserved = result.Button;
                             return result;
                         }
+                        }
                         break;
                     }
                     finally
@@ -160,7 +153,7 @@ internal static class NetEaseClientFavorite
                         ReleaseAccessibles(acquired, preserved);
                         if (needsColdStartRetry)
                         {
-                            Task.Delay(350, token).GetAwaiter().GetResult();
+                            await Task.Delay(350, token).ConfigureAwait(false);
                         }
                     }
                 }
@@ -187,7 +180,7 @@ internal static class NetEaseClientFavorite
                 "Netease", "CloudMusic");
             var database = Path.Combine(directory, "Library", "webdb.dat");
             var songId = ResolveSongId(Path.Combine(directory, "webdata", "file"), snapshot);
-            if (songId is null || !File.Exists(database))
+            if (songId is null || !File.Exists(database) || !PlayerLocalFile.SafeDatabase(database))
                 return null;
             var opened = sqlite3_open_v2(database, out var connection, 1 /* SQLITE_OPEN_READONLY */, 0);
             try
@@ -225,7 +218,7 @@ internal static class NetEaseClientFavorite
                           AND json_extract(latest,'$.updateTime') >= json_extract(detail,'$.updateTime')
                           AND NOT EXISTS (SELECT id FROM currentIds WHERE id<>'{{songId}}' EXCEPT SELECT id FROM detailedIds)
                           AND NOT EXISTS (SELECT id FROM detailedIds WHERE id<>'{{songId}}' EXCEPT SELECT id FROM currentIds)
-                        THEN 0 ELSE -1 END, json_extract(latest,'$.id'), json_extract(latest,'$.updateTime') FROM lists
+                        THEN 0 ELSE -1 END, substr(json_extract(latest,'$.id'),1,64), substr(json_extract(latest,'$.updateTime'),1,64) FROM lists
                     """;
                 LibraryState? result = null;
                 int ReadResult(nint context, int count, nint values, nint names)
@@ -271,7 +264,7 @@ internal static class NetEaseClientFavorite
                 var path = Path.Combine(directory, file);
                 if (!File.Exists(path))
                     continue;
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var stream = PlayerLocalFile.Open(path);
                 using var json = JsonDocument.Parse(stream);
                 var playlist = file == "playingList";
                 if (json.RootElement.ValueKind != JsonValueKind.Object ||
@@ -291,7 +284,7 @@ internal static class NetEaseClientFavorite
                             ? origin : local;
                     }
                     if (!song.TryGetProperty("name", out var title) || title.ValueKind != JsonValueKind.String ||
-                        !string.Equals(title.GetString()?.Trim(), snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase))
+                        !Players.NetEaseTrackMetadataReader.TitlesDescribeTheSameTrack(snapshot.Title, title.GetString()))
                         continue;
                     string names = song.TryGetProperty("artists", out var artists) && artists.ValueKind == JsonValueKind.Array
                         ? string.Join(',', artists.EnumerateArray().Select(artist =>

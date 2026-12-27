@@ -1,17 +1,10 @@
 using Windows.Media.Control;
-using static WindowsMediaController.MediaManager;
 
 namespace AFMediaBar.Classes.Services;
 
 /// <summary>
-/// 统一判定第三方媒体会话是否仍可读取，并提供不依赖 <c>ControlSession</c> 的稳定来源标识。
-/// 第三方库在会话关闭时先从 <c>CurrentMediaSessions</c> 移除该会话，再把 <c>ControlSession</c> 置空；
-/// 而目录发布的稳定数组只是引用拷贝，取消订阅会在 WinRT 事件线程发生，因此被拷贝出来的实例可能在读取前变成空引用。
-/// 所有消费者必须先用本类型判定可用性，并且只使用构造时冻结的 <see cref="MediaSession.Id"/> 作为会话与来源标识。
-/// Resolves whether a third-party media session is still readable and exposes a stable source identifier that does not
-/// depend on <c>ControlSession</c>. The library removes a session from <c>CurrentMediaSessions</c> and then clears its
-/// <c>ControlSession</c>, while the stable array is only a reference copy; a copied instance can therefore become a null
-/// reference before it is read. Every consumer must check liveness first and must use the immutable <c>Id</c> for identity.
+/// 读取会话前先确认它尚未关闭，来源标识在会话关闭后仍可读取。
+/// Check liveness before reading a native session. Its frozen source ID survives retirement.
 /// </summary>
 internal static class MediaSessionGuard
 {
@@ -36,6 +29,8 @@ internal static class MediaSessionGuard
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         return await ObserveUntilAsync(command, limit.Token).ConfigureAwait(false);
     }
+
+    internal static double Rate(double? rate) => rate is > 0 && double.IsFinite(rate.Value) ? rate.Value : 1;
 
     internal static double Duration(TimeSpan start, TimeSpan end) =>
         end <= start || end == TimeSpan.MaxValue || start == TimeSpan.MinValue ||

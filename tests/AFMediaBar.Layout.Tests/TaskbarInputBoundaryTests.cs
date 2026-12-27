@@ -91,7 +91,9 @@ public sealed class TaskbarInputBoundaryTests
         try
         {
             Apply(suspended: false, safe: true, verified: true, rim: true);
-            Assert.IsTrue(PtInRegion(region, 5, 20), "An active light gets its 10 DIP paint margin at 150%.");
+            Assert.IsFalse(PtInRegion(region, 5, 20), "An exterior halo must not acquire Explorer input.");
+            Assert.IsFalse(PtInRegion(region, 19, 20));
+            Assert.IsTrue(PtInRegion(region, 20, 20));
             Assert.IsFalse(PtInRegion(region, 4, 20));
             Apply(suspended: true, safe: true, verified: true, rim: true);
             Assert.IsFalse(PtInRegion(region, 40, 20), "An obsolete frame must leave the host empty.");

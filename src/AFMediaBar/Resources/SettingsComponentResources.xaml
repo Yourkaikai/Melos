@@ -305,7 +305,8 @@
                 <Setter TargetName="OptionTile" Property="Background" Value="{DynamicResource AfSettingsSelectionHoverBrush}" />
             </MultiTrigger>
             <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="OptionTile" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                            <Setter TargetName="OptionTile" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
                 <Setter TargetName="OptionTile" Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeHoverBrush}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
@@ -446,7 +447,7 @@
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
         <Setter Property="Padding" Value="10,9" />
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     </Style>
 
@@ -456,7 +457,7 @@
         <Setter Property="Template" Value="{StaticResource AfSettingsSegmentTemplate}" />
         <Setter Property="Margin" Value="1,0" />
         <Setter Property="FontSize" Value="12.5" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
         <Setter Property="Padding" Value="12,4" />
     </Style>
@@ -585,7 +586,7 @@
 
     <Style x:Key="AfSettingsBadgeBaseStyle" TargetType="{x:Type ContentControl}">
         <Setter Property="FontSize" Value="10.5" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="Margin" Value="8,0,0,0" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="Focusable" Value="False" />

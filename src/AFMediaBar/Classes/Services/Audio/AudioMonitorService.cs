@@ -15,11 +15,11 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
 {
     private const int FftSize = 512;
     private const int MelodyFftSize = 2048;
-    private const int SampleRingSize = 4096;
+    private int SampleRingSize => _sampleRing.Length;
     private const int InitialCaptureRetryMilliseconds = 100;
     private const int SecondCaptureRetryMilliseconds = 500;
     private const int ThirdCaptureRetryMilliseconds = 1_000;
-    private const int MaximumCaptureRetryMilliseconds = 60_000;
+    private const int MaximumCaptureRetryMilliseconds = 10_000;
     private const int CaptureIdleMilliseconds = 3_000;
     // audioclient.h / audiosessiontypes.h / mmreg.h：WASAPI 回环、隐藏会话标志、静音包和 WAVE 格式常量。
     // audioclient.h / audiosessiontypes.h / mmreg.h: WASAPI loopback, hidden-session flags, silent-buffer, and WAVE constants.
@@ -52,7 +52,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     private static readonly Guid FloatSubFormat =
         new("00000003-0000-0010-8000-00AA00389B71");
 
-    private readonly float[] _sampleRing = new float[SampleRingSize];
+    private float[] _sampleRing = new float[4096];
     // A single short FFT window. Keep the original mono samples for the light and melody meters.
     private float[] _spectrumChannels = [];
     private readonly double[] _fftReal = new double[FftSize];
@@ -152,7 +152,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
             DrainCapturePackets();
             CheckSilentLoopback();
             frame.Available = true;
-            int minimum = slot == AudioCapturePump.Melody ? MelodyWindow(_sampleRate) :
+            int minimum = slot == AudioCapturePump.Melody ? MelodyWindow(_sampleRate) * SpectrumStride(_sampleRate) :
                 slot == AudioCapturePump.Kinetic || slot <= SpectrumComponentSettings.MaximumBandCount
                     ? FftSize * SpectrumStride(_sampleRate) : FftSize;
             if (_isStreamSilent || _sampleCount < minimum || Environment.TickCount64 - _lastPacketTick > 180)
@@ -477,6 +477,11 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         try
         {
             WatchDefaultRenderDevice();
+            if (_captureFailureCount != 0)
+            {
+                UnregisterEndpointNotificationClient();
+                ReleaseComObject(ref _deviceEnumerator);
+            }
             if (_deviceEnumerator is null)
             {
                 _deviceEnumerator = (IMMDeviceEnumerator)Activator.CreateInstance(
@@ -618,6 +623,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     private void ReleaseCaptureAndScheduleRetry()
     {
         ReleaseCapture();
+        // Keep a live notification sink during backoff. Retire stale COM state before the next attempt.
         if (_captureFailureCount == 0) _lastPacketTick = Environment.TickCount64;
         _captureFailureCount = Math.Min(_captureFailureCount + 1, 9);
         _nextCaptureAttemptTick = Environment.TickCount64 + RetryDelay(_captureFailureCount);
@@ -637,6 +643,8 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     {
         var format = Marshal.PtrToStructure<WaveFormatEx>(formatPointer);
         _sampleRate = checked((int)format.SamplesPerSecond);
+        int capacity = 4096 * SpectrumStride(_sampleRate);
+        if (_sampleRing.Length != capacity) _sampleRing = new float[capacity];
         _channelCount = format.Channels;
         _blockAlign = format.BlockAlign;
         _bitsPerSample = format.BitsPerSample;
@@ -699,7 +707,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
                         for (var frame = 0; frame < zerosToPush; frame++)
                         {
                             if (_spectrumChannels.Length != 0)
-                                _spectrumChannels.AsSpan(_sampleWriteIndex % FftSize * _channelCount, _channelCount).Clear();
+                                _spectrumChannels.AsSpan(_sampleWriteIndex * _channelCount % _spectrumChannels.Length, _channelCount).Clear();
                             PushSample(0);
                         }
 
@@ -856,8 +864,9 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         var hasAudibleSample = false;
         // GetBuffer owns this memory until the enclosing finally releases the packet.
         var packet = new ReadOnlySpan<byte>((void*)data, checked(frameCount * _blockAlign));
-        if (_channelCount > 1 && _spectrumChannels.Length != FftSize * _channelCount)
-            _spectrumChannels = new float[FftSize * _channelCount];
+        int channelFrames = FftSize * SpectrumStride(_sampleRate);
+        if (_channelCount > 1 && _spectrumChannels.Length != channelFrames * _channelCount)
+            _spectrumChannels = new float[channelFrames * _channelCount];
         if (_formatTag == WaveFormatIeeeFloat && _blockAlign == _channelCount * sizeof(float))
         {
             var floatSamples = MemoryMarshal.Cast<byte, float>(packet);
@@ -876,7 +885,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         for (var frame = startFrame; frame < frameCount; frame++)
         {
             var frameOffset = frame * _blockAlign;
-            int channelStart = _sampleWriteIndex % FftSize * _channelCount;
+            int channelStart = _sampleWriteIndex % channelFrames * _channelCount;
             var sum = 0f;
             for (var channel = 0; channel < _channelCount; channel++)
             {
@@ -950,7 +959,9 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
 
         // A cancelling pair should read like the same pair in phase, also on 5.1 and 7.1 outputs.
         double pairScale = 2d / _channelCount;
-        double pairRms = Math.Sqrt(power[strongest] / FftSize) * pairScale;
+        int frames = _spectrumChannels.Length / _channelCount;
+        int stride = frames / FftSize;
+        double pairRms = Math.Sqrt(power[strongest] / frames) * pairScale;
         double limit = Math.Min(quiet, pairRms / 8);
         double rms = Math.Sqrt(monoPower / FftSize);
         if (!(rms < limit)) return;
@@ -958,14 +969,21 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         // Fade continuously at both ends. Align polarity once for the window, never rectify samples.
         double t = 1 - rms / limit;
         double weight = t * t * (3 - 2 * t);
-        int first = _sampleWriteIndex % FftSize;
+        int first = _sampleWriteIndex % frames;
+        double ChannelAverage(int index)
+        {
+            double sum = 0;
+            for (int j = 0; j < stride; ++j)
+                sum += _spectrumChannels[(first + index * stride + j) % frames * _channelCount + strongest];
+            return sum / stride;
+        }
         double dot = 0;
         for (int i = 0; i < FftSize; i++)
-            dot += _fftReal[i] * _spectrumChannels[(first + i) % FftSize * _channelCount + strongest];
+            dot += _fftReal[i] * ChannelAverage(i);
         double scale = Math.CopySign(pairScale * weight, dot);
         for (int i = 0; i < FftSize; i++)
         {
-            double sample = _spectrumChannels[(first + i) % FftSize * _channelCount + strongest];
+            double sample = ChannelAverage(i);
             _fftReal[i] = _fftReal[i] * (1 - weight) + sample * scale * _fftWindow[i];
         }
     }
@@ -1054,7 +1072,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     private float[] ResolveBandEdges(int bandCount) =>
         _edgesByCount[bandCount] ??= SpectrumBandPolicy.CreateBandEdgesForCount(bandCount);
 
-    internal static int SpectrumStride(int sampleRate) => Math.Clamp(sampleRate / 44100, 1, SampleRingSize / FftSize);
+    internal static int SpectrumStride(int sampleRate) => Math.Clamp(sampleRate / 44100, 1, 8);
     internal static int MelodyWindow(int sampleRate) => sampleRate <= 12000 ? 512 : sampleRate <= 24000 ? 1024 : MelodyFftSize;
 
     private void ComputeMelodyFftBands(Span<float> bands)
@@ -1072,12 +1090,18 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         if (!_melodyFftReady)
         {
             int length = MelodyWindow(_sampleRate);
-            int start = (_sampleWriteIndex - length + SampleRingSize) % SampleRingSize;
+            int stride = SpectrumStride(_sampleRate);
+            int start = (_sampleWriteIndex - length * stride + SampleRingSize) % SampleRingSize;
             double sampleEnergySum = 0;
             for (int index = 0; index < MelodyFftSize; index++)
             {
-                float rawSample = index < length ? _sampleRing[(start + index) % SampleRingSize] : 0;
-                if (!float.IsFinite(rawSample)) rawSample = 0;
+                float rawSample = 0;
+                if (index < length)
+                {
+                    for (int offset = 0; offset < stride; ++offset)
+                        rawSample += FiniteSample(_sampleRing[(start + index * stride + offset) % SampleRingSize]);
+                    rawSample /= stride;
+                }
                 sampleEnergySum += rawSample * rawSample;
                 _melodyFftReal[index] = index < length ? rawSample * _melodyFftWindow[index * (MelodyFftSize / length)] : 0;
                 _melodyFftImaginary[index] = 0;
@@ -1089,7 +1113,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
             if (_melodyFrameRms >= 0.00012)
             {
                 TransformFftWithPlan(_melodyFftReal, _melodyFftImaginary, MelodyFftPlan);
-                double binWidth = _sampleRate / (double)MelodyFftSize;
+                double binWidth = _sampleRate / (double)(stride * MelodyFftSize);
                 int nyquistBin = MelodyFftSize / 2 - 1;
                 double scale = 2.0 / length;
                 float computedPeak = 0f;
@@ -1417,7 +1441,11 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
             return 0;
         }
 
-        public int OnDeviceAdded(string pwstrDeviceId) => 0;
+        public int OnDeviceAdded(string pwstrDeviceId)
+        {
+            owner.NotifyMultimediaEndpointChanged();
+            return 0;
+        }
 
         public int OnDeviceRemoved(string deviceId)
         {

@@ -126,4 +126,13 @@ public sealed class KuwoShareLyricsTests
             return Task.FromResult(factory());
         }
     }
+
+    [TestMethod]
+    public void Bug1252_OutOfOrderRowsAndPreviewDuration()
+    {
+        var bytes = Encoding.UTF8.GetBytes(Fixture().Replace("1.250", "21.250"));
+        var result = KuwoShareLyrics.Parse(bytes, Recording with { Duration = 30 }, "228908");
+        Assert.AreEqual("second test line", result?.Document.Lines[0].Text);
+        Assert.AreEqual("first test line", result?.Document.Lines[1].Text);
+    }
 }

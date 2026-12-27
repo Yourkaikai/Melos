@@ -2,6 +2,7 @@ using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Resources;
 
 namespace AFMediaBar.Classes.Services;
@@ -19,6 +20,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     private DateTimeOffset _lastRead;
     private DateTimeOffset _lastMovement;
     private DateTimeOffset _intentExpires;
+    private long _nextPollAt;
     private bool? _intent;
     private bool? _playing;
     private volatile int _recordingVersion;
@@ -32,7 +34,14 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     public string PruneParticipantName => "soda-source";
     public event Action<IMediaSourceProvider, MediaSnapshot?>? SnapshotChanged;
 
-    public SodaMusicMediaProvider() : this(SodaClientControls.Read, SodaClientControls.Invoke) => _access = SodaClientControls.SharedAccess;
+    private readonly LyricsService? _lyrics;
+    private MediaSnapshotBuilder? _enrichment;
+
+    public SodaMusicMediaProvider(LyricsService? lyrics = null) : this(SodaClientControls.Read, SodaClientControls.Invoke)
+    {
+        _lyrics = lyrics;
+        _access = SodaClientControls.SharedAccess;
+    }
 
     internal SodaMusicMediaProvider(Func<CancellationToken, SodaClientReading?> read,
         Func<MediaTransportCommand, MediaSnapshot, CancellationToken, Func<bool>, bool> invoke)
@@ -68,7 +77,14 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     public void ForceRefreshNow()
     {
         if (_disposed || _native || _pruneLevel >= MemoryPruneLevel.DisplayOff) return;
-        _timer.Interval = TimeSpan.FromMilliseconds(100);
+        if (!MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter))
+        {
+            _generation++;
+            _timer.Stop();
+            Clear();
+            return;
+        }
+        _timer.Interval = TimeSpan.FromMilliseconds(Math.Max(100, _nextPollAt - Environment.TickCount64));
         _timer.Start();
     }
 
@@ -77,6 +93,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         _pruneLevel = level;
         if (level >= MemoryPruneLevel.DisplayOff)
         {
+            StopEnrichment();
             _generation++;
             _timer.Stop();
         }
@@ -85,13 +102,26 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
 
     private async void OnTick(object? sender, EventArgs e)
     {
-        if (_disposed || _native || _pruneLevel >= MemoryPruneLevel.DisplayOff || !_access.Wait(0)) return;
+        if (_disposed || _native || _pruneLevel >= MemoryPruneLevel.DisplayOff) return;
+        if (!MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter))
+        {
+            ForceRefreshNow();
+            return;
+        }
+        var started = Environment.TickCount64;
+        if (started < _nextPollAt) { ForceRefreshNow(); return; }
+        if (!_access.Wait(0)) return;
         int generation = _generation;
         try
         {
             if (!await RunExclusiveAsync(PollAsync, _lifetime.Token, () =>
             {
-                if (generation == _generation) ForceRefreshNow();
+                if (generation != _generation || _disposed) return;
+                // Space stalled probe starts by at least one slow polling interval,
+                // even if the worker returns just after the deadline. After a long
+                // stall, give the renderer another normal interval to recover.
+                _nextPollAt = Math.Max(started + 3500, Environment.TickCount64 + 500);
+                ForceRefreshNow();
             }) && !_disposed && generation == _generation)
             {
                 Clear();
@@ -121,7 +151,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
             }
             // The client replaces its accessible document when a song changes. Keep the selected
             // source during that brief gap. Every command still checks the live player's title.
-            else if (!allowed || now - _lastRead > TimeSpan.FromSeconds(2)) Clear();
+            else if (!allowed || now < _lastRead || now - _lastRead > TimeSpan.FromSeconds(2)) Clear();
             _timer.Interval = TimeSpan.FromMilliseconds(_current is null ? 3500 : _pruneLevel == MemoryPruneLevel.Idle ? 1700 : 500);
             return true;
         }
@@ -185,14 +215,14 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
                 _lastMovement = now;
                 _playing = true;
             }
-            else if (advance is not null && now - _lastMovement > TimeSpan.FromSeconds(1.7))
+            else if (advance is not null && (now < _lastMovement || now - _lastMovement > TimeSpan.FromSeconds(1.7)))
             {
                 _playing = false;
             }
         }
 
         if (read.IsPlaying is { } actual) _playing = actual;
-        if (now >= _intentExpires || read.IsPlaying.HasValue) _intent = null;
+        if (now >= _intentExpires || _intentExpires - now > TimeSpan.FromSeconds(1.7) || read.IsPlaying.HasValue) _intent = null;
         var playing = _intent ?? _playing;
         _previous = read;
         var snapshot = MediaSnapshot.Disconnected with
@@ -273,6 +303,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
             {
                 _intent = wanted;
                 _intentExpires = DateTimeOffset.UtcNow.AddSeconds(1.7);
+                if (wanted.Value) _nextPollAt = Environment.TickCount64 + 500;
             }
             ForceRefreshNow();
             return true;
@@ -282,8 +313,46 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     public Task<bool> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds, Func<bool>? stillSelected = null,
         CancellationToken cancellationToken = default) => Task.FromResult(false);
 
+    internal MediaSnapshot EnrichSelected(MediaSnapshot track)
+    {
+        if (_lyrics is null || _disposed || _native || _pruneLevel >= MemoryPruneLevel.DisplayOff ||
+            _current is not { } current || !track.IsConnected || track.SourceId != PrimarySourceId ||
+            current.Title != track.Title || current.Artist != track.Artist)
+        {
+            StopEnrichment();
+            return track;
+        }
+        if (_enrichment is null)
+        {
+            _enrichment = new MediaSnapshotBuilder(_lyrics);
+            _enrichment.EnrichmentCompleted += OnLyricsReady;
+        }
+        return track with { Lyrics = _enrichment.GetLyrics(ProviderKey, PrimarySourceId, track.Title,
+            track.Artist, track.LyricsAlbum ?? "", track.Position, track.Duration, waitingForTrack: false) ?? track.Lyrics };
+    }
+
+    private void OnLyricsReady()
+    {
+        if (_timer.Dispatcher.HasShutdownStarted) return;
+        var builder = _enrichment;
+        _timer.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (builder != null && ReferenceEquals(builder, _enrichment) && _current is { } current)
+                SnapshotChanged?.Invoke(this, current);
+        }));
+    }
+
+    private void StopEnrichment()
+    {
+        if (_enrichment is not { } builder) return;
+        _enrichment = null;
+        builder.EnrichmentCompleted -= OnLyricsReady;
+        builder.DisposeStandaloneLyrics();
+    }
+
     private void Clear()
     {
+        StopEnrichment();
         _previous = null;
         _intent = null;
         _playing = null;
@@ -297,6 +366,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     {
         if (_disposed) return;
         _disposed = true;
+        StopEnrichment();
         _timer.Stop();
         _timer.Tick -= OnTick;
         _lifetime.Cancel();

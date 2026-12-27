@@ -28,25 +28,110 @@ internal static partial class KugouClientControls
         return title.Length > 0;
     }
 
-    // For native title-only metadata, read a clock without making this window a control target.
-    private static KugouClientState? ReadCaptionLyricsClock(MediaSnapshot track, bool uniqueNativeSession,
-        CancellationToken token)
+    // The full-screen player can have a clock beside transport buttons but no exposed slider.
+    // Only the passive reader may use this layout. Never turn it into a seek or repeat target.
+    private static bool IsClockPanel(IAccessible[] children)
     {
-        if (!CanRecoverCaptionArtist(track, uniqueNativeSession)) return null;
+        bool toggle = false, transport = false, clock = false;
+        foreach (var child in children)
+        {
+            switch (Role(child))
+            {
+                case ButtonRole:
+                    var name = Name(child);
+                    toggle |= name is "播放" or "暂停";
+                    transport |= name is "上一首" or "下一首" or "收起歌曲详情页";
+                    break;
+                case TextRole:
+                    clock |= TryReadClock(Name(child), out _, out _);
+                    break;
+            }
+        }
+        return toggle && transport && clock;
+    }
+
+    internal static bool TryReadCaptionPanel(IAccessible root, CancellationToken token,
+        ICollection<IAccessible> acquired, out double position, out double duration, out bool conflict)
+    {
+        double pos = 0, length = 0;
+        bool ambiguous = false;
+        bool Accept(IAccessible node, IAccessible[] children)
+        {
+            if (!children.Any(IsProgressSlider) && !IsClockPanel(children)) return false;
+            // A slider without a clock can be a sibling of the full-screen controls.
+            // A conflicting clock is different: stop immediately and reject the read.
+            return TryReadUniqueClock(node, token, acquired, out pos, out length, out ambiguous) || ambiguous;
+        }
+        var panel = FindFooterCore(root, FooterSearchDepth, true, token, acquired, Accept) ??
+                    FindFooterCore(root, FooterSearchDepth, false, token, acquired, Accept);
+        (position, duration, conflict) = (pos, length, ambiguous);
+        return panel is not null && !conflict;
+    }
+
+    private static KugouClientState? ReadCaptionLyricsClock(MediaSnapshot track, bool uniqueNativeSession,
+        CancellationToken token, KugouClientState? previous)
+    {
+        if (!CanReadCaptionClock(track, uniqueNativeSession)) return null;
         var (window, pid) = FindWindow(null, requireSingle: true);
         if (window == 0) return null;
+        var first = CaptionArtist(track, ReadCaption(window));
+        if (first is null) return null;
+
+        bool conflict = false, hasClock = false;
+        double position = 0, duration = 0;
         var acquired = new List<IAccessible>();
         try
         {
-            var first = CaptionArtist(track.Title, ReadCaption(window));
-            if (first is null || OpenAccessibility(window, acquired) is not { } root ||
-                FindFooter(root, FooterSearchDepth, token, acquired) is not { } footer ||
-                !TryReadUniqueClock(footer, token, acquired, out var position, out var duration) ||
-                !BackgroundPlayerWindow.Owns(window, pid)) return null;
-            return ConfirmCaptionClock(track, first, ReadCaption(window), position, duration, DateTimeOffset.UtcNow);
+            if (BackgroundPlayerWindow.Responsive(window, pid) && OpenAccessibility(window, acquired) is { } root)
+                hasClock = TryReadCaptionPanel(root, token, acquired, out position, out duration, out conflict);
         }
-        catch (Exception error) when (IsAccessibilityFailure(error)) { return null; }
+        catch (Exception error) when (IsAccessibilityFailure(error)) { /* Tray windows may drop MSAA. */ }
         finally { ReleaseAll(acquired); }
+
+        token.ThrowIfCancellationRequested();
+        if (conflict || !BackgroundPlayerWindow.Owns(window, pid)) return null;
+        var caption = ReadCaption(window);
+        var now = DateTimeOffset.UtcNow;
+        if (!hasClock)
+            return ConfirmHiddenClock(track, first, caption, now, previous, window, pid);
+        var state = ConfirmCaptionClock(track, first, caption, position, duration, now);
+        return state is null ? null : state with { ClockWindow = window, ClockProcessId = pid };
+    }
+
+    internal static KugouClientState? ConfirmHiddenClock(MediaSnapshot track, string firstArtist,
+        string caption, DateTimeOffset now, KugouClientState? previous, nint window, int pid)
+    {
+        if (track.IsPlaybackChanging || track.KugouSession is null || !IsPlayable(track) ||
+            firstArtist != CaptionArtist(track, caption) || window == 0 || pid <= 0) return null;
+
+        // Windows can supply real elapsed time without an end time. Keep its timestamp
+        // and allow lyrics to use the verified caption without inventing a track length.
+        if (track.Position > 0 || !MediaPlaybackClaimPolicy.IsUnsetTimelineTimestamp(track.TimelineUpdatedAt))
+        {
+            if (!double.IsFinite(track.Position) || track.Position < 0 ||
+                !double.IsFinite(track.Duration) || track.Duration < 0 ||
+                (track.Duration > 0 ? track.Position > track.Duration : track.Position == 0) ||
+                track.TimelineUpdatedAt > now || !MediaPlaybackClaimPolicy.IsTimelineFresh(track.TimelineUpdatedAt, now))
+                return null;
+            return new KugouClientState(track.Position, track.Duration, track.TimelineUpdatedAt,
+                MediaRepeatMode.Unavailable, CaptionLyricsArtist: firstArtist);
+        }
+
+        // No SMTC clock. The song-scoped cancellation token guards this sample across
+        // track changes. No re-stamping: the display projects from the original anchor.
+        if (previous is not { Duration: > 0, Position: >= 0, UsesPercentFallback: false } ||
+            previous.ClockWindow != window || previous.ClockProcessId != pid ||
+            previous.UpdatedAt == default || previous.UpdatedAt > now ||
+            (track.Duration > 0 && Math.Abs(track.Duration - previous.Duration) >= 1.5) ||
+            (previous.CaptionLyricsArtist ?? track.Artist) != firstArtist) return null;
+        var elapsed = track.IsPlaying ? (now - previous.UpdatedAt).TotalSeconds : 0;
+        var rate = track.PlaybackRate > 0 && double.IsFinite(track.PlaybackRate) ? track.PlaybackRate : 1;
+        if (previous.Position + elapsed * rate >= previous.Duration) return null;
+        return previous with
+        {
+            CaptionLyricsArtist = firstArtist, CaptionVerifiedAt = now,
+            RepeatMode = MediaRepeatMode.Unavailable, CanSeek = false
+        };
     }
 
     // The native session can fill an empty artist field with the client name.
@@ -54,23 +139,27 @@ internal static partial class KugouClientControls
     internal static bool IsMissingLyricsArtist(string? artist) =>
         artist?.Trim() is null or "" or "酷狗音乐" or "酷狗概念版";
 
-    internal static bool CanRecoverCaptionArtist(MediaSnapshot track, bool uniqueNativeSession) =>
-        uniqueNativeSession && track.KugouSession is not null && !track.IsPlaybackChanging &&
-        IsMissingLyricsArtist(track.Artist) && IsPlayable(track);
+    private static bool CanReadCaptionClock(MediaSnapshot track, bool uniqueNativeSession) =>
+        uniqueNativeSession && track.KugouSession is not null && !track.IsPlaybackChanging && IsPlayable(track);
 
-    private static string? CaptionArtist(string title, string caption)
+    internal static bool CanRecoverCaptionArtist(MediaSnapshot track, bool uniqueNativeSession) =>
+        CanReadCaptionClock(track, uniqueNativeSession) && IsMissingLyricsArtist(track.Artist);
+
+    private static string? CaptionArtist(MediaSnapshot track, string caption)
     {
         if (!TryReadCaptionTrack(caption, out var displayed, out var artist) ||
             IsMissingLyricsArtist(artist) || artist.Contains('…') || artist.Contains("...", StringComparison.Ordinal) ||
             displayed.Contains('…') || displayed.Contains("...", StringComparison.Ordinal)) return null;
         // The normal title matcher also accepts e.g. Studio vs Live. That is too weak here.
-        return NormalizeTrackText(displayed) == NormalizeTrackText(title) ? artist : null;
+        return NormalizeTrackText(displayed) == NormalizeTrackText(track.Title) &&
+            (IsMissingLyricsArtist(track.Artist) || NormalizeTrackText(artist) == NormalizeTrackText(track.Artist))
+            ? artist : null;
     }
 
     internal static KugouClientState? ConfirmCaptionClock(MediaSnapshot track, string firstArtist, string caption,
         double position, double duration, DateTimeOffset now)
     {
-        if (firstArtist != CaptionArtist(track.Title, caption) ||
+        if (firstArtist != CaptionArtist(track, caption) ||
             !double.IsFinite(duration) || duration <= 0 || !double.IsFinite(position) || position < 0 || position > duration ||
             track.Duration > 0 && Math.Abs(track.Duration - duration) >= 1.5) return null;
 

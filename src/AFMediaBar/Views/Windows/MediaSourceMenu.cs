@@ -27,7 +27,7 @@ internal static class MediaSourceMenu
         {
             var item = new MenuItem
             {
-                Header = option.DisplayName,
+                Header = new TextBlock { Text = option.DisplayName },
                 IsCheckable = true,
                 IsChecked = option.IsSelected,
                 Command = select,

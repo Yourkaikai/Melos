@@ -25,6 +25,7 @@ function load() {
     clientWidth: 1200, clientHeight: 720,
     querySelector(selector) { return elements[selector] ??= node(); },
     addEventListener(name, handler) { handlers[name] = handler; },
+    focus() { this.focused = true; },
     showModal() { this.open = true; },
     close() { this.open = false; }
   };
@@ -99,4 +100,17 @@ test('BUG-815 a short breath preserves the current line and local navigation', (
   assert.equal(elements['#photo-line'].textContent, '回家');
   key('ArrowLeft');
   assert.equal(elements['#photo-line'].textContent, '小路');
+});
+
+test('BUG-950 photo keeps joined script shaping and releases its view on suspension', () => {
+  const { open, key, elements, photo, returns } = load();
+  open(3, [{ start: 2, end: 7, text: 'سلام', translation: '问候' }]);
+  key('Tab');
+  assert.equal(elements['#photo-line'].dataset.script, 'native');
+  photo.close();
+  photo.close();
+  assert.equal(photo.active, false);
+  assert.equal(elements['#photo-line'].textContent, '');
+  assert.equal(elements['#photo-translation'].textContent, '');
+  assert.equal(returns(), 1);
 });

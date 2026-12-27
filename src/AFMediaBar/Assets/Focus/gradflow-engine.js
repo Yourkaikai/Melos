@@ -1492,12 +1492,13 @@
     updateMusic(Math.min(dt, .08), music, reduced, paused);
     if (!ensureGL() || lost) return null;
 
-    const targetProg = requestProgram(state.type);
+    let targetProg = requestProgram(state.type);
     const needMorph = state.mix < 0.999 && state.prevType !== state.type;
     const prevProg = needMorph ? requestProgram(state.prevType) : null;
 
     if (!targetProg) {
       if (programs.get(state.type)?.status !== 'compiling') {
+        if (targetCfg) current = targetCfg;
         transitionStart = 0;
         state.mix = 1;
         state.prevType = state.type;
@@ -1577,6 +1578,18 @@
         hasFrame = true;
         return canvas;
       }
+      if (!morphProg && programs.get('morph')?.status === 'compiling') {
+        transitionStart = performance.now();
+        state.mix = 0;
+        targetProg = null;
+      } else {
+        // A failed shader or framebuffer cannot recover on the following frame.
+        transitionStart = 0;
+        state.mix = 1;
+        state.prevType = state.type;
+        if (targetCfg) current = targetCfg;
+        releaseFBOs();
+      }
     }
 
     const activeProg = targetProg || prevProg;
@@ -1649,6 +1662,7 @@
     },
     deactivate() {
       stopReadyWatch();
+      current = null;
       hasFrame = false;
       state.music.fill(0);
       state.travel = 0;

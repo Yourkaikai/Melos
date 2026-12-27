@@ -49,7 +49,7 @@ public static class TaskbarHostMessagePolicy
         className is "TrayDummySearchControl" or "DynamicContent2";
 
     internal static bool IsLayoutChildClass(string className) => IsClassicSearchOrWeather(className) || className is
-        "Start" or "TrayNotifyWnd" or "ReBarWindow32" or "MSTaskSwWClass" or "MSTaskListWClass" or
+        "Start" or "TrayNotifyWnd" or "WorkerW" or "ClockButton" or "ReBarWindow32" or "MSTaskSwWClass" or "MSTaskListWClass" or
         "TrayButton" or "Button" or "ToolbarWindow32" or "Windows.UI.Composition.DesktopWindowContentBridge";
 
     /// <summary>系统设置变更广播消息（含任务栏对齐与工作区变更）。/ System settings change broadcast (includes taskbar alignment and work-area updates).</summary>

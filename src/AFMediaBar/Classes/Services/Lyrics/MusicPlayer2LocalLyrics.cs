@@ -18,7 +18,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
     private const int MaxTextBytes = 512 * 1024;
     private static readonly Encoding StrictUnicode = new UnicodeEncoding(false, false, true);
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
-    private static readonly Encoding? StrictGbk = CodePagesEncodingProvider.Instance.GetEncoding(936,
+    private static readonly Encoding? StrictGbk = CodePagesEncodingProvider.Instance.GetEncoding(54936,
         EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
 
     internal async Task<LyricsResult?> FindAsync(LyricsRequest request, CancellationToken token)
@@ -116,10 +116,18 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
         return StrictUnicode.GetString(data);
     }
 
+    private sealed class SharedRecording(string path) : TagLib.File.IFileAbstraction
+    {
+        public string Name => path;
+        public Stream ReadStream => File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        public Stream WriteStream => throw new NotSupportedException();
+        public void CloseStream(Stream stream) => stream.Dispose();
+    }
+
     private static TagLib.File? OpenTags(string path)
     {
-        try { return TagLib.File.Create(path, TagLib.ReadStyle.None); }
-        catch (Exception ex) when (ex is TagLib.UnsupportedFormatException or TagLib.CorruptFileException)
+        try { return TagLib.File.Create(new SharedRecording(path), TagLib.ReadStyle.None); }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
         {
             // MusicPlayer2 can decode formats unavailable to TagLib. Only a matching local
             // filename may supply an adjacent LRC in that case, never a missing recording.
@@ -128,28 +136,33 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
         }
     }
 
+    internal static bool MatchesRecording(string path, MediaSnapshot track)
+    {
+        using var file = OpenTags(path);
+        if (string.IsNullOrWhiteSpace(file?.Tag.Title))
+            return MusicPlayer2ClientControls.MatchesPlaylistEntry(path, track.Title, track.Artist);
+        return Matches(file.Tag, path, new LyricsRequest(track.Title, track.Artist,
+            track.LyricsAlbum ?? "", track.Duration, null, SourceAppId: track.SourceId));
+    }
+
     private static bool Matches(TagLib.Tag? tag, string path, LyricsRequest request)
     {
         var title = string.IsNullOrWhiteSpace(tag?.Title) ? Path.GetFileNameWithoutExtension(path) : tag.Title;
         var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, tag?.FirstPerformer ?? "", request.SourceAppId, tag?.Album);
-        static bool Same(string? a, string? b) => string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
+        static bool Same(string? a, string? b) =>
+            string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(DecodeLyrics(a, TagLib.StringType.Latin1)?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
         if (!Same(normalized.Title, request.Title) && !Same(title, request.Title)) return false;
-        if (!string.IsNullOrWhiteSpace(request.Album) && !string.IsNullOrWhiteSpace(tag?.Album) && !Same(request.Album, tag.Album))
+        if (!string.IsNullOrWhiteSpace(request.Album) && !string.IsNullOrWhiteSpace(tag?.Album) && !Same(tag.Album, request.Album))
             return false;
         if (string.IsNullOrWhiteSpace(request.Artist) || string.IsNullOrWhiteSpace(normalized.Artist) ||
             Same(normalized.Artist, request.Artist) || Same(tag?.JoinedPerformers, request.Artist)) return true;
 
-        // TagLib# splits ID3v2.3 TPE1 on '/', retaining spaces. MusicPlayer2 can send the
-        // original text. Compare the ordered list, never accept a substring or a different duet.
-        if (tag?.Performers is not { Length: > 1 } performers) return false;
-        foreach (char separator in "/;,、，；")
-        {
-            if (!request.Artist.Contains(separator)) continue;
-            var published = request.Artist.Split(separator, StringSplitOptions.TrimEntries);
-            if (published.Length == performers.Length &&
-                published.SequenceEqual(performers.Select(p => p.Trim()), StringComparer.OrdinalIgnoreCase)) return true;
-        }
-        return false;
+        // TagLib may split performers into several values, or retain a single joined value.
+        if (tag?.Performers is not { Length: > 0 } performers) return false;
+        var separators = request.ArtistSeparators ?? ["/", ";", ",", "、", "&"];
+        return QQMusicDesktopCatalog.MatchArtists(ArtistSeparatorPolicy.Split(request.Artist, separators),
+            performers.SelectMany(name => ArtistSeparatorPolicy.Split(name, separators)).ToArray(), Same);
     }
 
     private static LyricsResult? ReadLyrics(TagLib.File? file, string path, LyricsRequest request, bool embeddedOnly = false)
@@ -177,9 +190,13 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
                 if (unitsPerSecond <= 0) continue;
                 var drafts = new List<LyricLineDraft>();
                 foreach (var part in frame.Text)
-                    if (part.Time >= 0 && !LyricPlaceholderPolicy.IsPlaceholder(part.Text))
-                        drafts.Add(new(part.Time / unitsPerSecond, null, part.Text));
-                var lines = LyricTimingPolicy.Resolve(drafts, request.DurationSeconds ?? 0);
+                {
+                    var value = DecodeLyrics(part.Text, frame.TextEncoding) ?? "";
+                    if (part.Time >= 0 && (value.Length == 0 || !LyricPlaceholderPolicy.IsPlaceholder(value)))
+                        drafts.Add(new(part.Time / unitsPerSecond, null, value));
+                }
+                var lines = LyricTimingPolicy.Resolve(drafts, request.DurationSeconds ?? 0).ToList();
+                if (request.FilterInfoLines) LyricsTextParser.FilterSharedLines(lines, request);
                 if (lines.Count > 0 && (request.DurationSeconds is not > 0 || lines[0].Start < request.DurationSeconds))
                     return Synchronized("LocalEmbedded", MergeBilingualRows(new(lines, LyricsSyncType.LineSynced, "SYLT")));
             }
@@ -222,8 +239,17 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
     private static IEnumerable<string?> EmbeddedText(TagLib.File file, TagLib.Id3v2.Tag? id3)
     {
         // MusicPlayer2 uses an iTunes freeform field in addition to the standard ©lyr atom.
+        string[] fields = ["LYRICS", "SYNCEDLYRICS", "UNSYNCEDLYRICS", "SYNCED LYRICS", "UNSYNCED LYRICS",
+            "LRC", "LYRICS-ENG", "LYRICS-CHI", "LYRICS-ZHO", "LYRICS-UND"];
         if (file.GetTag(TagLib.TagTypes.Apple) is TagLib.Mpeg4.AppleTag apple)
+        {
             yield return apple.GetDashBox("com.apple.iTunes", "Lyrics");
+            foreach (var field in fields) yield return apple.GetDashBox("com.apple.iTunes", field);
+        }
+        if (file.GetTag(TagLib.TagTypes.Ape) is TagLib.Ape.Tag ape)
+            foreach (var field in fields)
+                if (ape.GetItem(field) is { Type: TagLib.Ape.ItemType.Text } item)
+                    yield return item.ToString();
         var genericLyrics = file.Tag.Lyrics;
         if (id3 is not null)
         {
@@ -239,7 +265,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
         }
         yield return genericLyrics;
         if (file.GetTag(TagLib.TagTypes.Xiph) is TagLib.Ogg.XiphComment xiph)
-            foreach (string field in new[] { "LYRICS", "SYNCEDLYRICS", "UNSYNCEDLYRICS" })
+            foreach (string field in fields)
                 yield return xiph.GetFirstField(field);
         if (file.GetTag(TagLib.TagTypes.Asf) is TagLib.Asf.Tag asf)
             yield return asf.GetDescriptorStrings("LYRICS").FirstOrDefault();
@@ -262,8 +288,10 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
             run = c < 128 ? 0 : run + 1;
             suspect |= run >= 4;
         }
-        if (!suspect) return text;
         var bytes = Encoding.Latin1.GetBytes(text);
+        try { return StrictUtf8.GetString(bytes); }
+        catch (DecoderFallbackException) { }
+        if (!suspect && !text.Any(c => c is >= '\u0080' and <= '\u009f')) return text;
         try
         {
             var decoded = DecodeLocalBytes(bytes);
@@ -271,7 +299,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
             run = 0;
             foreach (char c in decoded)
             {
-                run = c is >= '\u3400' and <= '\u9fff' ? run + 1 : 0;
+                run = c is >= '\u3040' and <= '\u9fff' or >= '\uac00' and <= '\ud7a3' ? run + 1 : 0;
                 if (run >= 2) return decoded;
             }
         }
@@ -282,7 +310,35 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
     private static string? DecodeLocalBytes(byte[] bytes)
     {
         try { return StrictUtf8.GetString(bytes); }
-        catch (DecoderFallbackException) { return StrictGbk?.GetString(bytes); }
+        catch (DecoderFallbackException) { }
+
+        static string? Candidate(byte[] value, int page)
+        {
+            try
+            {
+                var enc = page == 54936 ? StrictGbk : CodePagesEncodingProvider.Instance.GetEncoding(page,
+                    EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+                return enc?.GetString(value);
+            }
+            catch (DecoderFallbackException) { return null; }
+        }
+
+        // Prefer GB18030 for ambiguous short texts. A run of kana, Hangul or common
+        // traditional characters is stronger evidence than successful decoding alone.
+        var chinese = Candidate(bytes, 54936);
+        var japanese = Candidate(bytes, 932);
+        if (japanese is not null && japanese.Count(c => c is >= '\u3041' and <= '\u30fa') >= 2)
+            return japanese;
+        const string common = "的一是我你他她在有和了不人天上边邊星地世界爱愛好中歌詞词这這们們时時月夜无無心风風如就想要到里裡还還對对來来何也去再见見未暂暫繁體臺灣";
+        int confidence = chinese?.Count(common.Contains) ?? 0;
+        var traditional = Candidate(bytes, 950);
+        if (traditional is not null && traditional.Count(common.Contains) > confidence)
+            return traditional;
+        if (confidence == 0 && Candidate(bytes, 949) is { } korean &&
+            korean.Count(c => c is >= '\uac00' and <= '\ud7a3') >= 2 &&
+            korean.Any(c => "안녕하세요사랑합니다우리의그너나이을는에아다가고지하로".Contains(c)))
+            return korean;
+        return chinese ?? Candidate(bytes, 1252);
     }
 
     private static LyricDocument? Parse(string? raw, LyricsRequest request, ref string? plain)
@@ -331,28 +387,53 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
     {
         static bool Chinese(string text) => text.Any(c => c is >= '\u3400' and <= '\u9fff') &&
             !text.Any(c => c is >= '\u3040' and <= '\u30ff' or >= '\uac00' and <= '\ud7af');
+        bool japaneseRows = doc.Lines.Any(line => line.Text.Any(c => c is >= '\u3040' and <= '\u30ff'));
         List<LyricLine>? merged = null;
         for (int i = 0; i < doc.Lines.Count; i++)
         {
             var row = doc.Lines[i];
-            if (i + 1 < doc.Lines.Count && doc.Lines[i + 1] is { } other && row.Start == other.Start &&
-                row.Translation is null && other.Translation is null && Chinese(row.Text) != Chinese(other.Text))
+            int end = i + 1;
+            while (end < doc.Lines.Count && row.Start == doc.Lines[end].Start) end++;
+            int count = end - i;
+            // Preserve file order: local authors put the original first, including for Chinese originals.
+            // Japanese/Korean followed by romanization and Chinese is also common.
+            if (count is 2 or 3 && row.Translation is null && !row.IsBackground &&
+                doc.Lines[i + 1] is { Translation: null, IsBackground: false } second &&
+                (count == 2 || doc.Lines[i + 2] is { Translation: null, IsBackground: false }))
             {
-                merged ??= doc.Lines.Take(i).ToList();
-                var (original, translation) = Chinese(row.Text) ? (other, row) : (row, other);
-                merged.Add(new LyricLine(original.Start, original.End, original.Text)
+                var third = count == 3 ? doc.Lines[i + 2] : null;
+                static bool Latin(string text) => text.Any(char.IsAsciiLetter) &&
+                    !text.Any(c => c is >= '\u3040' and <= '\u9fff' or >= '\uac00' and <= '\ud7af');
+                static bool Pinyin(string text) => text.Any(c => "āáǎàēéěèīíǐìōóǒòūúǔùüǖǘǚǜ".Contains(char.ToLowerInvariant(c)));
+                bool alternateOrder = third != null && Latin(second.Text) && (Chinese(third.Text) ||
+                    Chinese(row.Text) && Latin(third.Text) && (Pinyin(second.Text) || !Pinyin(third.Text)));
+                var translation = alternateOrder ? third! : second;
+                if (alternateOrder || Chinese(row.Text) != Chinese(translation.Text) || (Chinese(translation.Text) && (japaneseRows || third is not null)))
                 {
-                    Words = original.Words, HasExplicitEnd = original.HasExplicitEnd, Translation = translation.Text,
-                    Romanization = original.Romanization, IsBackground = original.IsBackground
-                });
-                i++;
+                    merged ??= doc.Lines.Take(i).ToList();
+                    merged.Add(new LyricLine(row.Start, row.End, row.Text)
+                    {
+                        Words = row.Words, HasExplicitEnd = row.HasExplicitEnd, Translation = translation.Text,
+                        Romanization = row.Romanization ?? (alternateOrder ? second : third)?.Text
+                    });
+                    i = end - 1;
+                    continue;
+                }
             }
-            else merged?.Add(row);
+            merged?.Add(row);
         }
         return merged is null ? doc : doc with { Lines = merged };
     }
 
-    private static string? ReadSidecar(string path)
+    internal static LyricsResult? ReadFolderEntry(string path, string raw, LyricsRequest request)
+    {
+        string? unused = null;
+        if (Parse(raw, request, ref unused) is not { } doc) return null;
+        var id = SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant()));
+        return new("LocalSidecar", doc) { TimingKey = "LocalSidecar:file:" + Convert.ToHexString(id) };
+    }
+
+    internal static string? ReadSidecar(string path)
     {
         try
         {
@@ -361,8 +442,12 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
             if (file.Length is <= 0 or > MaxTextBytes) return null;
             var bytes = new byte[(int)file.Length];
             file.ReadExactly(bytes);
-            if (bytes.AsSpan().StartsWith(Encoding.Unicode.Preamble)) return StrictUnicode.GetString(bytes);
-            if (bytes.AsSpan().StartsWith(Encoding.BigEndianUnicode.Preamble)) return Encoding.BigEndianUnicode.GetString(bytes);
+            // UTF-32LE shares its first two bytes with UTF-16LE.
+            if (bytes.AsSpan().StartsWith(Encoding.UTF32.Preamble)) return new UTF32Encoding(false, true, true).GetString(bytes, 4, bytes.Length - 4);
+            if (bytes.AsSpan().StartsWith(new byte[] { 0, 0, 0xFE, 0xFF })) return new UTF32Encoding(true, true, true).GetString(bytes, 4, bytes.Length - 4);
+            if (bytes.AsSpan().StartsWith(Encoding.Unicode.Preamble)) return StrictUnicode.GetString(bytes, 2, bytes.Length - 2);
+            if (bytes.AsSpan().StartsWith(Encoding.BigEndianUnicode.Preamble)) return new UnicodeEncoding(true, true, true).GetString(bytes, 2, bytes.Length - 2);
+            if (bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble)) return StrictUtf8.GetString(bytes, 3, bytes.Length - 3);
             return DecodeLocalBytes(bytes);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)

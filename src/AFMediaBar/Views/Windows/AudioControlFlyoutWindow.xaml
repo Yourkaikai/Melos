@@ -138,7 +138,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{DynamicResource Loc.Common.AudioControl}" FontSize="16"
                                Foreground="{DynamicResource AfSettingsPopupTextBrush}"
-                               FontWeight="SemiBold" VerticalAlignment="Center" />
+                               FontWeight="{DynamicResource AppTextStrongFontWeight}" VerticalAlignment="Center" />
                     <ui:Button Grid.Column="1"
                                Style="{StaticResource FlyoutRefreshButtonStyle}"
                                Command="{Binding RefreshCommand}"
@@ -151,7 +151,7 @@
 
                 <!-- 输出设备标签 -->
                 <TextBlock Grid.Row="1" Text="{DynamicResource Loc.Common.OutputDevice}" FontSize="12"
-                           FontWeight="Medium" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
+                           FontWeight="{DynamicResource AppTextMediumFontWeight}" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
                            Margin="0,0,0,6" />
 
                 <TextBlock Grid.Row="2"
@@ -208,9 +208,9 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="{DynamicResource Loc.Panel.AudioFlyout.SpatialAudio}"
-                                       FontWeight="Medium" FontSize="12.5" />
+                                       FontWeight="{DynamicResource AppTextMediumFontWeight}" FontSize="12.5" />
                             <TextBlock Text="{Binding SpatialAudioText}" FontSize="11.5" Margin="0,2,0,0"
-                                       Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
                         </StackPanel>
                         <ui:SymbolIcon Grid.Column="1" Symbol="Open24" FontSize="14" VerticalAlignment="Center"
                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
@@ -224,7 +224,7 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <TextBlock Text="{DynamicResource Loc.Panel.AudioFlyout.AppVolume}" FontSize="12"
-                               FontWeight="SemiBold" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
+                               FontWeight="{DynamicResource AppTextStrongFontWeight}" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
                                Margin="0,0,0,8" />
                     <ScrollViewer Grid.Row="1"
                                   MaxHeight="220"
@@ -255,7 +255,7 @@
                                                     <TextBlock Text="{Binding Initial}" HorizontalAlignment="Center"
                                                                VerticalAlignment="Center" FontSize="11"
                                                                Foreground="{DynamicResource AfSettingsPopupTextBrush}"
-                                                               FontWeight="SemiBold">
+                                                               FontWeight="{DynamicResource AppTextStrongFontWeight}">
                                                         <TextBlock.Style>
                                                             <Style TargetType="TextBlock">
                                                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -281,7 +281,7 @@
                                                         <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsCurrentMedia}" Value="True">
-                                                                <Setter Property="FontWeight" Value="Medium" />
+                                                                <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
@@ -305,7 +305,7 @@
                                                     PreviewMouseWheel="ApplicationVolumeSlider_OnPreviewMouseWheel"
                                                     VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="2" Text="{Binding VolumePercent, StringFormat={}{0}%}"
-                                                       FontSize="11.5" FontWeight="Medium"
+                                                       FontSize="11.5" FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                                        Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
                                                        HorizontalAlignment="Right" VerticalAlignment="Center" />
                                         </Grid>

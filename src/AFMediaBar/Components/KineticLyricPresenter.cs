@@ -276,9 +276,7 @@ public sealed class KineticLyricPresenter : Grid
 
         // Display text can be trimmed while the original line still supplies timing.
         // Generate UTF-16 offsets against the same string that BuildSlots will shape.
-        return CapsuleLyricCues.From(timing.Text == text
-            ? timing
-            : new LyricLine(timing.Start, timing.End, text) { Words = timing.Words });
+        return CapsuleLyricCues.ForDisplay(timing, text);
     }
 
     public void SetFocus(Color previewColor, double scale, double progress)
@@ -360,19 +358,22 @@ public sealed class KineticLyricPresenter : Grid
         return tokens;
     }
 
-    private static bool IsLatinWordElement(string grapheme, bool insideWord)
+    internal static bool IsLatinWordElement(string grapheme, bool insideWord)
     {
         char c = grapheme[0];
         if (c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9'))
             return true;
-        // Latin-1 / Latin Extended accented letters (e.g. é, ü, ñ)
-        if (c is >= '\u00C0' and <= '\u024F')
+        if (char.IsLetterOrDigit(grapheme, 0) && c is not (>= '\u2e80' and <= '\u9fff' or
+            >= '\uac00' and <= '\ud7af' or >= '\uf900' and <= '\ufaff') && char.ConvertToUtf32(grapheme, 0) < 0x20000)
             return true;
         // Keep apostrophes & hyphens glued inside English words ("What'd", "don't", "self-made")
         if (insideWord && c is '\'' or '\u2019' or '-')
             return true;
         return false;
     }
+
+    internal static double PrefixAdvance(Rect? bounds, double width, bool rtl) =>
+        bounds is { IsEmpty: false } box ? Math.Clamp(rtl ? -box.Left : box.Right, 0, width) : 0;
 
     private void BuildSlots(string text, StackPanel panel, List<TokenSlot> slots, out double totalWidth, out double chosenFontSize, out int visualCharCount)
     {
@@ -433,11 +434,14 @@ public sealed class KineticLyricPresenter : Grid
             startXs[i] = cursorX;
             if (_cues is not null)
             {
+                double priorEdge = cursorX;
                 foreach (int boundary in StringInfo.ParseCombiningCharacters(measureText))
                 {
                     if (boundary == 0) continue;
                     var prefix = ft.BuildHighlightGeometry(new Point(), 0, boundary);
-                    sourceEdges[sourceOffset + boundary] = cursorX + (rtl ? w - (prefix?.Bounds.Left ?? w) : prefix?.Bounds.Right ?? 0);
+                    double advance = PrefixAdvance(prefix?.Bounds, w, rtl);
+                    sourceEdges[sourceOffset + boundary] = Math.Max(priorEdge, cursorX + advance);
+                    priorEdge = sourceEdges[sourceOffset + boundary];
                 }
             }
             cursorX += w;

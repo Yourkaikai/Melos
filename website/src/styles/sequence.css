@@ -40,7 +40,7 @@
 .water-studio__inner {
   position: relative;
   isolation: isolate;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
   padding: clamp(50px, 6.4vw, 96px) clamp(32px, 5vw, 74px);
   border-radius: 28px;
   background: #112936;
@@ -312,7 +312,7 @@
 .site-footer {
   position: relative;
   isolation: isolate;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
   margin-top: -40px;
   border: none;
   background: #061523;
@@ -447,7 +447,7 @@
       interpolate-size: allow-keywords;
     }
     .melos-shell[data-motion=on] .hairline-details::details-content {
-      overflow: clip;
+      overflow: hidden; overflow: clip;
       block-size: 0;
       opacity: 0;
       transition: block-size .24s var(--ease-expo), opacity .19s, content-visibility .24s allow-discrete;

@@ -31,7 +31,8 @@ public sealed record NetEaseCookieCredentials(
 /// </summary>
 public static class NetEaseCookiePolicy
 {
-    private static readonly StringComparer KeyComparer = StringComparer.OrdinalIgnoreCase;
+    private static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase)
+        { "MUSIC_U", "__csrf", "netease_uid", "netease_nick", "netease_star_pid" };
 
     /// <summary>解析网易云 Cookie 字符串。/ Parses a NetEase cookie string.</summary>
     public static NetEaseCookieCredentials Parse(string? rawCookie)
@@ -41,31 +42,14 @@ public static class NetEaseCookiePolicy
             return new NetEaseCookieCredentials(string.Empty, string.Empty);
         }
 
-        var flattened = rawCookie.Replace("\r", string.Empty).Replace("\n", string.Empty).Trim();
-        var fields = new Dictionary<string, string>(KeyComparer);
-        foreach (var pair in flattened.Split(';'))
-        {
-            var sep = pair.IndexOf('=');
-            if (sep <= 0)
-            {
-                continue;
-            }
-
-            var key = pair[..sep].Trim();
-            var value = pair[(sep + 1)..].Trim();
-            if (key.Length > 0 && value.Length > 0)
-            {
-                fields[key] = value;
-            }
-        }
-
+        var fields = MusicCookieFields.Parse(rawCookie, Allowed);
         var musicU = fields.GetValueOrDefault("MUSIC_U") ?? string.Empty;
         var csrf = fields.GetValueOrDefault("__csrf") ?? string.Empty;
         var uid = NormalizeDigits(fields.GetValueOrDefault("netease_uid"));
         var nick = DecodeMetadata(fields.GetValueOrDefault("netease_nick"));
         var starPid = NormalizeDigits(fields.GetValueOrDefault("netease_star_pid"));
 
-        return new NetEaseCookieCredentials(flattened, musicU, csrf, uid, nick, starPid);
+        return new NetEaseCookieCredentials(BuildCookieString(musicU, csrf, uid, nick, starPid), musicU, csrf, uid, nick, starPid);
     }
 
     /// <summary>将扫码结果组装为可持久化存储的规范 Cookie 串。/ Builds a normalized cookie string for secure storage.</summary>
@@ -76,15 +60,15 @@ public static class NetEaseCookiePolicy
         string? nickName = null,
         string? starPlaylistId = null)
     {
-        if (string.IsNullOrWhiteSpace(musicU))
+        if (!MusicCookieFields.Valid(musicU))
         {
             return string.Empty;
         }
 
         var parts = new List<string>(5) { $"MUSIC_U={musicU.Trim()}" };
-        if (!string.IsNullOrWhiteSpace(csrf))
+        if (MusicCookieFields.Valid(csrf))
         {
-            parts.Add($"__csrf={csrf.Trim()}");
+            parts.Add($"__csrf={csrf!}");
         }
         var normUid = NormalizeDigits(uid);
         if (!string.IsNullOrEmpty(normUid))
@@ -111,7 +95,7 @@ public static class NetEaseCookiePolicy
             return string.Empty;
         }
 
-        var digits = value.Trim().TakeWhile(char.IsDigit).ToArray();
+        var digits = value.Trim().TakeWhile(char.IsAsciiDigit).ToArray();
         return digits.Length > 0 ? new string(digits) : string.Empty;
     }
 

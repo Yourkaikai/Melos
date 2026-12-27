@@ -20,6 +20,22 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class MusicQrDialogTests
 {
     [STATestMethod]
+    public void Bug957_LoadingRingStopsOnScanErrorAndClose()
+    {
+        var view = new MusicQrDialog(new ContentDialogHost(), MusicQrMethod.WeChat);
+        var ring = Descendants<Wpf.Ui.Controls.ProgressRing>((Border)view.Dialog.Content).Single();
+        Assert.IsTrue(ring.IsIndeterminate);
+        view.Display(QQMusicQrPhase.WaitingForScan);
+        Assert.IsFalse(ring.IsIndeterminate);
+        view.Display(QQMusicQrPhase.Error);
+        Assert.IsFalse(ring.IsIndeterminate);
+        view.Display(QQMusicQrPhase.Loading);
+        Assert.IsTrue(ring.IsIndeterminate);
+        view.Dialog.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+        Assert.IsFalse(ring.IsIndeterminate);
+    }
+
+    [STATestMethod]
     public void Bug177_ThreeLanguagesFitTheSmallWindowAndRefreshInPlace()
     {
         foreach (var method in Enum.GetValues<MusicQrMethod>())

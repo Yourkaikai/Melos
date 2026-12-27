@@ -35,6 +35,7 @@ public partial class TaskbarFullPanelWindow
         else if (IsVisible)
         {
             ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? _snapshot);
+            _ = RefreshAudioCoreAsync(force: true);
             UpdatePlaybackMotion();
         }
     }
@@ -42,6 +43,7 @@ public partial class TaskbarFullPanelWindow
     private void InitializePanelVisuals()
     {
         Loaded += Panel_VisualsLoaded;
+        PlayButton.IsVisibleChanged += Panel_VisibilityChanged;
         IsVisibleChanged += Panel_VisibilityChanged;
         PanelRoot.SizeChanged += Panel_SurfaceSizeChanged;
         MediaInfoSection.IsVisibleChanged += Panel_VisibilityChanged;
@@ -97,7 +99,7 @@ public partial class TaskbarFullPanelWindow
 
         PlayButton.ApplyTemplate();
         if (PlayButton.Template.FindName("PlaybackAura", PlayButton) is not UIElement aura) return;
-        bool breathe = playing && CantileverDockHost.IsVisible && motion.UseContinuousMotion;
+        bool breathe = playing && !_displaySuspended && PlayButton.IsVisible && CantileverDockHost.Opacity > 0 && motion.UseContinuousMotion;
         if (ReferenceEquals(aura, _playbackAura) && breathe == _auraBreathing && _activeAuraStrength == strength) return;
         _playbackAura?.BeginAnimation(OpacityProperty, null);
         _playbackAura = aura;
@@ -107,12 +109,16 @@ public partial class TaskbarFullPanelWindow
         aura.BeginAnimation(OpacityProperty, null);
         aura.Opacity = opacity;
         if (breathe)
-            aura.BeginAnimation(OpacityProperty, new DoubleAnimation(0.14, 0.14 + 0.18 * strength, TimeSpan.FromMilliseconds(3200))
+        {
+            var pulse = new DoubleAnimation(0.14, 0.14 + 0.18 * strength, TimeSpan.FromMilliseconds(3200))
             {
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            });
+            };
+            DisplayRefreshRatePolicy.ApplyDesiredFrameRate(pulse);
+            aura.BeginAnimation(OpacityProperty, pulse);
+        }
         else
             GlassControlMotion.Animate(aura, OpacityProperty, 0.10, TimeSpan.FromMilliseconds(260), IsVisible && motion.UseTransitions);
     }
@@ -155,6 +161,7 @@ public partial class TaskbarFullPanelWindow
         PanelScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         PanelTranslate.BeginAnimation(TranslateTransform.XProperty, null);
         PanelTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+        PlayButton.IsVisibleChanged -= Panel_VisibilityChanged;
         Loaded -= Panel_VisualsLoaded;
         IsVisibleChanged -= Panel_VisibilityChanged;
         PanelRoot.SizeChanged -= Panel_SurfaceSizeChanged;

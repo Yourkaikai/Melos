@@ -13,6 +13,7 @@ public sealed partial class QQMusicFavoriteService
     private long _clientOperation;
     private long _nextClientRead;
     private bool _clientReading;
+    private CancellationTokenSource? _clientRead;
     private bool _playlistReadPending;
 
     private void OnSpotifyAuthorizationChanged() => _dispatcher.BeginInvoke(() =>
@@ -164,8 +165,14 @@ public sealed partial class QQMusicFavoriteService
         lock (_gate)
         {
             if (_clientTrack is { } track && _state.Phase != QQMusicFavoritePhase.SpotifySetup && !_clientReading && !_state.IsBusy &&
-                Environment.TickCount64 >= _nextClientRead)
+                Environment.TickCount64 >= _nextClientRead && IsCurrentClientSelection())
+            {
+                // A hover while paused must not wake Soda's renderer just before Play.
+                // _clientTrack is the initial recording, so use the current play state.
+                if (SodaFavorite.Supports(track) &&
+                    (_mediaSessions.CurrentSnapshot?.IsPlaying != true || !IsCurrentClientSelection())) return;
                 StartClientFavoriteUnlocked(track, null);
+            }
         }
     }
 
@@ -174,8 +181,17 @@ public sealed partial class QQMusicFavoriteService
         var operation = ++_clientOperation;
         var expectedSpotifyTrack = _clientSpotifyTrack;
         var applyFavorite = _applyPlayerFavorite;
-        var token = _resolveCts!.Token;
+        var selectionToken = _resolveCts!.Token;
+        var token = selectionToken;
+        _clientRead?.Cancel();
+        _clientRead?.Dispose();
+        _clientRead = null;
         _clientReading = !target.HasValue;
+        if (_clientReading)
+        {
+            _clientRead = CancellationTokenSource.CreateLinkedTokenSource(token);
+            token = _clientRead.Token;
+        }
         if (target.HasValue)
             PublishUnlocked(_state with { IsBusy = true });
 
@@ -215,8 +231,7 @@ public sealed partial class QQMusicFavoriteService
                 if (token.IsCancellationRequested || operation != _clientOperation)
                     return;
                 _clientReading = false;
-                if ((applyFavorite == MusicPlayer2ClientControls.ApplyFavoriteAsync || NetEaseTransport.IsSource(track.SourceId)) &&
-                    (!SettingsManager.Current.QQMusicFavorite.Enabled || !IsCurrentClientSelection()))
+                if (!SettingsManager.Current.QQMusicFavorite.Enabled || !IsCurrentClientSelection())
                     return;
                 _clientSpotifyTrack = spotifyTrack;
                 _nextClientRead = Environment.TickCount64 + 5_000;
@@ -229,11 +244,11 @@ public sealed partial class QQMusicFavoriteService
                         $"{track.SourceName} \"{track.Title}\" target={target?.ToString() ?? "read"} observed={actual?.ToString() ?? "unknown"}");
                 if (state != _state)
                     PublishUnlocked(state);
-                if (verifyAfterRead) _ = VerifyNetEaseHeartAsync(operation, token);
+                if (verifyAfterRead) _ = VerifyNetEaseHeartAsync(operation, selectionToken);
                 if (_playlistReadPending)
                 {
                     _playlistReadPending = false;
-                    OnMusicPlayer2PlaylistChanged(token);
+                    OnMusicPlayer2PlaylistChanged(selectionToken);
                 }
             }
         });

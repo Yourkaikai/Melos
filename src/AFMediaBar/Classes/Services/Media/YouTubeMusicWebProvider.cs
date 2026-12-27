@@ -161,10 +161,10 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
     internal static MediaSnapshot EnrichPageLyrics(MediaSnapshotBuilder builder, YouTubeMusicPage page)
     {
         var snapshot = page.Track;
-        var metadata = TrackMetadataNormalizer.NormalizeForEnrichment(snapshot.Title, snapshot.Artist, snapshot.SourceId, null);
+        var metadata = TrackMetadataNormalizer.NormalizeForEnrichment(snapshot.Title, snapshot.Artist, snapshot.SourceId, page.Album);
         var lyrics = builder.GetLyrics(page.VideoId, snapshot.SourceId, metadata.Title, metadata.Artist,
             page.Album, snapshot.Position, snapshot.Duration, waitingForTrack: false);
-        return lyrics is null ? snapshot : snapshot with { Lyrics = lyrics };
+        return snapshot with { Lyrics = lyrics, LyricsAlbum = page.Album, NormalizeLyricsMetadata = true };
     }
 
     private ImageSource? GetOrRequestArtwork(YouTubeMusicPage page)
@@ -659,7 +659,9 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
 
     internal static MediaSnapshot? GetEgoDiscoveryTrack(IReadOnlyList<BrowserSmtcSnapshot> sessions)
     {
-        if (sessions is not [{ SourceId: "egolite", IsPlaying: true } active] ||
+        // Paused siblings must not disqualify the only active tab. Multiple
+        // active tabs still require an explicit identity, never pick one by order.
+        if (sessions.Where(s => s.IsPlaying).Take(2).ToArray() is not [{ SourceId: "egolite" } active] ||
             string.IsNullOrWhiteSpace(active.Title) || string.IsNullOrWhiteSpace(active.Artist))
             return null;
 
@@ -669,7 +671,7 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
             IsPlaying = true,
             Title = active.Title,
             Artist = active.Artist,
-            Duration = active.Duration
+            Duration = active.Duration, PlaybackRate = active.PlaybackRate
         };
     }
 
@@ -701,21 +703,21 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
             }
 
             // An Ego space can hide the tab title. Only inspect its own windows on a live, unambiguous music hint.
-            if (next is null && _catalog is not null && discover?.Contains("ego") == true &&
+            if (next is null && _catalog is not null && (discover?.Contains("ego") == true || discover?.Contains("egolite") == true) &&
                 GetEgoDiscoveryTrack(await _catalog.ReadBrowserSmtcSessionsAsync("ego", token)) is { } expected)
             {
-                next = await Task.Run(() => YouTubeMusicFavorite.FindPage(["ego"], expected, token), token);
+                next = await Task.Run(() => YouTubeMusicFavorite.FindPage(discover.Where(b => b is "ego" or "egolite").ToArray(), expected, token), token);
                 if (next is not { Track.IsPlaying: true }) next = null;
             }
 
             // Cross-check the same browser's live SMTC session only on stall, suppressed frozen sample, or null UIA read.
-            if (discover is null && previous is not null && _catalog is not null &&
-                (next is null ||
+            if (_catalog is not null && (next ?? previous) is { } activePage &&
+                (next is null || previous is null || !YouTubeMusicWebPollPolicy.IsSameRecording(previous, next) ||
                  YouTubeMusicWebPollPolicy.ShouldCheckBrowserClock(previous, next,
                      _suppressedStalledRawSignature, lastProgressBeforeRead, DateTimeOffset.UtcNow)) &&
-                YouTubeMusicFavorite.TryGetWebBrowserName(previous.Track.SourceId) is { } browserFamily)
+                YouTubeMusicFavorite.TryGetWebBrowserName(activePage.Track.SourceId) is { } browserFamily)
             {
-                browserSmtc = await _catalog.ReadBrowserSmtcSessionsAsync(browserFamily, token);
+                browserSmtc = await _catalog.ReadBrowserSmtcSessionsAsync(MediaSourceKindPolicy.GetBrowserFamily(browserFamily) ?? browserFamily, token);
             }
         }
         catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException
@@ -736,6 +738,18 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         IReadOnlyList<BrowserSmtcSnapshot>? browserSmtc,
         DateTimeOffset completedAt)
     {
+        if (completedAt < _lastClockProgressUtc) _lastClockProgressUtc = completedAt;
+        if (next is not null)
+        {
+            if (previous is { VideoId.Length: > 0 } && next.VideoId.Length == 0 &&
+                previous.Window == next.Window && previous.Track.SourceId == next.Track.SourceId &&
+                !RecordingAlbum.Conflicts(previous.Album, next.Album) &&
+                YouTubeMusicFavorite.MatchesTrack(next.Track, next.Artists, previous.Track))
+                next = next with { VideoId = previous.VideoId };
+            var match = browserSmtc?.FirstOrDefault(m => YouTubeMusicFavorite.MatchesSmtcTrack(next, m));
+            if (match is not null || YouTubeMusicWebPollPolicy.IsSameRecording(previous, next))
+                next = next with { Track = next.Track with { PlaybackRate = match?.PlaybackRate ?? previous!.Track.PlaybackRate } };
+        }
         if (next is null && _selected && previous is not null)
         {
             var nowTick = Environment.TickCount64;

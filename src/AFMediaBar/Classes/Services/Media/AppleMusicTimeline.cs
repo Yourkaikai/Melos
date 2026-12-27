@@ -22,7 +22,7 @@ internal sealed class AppleMusicTimeline
     {
         var raw = snapshot.Position;
         var at = snapshot.TimelineUpdatedAt;
-        if (!snapshot.IsPlaying || !string.Equals(snapshot.SourceId, SourceId, StringComparison.OrdinalIgnoreCase) ||
+        if (!snapshot.IsPlaying || !NativeMediaTransport.IsAppleMusic(snapshot.SourceId) ||
             snapshot.PlaybackRate != 1 || snapshot.Duration <= 0 || string.IsNullOrWhiteSpace(snapshot.Title) ||
             raw != Math.Truncate(raw) || at == default)
         {
@@ -31,7 +31,9 @@ internal sealed class AppleMusicTimeline
         }
 
         var track = (session, snapshot.Title, snapshot.Artist, album, trackNumber, snapshot.Duration);
-        var sameTrack = _track == track;
+        // A wall-clock correction makes the previous tick a future publication.
+        // A genuinely late packet still follows the ordinary old-event guard.
+        var sameTrack = _track == track && _updatedAt <= now;
         // A metadata or artwork refresh can repeat the exact same publication, even during a stall.
         if (sameTrack && at == _updatedAt && raw == _raw)
             return snapshot with { AppleMusicClock = _display };

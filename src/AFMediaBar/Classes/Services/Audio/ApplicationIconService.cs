@@ -128,6 +128,13 @@ public sealed class ApplicationIconService : IMemoryPrunable, IPanelIdleMemoryPr
     {
         try
         {
+            if (NormalizeIconPath(path) is null || new DriveInfo(path[..3]).DriveType == DriveType.Network)
+            {
+                return null;
+            }
+            path = Path.GetFullPath(path);
+            for (string? part = path; part != null; part = Path.GetDirectoryName(part))
+                if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0) return null;
             if (!File.Exists(path))
             {
                 return null;
@@ -140,13 +147,20 @@ public sealed class ApplicationIconService : IMemoryPrunable, IPanelIdleMemoryPr
                 extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
             {
+                using var input = File.OpenRead(path);
+                if (input.Length > 4 * 1024 * 1024) return null;
+                var frame = System.Windows.Media.Imaging.BitmapFrame.Create(input,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation,
+                    System.Windows.Media.Imaging.BitmapCacheOption.None);
+                if (frame.PixelWidth is < 1 or > 2048 || frame.PixelHeight is < 1 or > 2048) return null;
+                input.Position = 0;
                 var info = new FileInfo(path);
                 if (info.Length <= MaxRawBitmapFileBytes)
                 {
                     return File.ReadAllBytes(path);
                 }
 
-                using var sourceBitmap = new Bitmap(path);
+                using var sourceBitmap = new Bitmap(input);
                 if (sourceBitmap.Width <= NormalizedIconPixelSize && sourceBitmap.Height <= NormalizedIconPixelSize)
                 {
                     return File.ReadAllBytes(path);
@@ -168,6 +182,7 @@ public sealed class ApplicationIconService : IMemoryPrunable, IPanelIdleMemoryPr
             // （图标发灰、带色偏），因此先按掩码合成到 32bpp ARGB，再编码成 PNG。
             // Both .ico and .exe/.dll go through the icon path: `Icon.Save` writes a DIB with an AND mask whose colours and transparency WPF
             // does not decode reliably (icons come out grey and colour-cast), so the icon is composited onto 32bpp ARGB and encoded as PNG.
+            if (extension.Equals(".ico", StringComparison.OrdinalIgnoreCase) && new FileInfo(path).Length > 1024 * 1024) return null;
             using var icon = extension.Equals(".ico", StringComparison.OrdinalIgnoreCase)
                 ? new DrawingIcon(path, new System.Drawing.Size(32, 32))
                 : DrawingIcon.ExtractAssociatedIcon(path);
@@ -210,12 +225,15 @@ public sealed class ApplicationIconService : IMemoryPrunable, IPanelIdleMemoryPr
 
         var path = Environment.ExpandEnvironmentVariables(value.Trim().TrimStart('@').Trim('"'));
         var resourceSeparator = path.LastIndexOf(',');
-        if (resourceSeparator > 0 && int.TryParse(path[(resourceSeparator + 1)..], out _))
+        if (resourceSeparator > 0 && int.TryParse(path[(resourceSeparator + 1)..], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _))
         {
             path = path[..resourceSeparator].Trim('"');
             if (path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) return null;
         }
 
-        return path.Trim('"');
+        path = path.Trim('"');
+        if (path.Length < 4 || !char.IsAsciiLetter(path[0]) || path[1] != ':' ||
+            path[2] is not ('\\' or '/') || path.AsSpan(3).Contains(':')) return null;
+        return Path.GetExtension(path).ToLowerInvariant() is ".exe" or ".ico" or ".png" or ".jpg" or ".jpeg" ? path : null;
     }
 }

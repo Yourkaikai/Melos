@@ -71,6 +71,7 @@ public sealed class MyPlayerGoAudioTests
     [DataRow("没有歌手", "其他内容", false)]
     [DataRow("不相关", "不相关", false)]
     [DataRow("单曲_名.flac", "单曲_名.flac", true)]
+    [DataRow("单曲_名.tak", "单曲_名.tak", true)]
     public async Task ReadOnlyRequestsRejectUnrelatedOrChangingSongs(string first, string last, bool expected)
     {
         string pipe = $"melos-test-{Guid.NewGuid():N}";
@@ -103,6 +104,8 @@ public sealed class MyPlayerGoAudioTests
             {"request_id":4,"error":"success","data":"{{last}}"}
 
             """;
+        if (first.EndsWith(".tak", StringComparison.Ordinal))
+            reply = string.Concat(Enumerable.Repeat("{\"event\":\"client-message\"}\n", 3000)) + reply;
         var data = Encoding.UTF8.GetBytes(reply);
         await server.WriteAsync(data.AsMemory(0, 43), token);
         await server.WriteAsync(data.AsMemory(43), token);

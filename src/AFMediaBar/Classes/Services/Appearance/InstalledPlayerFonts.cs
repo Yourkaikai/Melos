@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows.Markup;
 using System.Windows.Media;
 using AFMediaBar.Classes.Services.Localization;
@@ -8,8 +9,18 @@ namespace AFMediaBar.Classes.Services;
 // system font collection may reach a WPF family list or the Focus CSS stack.
 internal static class InstalledPlayerFonts
 {
-    private static Lazy<Dictionary<string, string>> _families = new(ReadFamilies);
-    private static Lazy<Dictionary<string, string>> Families => Volatile.Read(ref _families);
+    internal readonly record struct Labels(string? Simplified, string? Traditional)
+    {
+        internal string Name(string key, LocalizationLanguage language) => language switch
+        {
+            LocalizationLanguage.SimplifiedChinese => Simplified ?? Traditional ?? key,
+            LocalizationLanguage.TraditionalChinese => Traditional ?? Simplified ?? key,
+            _ => key
+        };
+    }
+
+    private static Lazy<Dictionary<string, Labels>> _families = new(ReadFamilies);
+    private static Lazy<Dictionary<string, Labels>> Families => Volatile.Read(ref _families);
 
     internal static void Invalidate() => Interlocked.Exchange(ref _families, new(ReadFamilies));
 
@@ -27,11 +38,14 @@ internal static class InstalledPlayerFonts
         ArgumentException or InvalidOperationException or NotSupportedException or UnauthorizedAccessException or
         System.Runtime.InteropServices.COMException;
 
-    private static Dictionary<string, string> ReadFamilies()
+    private static Dictionary<string, Labels> ReadFamilies()
     {
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<string, Labels>(StringComparer.OrdinalIgnoreCase);
         var simplified = XmlLanguage.GetLanguage("zh-cn");
         var traditional = XmlLanguage.GetLanguage("zh-tw");
+        var hans = XmlLanguage.GetLanguage("zh-hans");
+        var hant = XmlLanguage.GetLanguage("zh-hant");
+        var hongKong = XmlLanguage.GetLanguage("zh-hk");
         try
         {
             foreach (var family in Fonts.SystemFontFamilies)
@@ -42,8 +56,10 @@ internal static class InstalledPlayerFonts
                     if (string.IsNullOrWhiteSpace(name) || IsSymbolFamily(name) || name.Any(char.IsControl) ||
                         name.IndexOfAny([',', '#', '"', '\\', '/', ':', ';', '{', '}']) >= 0) continue;
                     var local = family.FamilyNames;
-                    names[name] = local.TryGetValue(simplified, out var zh) || local.TryGetValue(traditional, out zh)
-                        ? zh : name;
+                    names[name] = new Labels(
+                        local.TryGetValue(simplified, out var cn) || local.TryGetValue(hans, out cn) ? cn : null,
+                        local.TryGetValue(traditional, out var tw) || local.TryGetValue(hant, out tw) ||
+                        local.TryGetValue(hongKong, out tw) ? tw : null);
                 }
                 catch (Exception ex) when (IsBadFont(ex)) { }
             }
@@ -58,8 +74,10 @@ internal static class InstalledPlayerFonts
     internal static IEnumerable<KeyValuePair<string, string>> Choices(LocalizationLanguage language, string defaultLabel)
     {
         yield return new(string.Empty, defaultLabel);
-        var english = language == LocalizationLanguage.English;
-        foreach (var pair in Families.Value.OrderBy(p => english ? p.Key : p.Value, StringComparer.CurrentCultureIgnoreCase))
-            yield return new(pair.Key, english ? pair.Key : pair.Value);
+        var comparer = StringComparer.Create(CultureInfo.GetCultureInfo(InterfaceLanguagePolicy.ToCultureName(language)), true);
+        foreach (var pair in Families.Value.Select(p =>
+                     new KeyValuePair<string, string>(p.Key, p.Value.Name(p.Key, language)))
+                 .OrderBy(p => p.Value, comparer).ThenBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+            yield return pair;
     }
 }

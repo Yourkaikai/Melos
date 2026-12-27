@@ -815,7 +815,8 @@ internal static class QQMusicProgress
     }
 
     private static bool IsOwner(Process process, QQMusicProcessRecovery.Owner owner) =>
-        process.Id == owner.Pid && !process.HasExited && process.StartTime == owner.Started;
+        process.Id == owner.Pid && PlayerWindowAccess.CreationTime(owner.Pid) is > 0 and var created &&
+        created == owner.Started.ToFileTime();
 
     private static Bar? TryGetCachedBar(nint window, int pid)
     {

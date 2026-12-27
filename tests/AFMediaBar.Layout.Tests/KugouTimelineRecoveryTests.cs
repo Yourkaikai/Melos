@@ -16,6 +16,63 @@ public sealed class KugouTimelineRecoveryTests
     };
 
     [TestMethod]
+    public void Bug936_TrayClockKeepsItsOriginOnlyDuringTheSameRecording()
+    {
+        var now = DateTimeOffset.UnixEpoch.AddMinutes(3);
+        const string caption = "Singer - Song (Live) - 酷狗音乐";
+        var track = MissingClock with { Artist = "酷狗音乐", Duration = 0, CanSeek = false };
+        var anchor = new KugouClientState(36, 220, now.AddSeconds(-22), MediaRepeatMode.One,
+            CanSeek: true, CaptionLyricsArtist: "Singer", ClockWindow: 101, ClockProcessId: 12);
+        var continued = KugouClientControls.ConfirmHiddenClock(track, "Singer", caption, now, anchor, 101, 12);
+        Assert.IsNotNull(continued);
+        Assert.AreEqual(anchor.UpdatedAt, continued.UpdatedAt);
+        Assert.AreEqual(58d, TaskbarExperiencePolicy.GetLyricPosition(
+            MediaSessionService.WithKugouTimeline(track, continued), now));
+        Assert.IsFalse(continued.CanSeek);
+        Assert.AreEqual(MediaRepeatMode.Unavailable, continued.RepeatMode);
+        var paused = track with { IsPlaying = false };
+        Assert.AreEqual(36d, TaskbarExperiencePolicy.GetLyricPosition(
+            MediaSessionService.WithKugouTimeline(paused, continued), now));
+        foreach (var invalid in new KugouClientState?[]
+        {
+            null, anchor with { ClockWindow = 102 }, anchor with { ClockProcessId = 13 },
+            anchor with { CaptionLyricsArtist = "Unknown" }, anchor with { UsesPercentFallback = true },
+            anchor with { Position = 198 }, anchor with { UpdatedAt = now.AddMinutes(1) }
+        })
+            Assert.IsNull(KugouClientControls.ConfirmHiddenClock(track, "Singer", caption, now, invalid, 101, 12));
+        foreach (var invalid in new[]
+        {
+            track with { Title = "Song" }, track with { Duration = 300 },
+            track with { KugouSession = null }, track with { IsPlaybackChanging = true },
+            track with { Artist = "Other" }, track with { TimelineUpdatedAt = now },
+            track with { Position = 4, TimelineUpdatedAt = now.AddMinutes(-1) }
+        })
+            Assert.IsNull(KugouClientControls.ConfirmHiddenClock(invalid, "Singer", caption, now, anchor, 101, 12));
+        Assert.IsNull(KugouClientControls.ConfirmHiddenClock(track, "Singer",
+            "Singer - Song (Studio) - 酷狗音乐", now, anchor, 101, 12));
+    }
+
+    [TestMethod]
+    public void Bug936_TrayTitleCanBeReverifiedWithoutMovingThePlaybackAnchor()
+    {
+        var now = DateTimeOffset.UtcNow;
+        const string caption = "Singer - Song (Live) - 酷狗音乐";
+        var anchor = new KugouClientState(36, 220, now.AddSeconds(-22), MediaRepeatMode.Unavailable,
+            ClockWindow: 101, ClockProcessId: 12);
+        var hidden = KugouClientControls.ConfirmHiddenClock(MissingClock, "Singer", caption, now, anchor, 101, 12);
+        Assert.IsNotNull(hidden);
+        var restored = MediaSessionService.WithKugouTimeline(MissingClock, hidden);
+        Assert.AreEqual(58d, TaskbarExperiencePolicy.GetLyricPosition(restored, now), 0.01);
+        Assert.AreEqual(anchor.UpdatedAt, restored.TimelineUpdatedAt);
+        Assert.AreSame(MissingClock, MediaSessionService.WithKugouTimeline(MissingClock, anchor));
+        var expired = KugouClientControls.ConfirmHiddenClock(MissingClock, "Singer", caption, now.AddSeconds(-20), anchor, 101, 12);
+        Assert.IsNotNull(expired);
+        Assert.AreSame(MissingClock, MediaSessionService.WithKugouTimeline(MissingClock, expired));
+        var rewind = MissingClock with { TimelineUpdatedAt = now };
+        Assert.AreSame(rewind, MediaSessionService.WithKugouTimeline(rewind, hidden));
+    }
+
+    [TestMethod]
     public void Bug931_SeekSupportDoesNotProveThatThePlayerReportedAClock()
     {
         var now = DateTimeOffset.UtcNow;

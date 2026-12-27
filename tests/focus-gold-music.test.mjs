@@ -123,3 +123,18 @@ test('low tier limits sampling and a stalled host coasts down to the original fl
   for (let t = 1050; t < 2600; t += 50) draw(t, 0, true);
   assert.ok(draw(2600, 0, true).drive < .01);
 });
+
+test('BUG-948 unsupported players send no pulse messages and can hand off to a music player', () => {
+  const { media, draw, requests, reply } = player();
+  media.canFollowAudio = false;
+  for (let i = 0; i < 300; i++) assert.equal(draw(i * 16, 0, false, 0).energy, 0);
+  assert.equal(requests.length, 0);
+  media.canFollowAudio = true;
+  draw(4800, 0, false, 0);
+  assert.equal(requests.length, 1);
+  reply(4805, beat);
+  assert.ok(draw(4816, 0, false, 0).energy > 0);
+  media.canFollowAudio = false;
+  assert.equal(draw(4832, 0, false, 0).energy, 0);
+  assert.equal(requests.length, 1);
+});

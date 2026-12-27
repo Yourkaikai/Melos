@@ -101,7 +101,7 @@ internal static class SodaShareLyrics
             var title = Str(item, "trackName");
             var artist = Str(item, "artistName");
             var duration = Num(item, "duration");
-            if (title.Length == 0 || artist.Length == 0 || !(duration is > 0 and <= 3600) ||
+            if (title.Length == 0 || artist.Length == 0 || !(duration is > 0 and <= 86400) ||
                 !item.TryGetProperty("lyrics", out var lyric) || lyric.ValueKind != JsonValueKind.Object ||
                 !lyric.TryGetProperty("sentences", out var sentences) || sentences.ValueKind != JsonValueKind.Array ||
                 sentences.GetArrayLength() > 1500) return null;
@@ -123,23 +123,25 @@ internal static class SodaShareLyrics
                         var wStart = Num(w, "startMs") / 1000;
                         var wEnd = Num(w, "endMs") / 1000;
                         var value = Str(w, "text");
-                        if (value.Length is > 0 and <= 256 && wStart >= start && wEnd > wStart && wEnd <= end)
-                            words.Add(new LyricWord(wStart, wEnd, LyricTextEncoding.DecodePlain(value)));
+                        if (value.Length is > 0 and <= 256 && wStart >= start - .001001 && wEnd <= end + .001001 && Math.Min(end, wEnd) > Math.Max(start, wStart))
+                            words.Add(new LyricWord(Math.Max(start, wStart), Math.Min(end, wEnd), LyricTextEncoding.DecodePlain(value)));
                     }
                 }
                 wordsText = LyricTextEncoding.DecodePlain(wordsText);
                 if (LyricPlaceholderPolicy.IsPlaceholder(wordsText)) continue;
+                words = words.OrderBy(word => word.Start).ToList();
                 LyricTextEncoding.RepairWordBoundaries(words, wordsText);
                 lines.Add(new LyricLine(start, end, wordsText) { Words = words.AsReadOnly() });
             }
+            lines = lines.OrderBy(line => line.Start).ToList();
             if (filterInfoLines)
                 LyricsTextParser.FilterSharedLines(lines, new LyricsRequest(title, artist, "", duration, null));
             if (lines.Count < 2) return null;
             var sync = lines.All(l => l.Words.Count > 0) ? LyricsSyncType.SyllableSynced :
                        lines.Any(l => l.Words.Count > 0) ? LyricsSyncType.MixedSynced : LyricsSyncType.LineSynced;
             return new Match(title, artist, duration, new LyricsResult(LyricsSourceCatalog.SodaMusic,
-                new LyricDocument(lines.OrderBy(l => l.Start).ToArray(), sync, "SodaShare"))
-                { TimingKey = $"{LyricsSourceCatalog.SodaMusic}:{trackId}" });
+                new LyricDocument(lines.ToArray(), sync, "SodaShare"))
+                { TimingKey = $"SodaShare:{trackId}" });
         }
         catch (JsonException) { return null; }
         catch (InvalidOperationException) { return null; }

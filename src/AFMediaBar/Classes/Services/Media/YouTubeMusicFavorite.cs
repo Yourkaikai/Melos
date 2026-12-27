@@ -22,7 +22,7 @@ internal sealed record BrowserSmtcSnapshot(
     double Position,
     double Duration,
     DateTimeOffset TimelineUpdatedAt,
-    Windows.Storage.Streams.IRandomAccessStreamReference? Thumbnail);
+    Windows.Storage.Streams.IRandomAccessStreamReference? Thumbnail, double PlaybackRate = 1);
 
 internal sealed record YouTubeMusicPage(int Window, AutomationElement Document, AutomationElement Bar,
     MediaSnapshot Track, string[] Artists, string VideoId, AutomationElement? Play, AutomationElement? Previous, AutomationElement? Next, string Album = "");
@@ -43,7 +43,7 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
     private AutomationElement? _document = selectedPage?.Document;
     private string _videoId = selectedPage?.VideoId ?? "";
     internal const string WebSource = "YouTubeMusic.Web:";
-    internal static readonly string[] WebBrowsers = ["chrome", "msedge", "brave", "vivaldi", "opera", "ego"];
+    internal static readonly string[] WebBrowsers = ["chrome", "msedge", "brave", "vivaldi", "opera", "ego", "egolite", "360chrome", "360chromeX"];
     private static readonly PropertyCondition Documents = Type(ControlType.Document);
     private static readonly TreeWalker Raw = TreeWalker.RawViewWalker;
 
@@ -66,10 +66,14 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
         if (source.StartsWith(WebSource, StringComparison.Ordinal))
         {
             var browser = source[WebSource.Length..];
+            if (browser == "ego") return ["ego", "egolite"];
+            if (browser == "360chrome") return ["360chrome", "360chromeX"];
             return WebBrowsers.Contains(browser, StringComparer.OrdinalIgnoreCase) ? [browser] : [];
         }
         if (IsYouTubeMusicSource(source))
         {
+            if (source.StartsWith("ego.", StringComparison.OrdinalIgnoreCase)) return ["ego", "egolite"];
+            if (source.StartsWith("360chrome.", StringComparison.OrdinalIgnoreCase)) return ["360chrome", "360chromeX"];
             foreach (var host in WebBrowsers)
                 if (source.StartsWith(host + ".", StringComparison.OrdinalIgnoreCase)) return [host];
             if (source.Contains("Chrome", StringComparison.OrdinalIgnoreCase)) return ["chrome"];
@@ -79,7 +83,8 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
         return MediaSourceKindPolicy.GetBrowserFamily(source) switch
         {
             "chrome" => ["chrome"], "msedge" or "microsoftedge" => ["msedge"],
-            "brave" => ["brave"], "vivaldi" => ["vivaldi"], "opera" => ["opera"], "ego" => ["ego"], _ => []
+            "brave" => ["brave"], "vivaldi" => ["vivaldi"], "opera" => ["opera"], "ego" => ["ego", "egolite"],
+            "360chrome" => ["360chrome", "360chromeX"], _ => []
         };
     }
 
@@ -105,16 +110,23 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
     internal static string? TryBuildYouTubeThumbnailUrl(string? videoId) =>
         IsValidYouTubeVideoId(videoId) ? $"https://i.ytimg.com/vi/{videoId}/mqdefault.jpg" : null;
 
-    internal static YouTubeMusicControlButton ClassifyControlButton(string? name)
+    internal static YouTubeMusicControlButton ClassifyControlButton(string? name, string? id = null, string? classes = null)
     {
+        if (id == "next-button" || HasClassTokens(classes, "next-button")) return YouTubeMusicControlButton.Next;
+        if (id == "previous-button" || HasClassTokens(classes, "previous-button")) return YouTubeMusicControlButton.Previous;
+        if (id == "play-pause-button" || HasClassTokens(classes, "play-pause-button"))
+        {
+            if (HasClassTokens(classes, "playing")) return YouTubeMusicControlButton.Pause;
+            if (HasClassTokens(classes, "paused")) return YouTubeMusicControlButton.Play;
+        }
         var trimmed = name?.Trim();
         if (string.IsNullOrEmpty(trimmed))
             return YouTubeMusicControlButton.None;
 
         return trimmed switch
         {
-            "暂停" or "暫停" or "Pause" or "暂停播放" or "暫停播放" or "Pause song" or "Pause video" => YouTubeMusicControlButton.Pause,
-            "播放" or "Play" or "播放歌曲" or "Play song" or "Play video" => YouTubeMusicControlButton.Play,
+            "暂停" or "暫停" or "Pause" or "暂停播放" or "暫停播放" or "Pause song" or "Pause video" or "一時停止" or "일시중지" or "Pausar" or "Пауза" or "Mettre en pause" => YouTubeMusicControlButton.Pause,
+            "播放" or "Play" or "播放歌曲" or "Play song" or "Play video" or "再生" or "재생" or "Reproducir" or "Wiedergabe" or "Abspielen" or "Lire" or "Воспроизвести" => YouTubeMusicControlButton.Play,
             "重播" or "重新播放" or "Replay" => YouTubeMusicControlButton.Replay,
             "下一个" or "下一個" or "下一首" or "下一首歌曲" or "下一首曲目" or "Next" or "Next song" or "Next track" => YouTubeMusicControlButton.Next,
             "上一个" or "上一個" or "上一首" or "上一首歌曲" or "上一首曲目" or "Previous" or "Previous song" or "Previous track" => YouTubeMusicControlButton.Previous,
@@ -395,7 +407,7 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
                     continue;
 
                 var caption = captionBuffer.ToString();
-                if (!IsCandidateBrowserCaption(caption, expected, browsers is [var single] ? single : null))
+                if (!IsCandidateBrowserCaption(caption, expected, browsers is [var single] ? single : browsers.All(b => b is "ego" or "egolite") ? "ego" : null))
                     continue;
             }
 
@@ -449,7 +461,7 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
     {
         // Ego titles its window after the space. Only a scoped, live Ego track may bypass the caption hint.
         // The process, HTTPS document, player bar and matching track are still checked below.
-        if (onlyBrowser == "ego" && expected is { IsPlaying: true, SourceId: "egolite" } &&
+        if (onlyBrowser is "ego" or "egolite" && expected is { IsPlaying: true, SourceId: "egolite" } &&
             !string.IsNullOrWhiteSpace(expected.Title) && !string.IsNullOrWhiteSpace(expected.Artist))
             return true;
 
@@ -492,14 +504,20 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
         if (artists.Length < 2) return false;
         // The page exposes individual artist links. Its Chinese SMTC metadata joins the same links with “和”.
         var prefix = artists[..^1];
+        if (new[] { ", ", "、", " 및 ", " et ", " y ", " und ", " と ", " и " }.Any(joiner =>
+            artist.Equals(string.Join(", ", prefix) + joiner + artists[^1], StringComparison.OrdinalIgnoreCase))) return true;
         return artist.Equals(string.Join("、", prefix) + "和" + artists[^1], StringComparison.OrdinalIgnoreCase) ||
                artist.Equals(string.Join(", ", prefix) + " & " + artists[^1], StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string StripTopicSuffix(string artist) =>
-        artist.EndsWith(" - Topic", StringComparison.OrdinalIgnoreCase)
-            ? artist[..^" - Topic".Length].TrimEnd()
-            : artist;
+    private static string StripTopicSuffix(string artist)
+    {
+        int start = artist.LastIndexOf(" - ", StringComparison.Ordinal);
+        if (start < 0) return artist;
+        var label = artist[(start + 3)..];
+        return label.Equals("Topic", StringComparison.OrdinalIgnoreCase) || label is "主题" or "主題" or "トピック" or "주제"
+            ? artist[..start].TrimEnd() : artist;
+    }
 
     internal static YouTubeMusicPage? ReadPage(AutomationElement document, string sourceId, int window)
     {
@@ -575,7 +593,7 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
         bool playing = false;
         foreach (AutomationElement button in controls.FindAll(TreeScope.Descendants, Type(ControlType.Button)))
         {
-            switch (ClassifyControlButton(button.Current.Name))
+            switch (ClassifyControlButton(button.Current.Name, button.Current.AutomationId, button.Current.ClassName))
             {
                 case YouTubeMusicControlButton.Pause: play = button; playing = true; break;
                 case YouTubeMusicControlButton.Play:
@@ -657,14 +675,14 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
         return subtitleFallback;
     }
 
-    private static bool HasClassTokens(string? className, string firstToken, string secondToken)
+    private static bool HasClassTokens(string? className, string firstToken, string? secondToken = null)
     {
         if (string.IsNullOrWhiteSpace(className))
             return false;
 
         var tokens = className.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return tokens.Contains(firstToken, StringComparer.Ordinal) &&
-               tokens.Contains(secondToken, StringComparer.Ordinal);
+               (secondToken is null || tokens.Contains(secondToken, StringComparer.Ordinal));
     }
 
     private static AutomationElement? FindPlaybackControls(AutomationElement bar)
@@ -687,7 +705,7 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
         // Last-resort fallback: if the toolbar directly hosts recognizable Play/Pause/Replay controls, treat bar itself as controls container.
         foreach (AutomationElement button in bar.FindAll(TreeScope.Descendants, Type(ControlType.Button)))
         {
-            var kind = ClassifyControlButton(button.Current.Name);
+            var kind = ClassifyControlButton(button.Current.Name, button.Current.AutomationId, button.Current.ClassName);
             if (kind is YouTubeMusicControlButton.Play or YouTubeMusicControlButton.Pause or YouTubeMusicControlButton.Replay)
                 return bar;
         }
@@ -896,7 +914,7 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
 
     private static bool IsReleaseYearToken(string text)
     {
-        var year = text.Trim().TrimEnd('年').Trim();
+        var year = text.Trim().TrimEnd('年', '년').Trim();
         return year.Length == 4 && int.TryParse(year, out var parsed) && parsed is >= 1000 and <= 2100;
     }
 
@@ -914,7 +932,11 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
         if (!char.IsDigit(trimmed[0]))
             return false;
 
-        return trimmed.Contains("次播放", StringComparison.OrdinalIgnoreCase) ||
+        return trimmed.Contains("回視聴", StringComparison.Ordinal) || trimmed.Contains("回再生", StringComparison.Ordinal) ||
+               trimmed.EndsWith("조회", StringComparison.Ordinal) || trimmed.EndsWith("회", StringComparison.Ordinal) ||
+               trimmed.EndsWith(" vues", StringComparison.OrdinalIgnoreCase) || trimmed.EndsWith(" Aufrufe", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.EndsWith(" reproducciones", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Contains("次播放", StringComparison.OrdinalIgnoreCase) ||
                trimmed.Contains("次观看", StringComparison.OrdinalIgnoreCase) ||
                trimmed.Contains("次觀看", StringComparison.OrdinalIgnoreCase) ||
                trimmed.Contains("次赞", StringComparison.OrdinalIgnoreCase) ||

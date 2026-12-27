@@ -146,9 +146,11 @@ public sealed partial class CapsuleRimLight
     {
         if (ReadingDimRect.IsEmpty || ReadingDimRect.Width <= 0)
             return 1.0;
-        double cx = ReadingDimRect.Left + ReadingDimRect.Width * 0.5;
-        double halfW = ReadingDimRect.Width * 0.5 + 30.0;
-        double dx = Math.Abs(edge.X - cx) / Math.Max(1.0, halfW);
+        bool vertical = ActualHeight > ActualWidth;
+        double span = vertical ? ReadingDimRect.Height : ReadingDimRect.Width;
+        double cx = (vertical ? ReadingDimRect.Top : ReadingDimRect.Left) + span * 0.5;
+        double halfW = span * 0.5 + 30.0;
+        double dx = Math.Abs((vertical ? edge.Y : edge.X) - cx) / Math.Max(1.0, halfW);
         return 0.42 + 0.58 * SmoothStep(0.55, 1.05, dx);
     }
 

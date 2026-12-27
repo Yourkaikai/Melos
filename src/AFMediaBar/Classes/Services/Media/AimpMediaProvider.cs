@@ -60,6 +60,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     private readonly byte[] _remoteBuffer = new byte[RemoteMapSize];
 
     private CancellationTokenSource? _cancellation;
+    private readonly SemaphoreSlim _pollGate = new(1, 1);
     private volatile MemoryPruneLevel _pruneLevel;
     private CancellationTokenSource? _lyricsLookup;
     private string? _currentTrackKey;
@@ -170,7 +171,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     }
 
     /// <inheritdoc />
-    public Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
+    public Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default) => Task.Run(() =>
     {
         if (cancellationToken.IsCancellationRequested || !CanPoll()) return Task.FromResult(false);
         var hwnd = FindVerifiedRemote();
@@ -193,11 +194,12 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             return Task.FromResult(false);
         }
 
+        if (cancellationToken.IsCancellationRequested || !CanPoll()) return Task.FromResult(false);
         var sent = TrySendAimpMessage(hwnd, WmAimpCommand, (nint)aimpCommand, nint.Zero, out _);
         if (sent)
             SignalWake();
         return Task.FromResult(sent);
-    }
+    });
 
     /// <inheritdoc />
     public Task<bool> TrySeekAsync(
@@ -212,12 +214,14 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             return Task.FromResult(false);
         }
 
-        var hwnd = FindVerifiedRemote();
-        if (hwnd == IntPtr.Zero)
-        {
-            return Task.FromResult(false);
-        }
+        return Task.Run(() => SeekOnWorker(snapshot, positionSeconds, cancellationToken));
+    }
 
+    private bool SeekOnWorker(MediaSnapshot snapshot, double positionSeconds, CancellationToken token)
+    {
+        var hwnd = FindVerifiedRemote();
+        if (hwnd == IntPtr.Zero || token.IsCancellationRequested || !CanPoll() ||
+            !MediaProviderPolling.SameTrack(_snapshots.Current, snapshot)) return false;
         var clampedSeconds = snapshot.Duration > 0
             ? Math.Clamp(positionSeconds, 0, snapshot.Duration)
             : positionSeconds;
@@ -230,7 +234,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             out _);
         if (sent)
             SignalWake();
-        return Task.FromResult(sent);
+        return sent;
     }
 
     /// <inheritdoc />
@@ -294,6 +298,16 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(AppSettings.SongLyricsChoices))
+        {
+            if (_lyricsCache.ConsumeChoiceChangeFor(_snapshots.Current))
+            {
+                CancelLyricsLookup();
+                SignalWake();
+            }
+            return;
+        }
+
         if (e.PropertyName == nameof(AppSettings.SmtcSourceFilter) ||
             e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
         {
@@ -313,13 +327,16 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
         CancelLyricsLookup();
         _lyricsCache.Clear();
+        SignalWake();
     }
 
     private async Task PollAsync(CancellationTokenSource cancellation, CancellationToken token)
     {
         try
         {
-            while (!token.IsCancellationRequested && CanPoll())
+            await _pollGate.WaitAsync().ConfigureAwait(false);
+            while (ReferenceEquals(Volatile.Read(ref _cancellation), cancellation) &&
+                   !token.IsCancellationRequested && CanPoll())
             {
                 var hwnd = FindVerifiedRemote();
                 if (hwnd == IntPtr.Zero)
@@ -354,6 +371,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         }
         finally
         {
+            _pollGate.Release();
             Interlocked.CompareExchange(ref _cancellation, null, cancellation);
             cancellation.Dispose();
         }
@@ -436,19 +454,20 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
         var rawTitle = !string.IsNullOrWhiteSpace(fileInfo.Title)
             ? fileInfo.Title.Trim()
-            : System.IO.Path.GetFileNameWithoutExtension(fileInfo.FileName ?? string.Empty).Trim();
+            : System.IO.Path.GetFileName(fileInfo.FileName ?? string.Empty).Trim();
         var rawArtist = fileInfo.Artist?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(rawTitle))
         {
             return false;
         }
 
-        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(rawTitle, rawArtist, AimpSourceId);
+        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(rawTitle, rawArtist, AimpSourceId, fileInfo.Album);
         var displayTitle = string.IsNullOrWhiteSpace(normalized.Title) ? rawTitle : normalized.Title;
-        var displayArtist = string.IsNullOrWhiteSpace(rawArtist) ? normalized.Artist : rawArtist;
+        var displayArtist = string.IsNullOrWhiteSpace(rawArtist) || TrackMetadataNormalizer.IsPlaceholderArtist(rawArtist)
+            ? normalized.Artist : rawArtist;
 
         track = new AimpRuntimeTrack(
-            Key: $"{fileInfo.FileName}\u001f{displayTitle}\u001f{displayArtist}\u001f{Math.Round(durationSeconds)}",
+            Key: $"{fileInfo.FileName}\u001f{displayTitle}\u001f{displayArtist}\u001f{fileInfo.Album}\u001f{Math.Round(durationSeconds)}",
             Title: displayTitle,
             Artist: displayArtist,
             Album: fileInfo.Album?.Trim() ?? string.Empty,
@@ -469,7 +488,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         }
 
         var version = _version;
-        var artwork = _artworkCache.Get(track.Key);
+        var artwork = _artworkCache.Select(track.Key);
         var hasCachedLyrics = _lyricsCache.TryGetValue(track.Key, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
         {
@@ -498,9 +517,9 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
         PublishSnapshot(snapshot);
 
-        if (artwork is null && _artworkCache.TryBeginLoad(track.Key))
+        if (artwork is null && _artworkCache.TryBeginLoad(track.Key, token, out var artworkToken))
         {
-            _ = LoadArtworkAsync(track, version, token);
+            _ = LoadArtworkAsync(track, version, artworkToken);
         }
 
         if (!hasCachedLyrics && !string.IsNullOrWhiteSpace(track.Title))
@@ -526,7 +545,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     {
         try
         {
-            var image = await _onlineArtworkService.GetArtworkAsync(track.Title, track.Artist, track.Album, token).ConfigureAwait(false);
+            var image = await _onlineArtworkService.GetArtworkForSourceAsync(PrimarySourceId, track.Title, track.Artist, track.Album, token).ConfigureAwait(false);
             var current = _snapshots.Current;
             if (!token.IsCancellationRequested && !_isDisposed && version == _version &&
                 string.Equals(_currentTrackKey, track.Key, StringComparison.Ordinal))
@@ -573,6 +592,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             }
         }
 
+        LyricsCache.Binding? binding = null;
         try
         {
             var settings = SettingsManager.Current;
@@ -586,7 +606,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
                 FilterInfoLines: settings.LyricsInfoLineFilterEnabled,
                 SourceAppId: AimpSourceId,
                 ArtistSeparators: settings.LyricsArtistSeparators.Separators);
-            var binding = new LyricsCache.Binding(request);
+            binding = new LyricsCache.Binding(request);
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
             if (!IsCurrentLookup())
             {
@@ -601,9 +621,9 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         }
         catch
         {
-            if (IsCurrentLookup())
+            if (binding is not null && IsCurrentLookup())
             {
-                _lyricsCache.Set(track.Key, _snapshots.Current?.Lyrics);
+                _lyricsCache.Set(track.Key, _snapshots.Current?.Lyrics, binding);
             }
         }
         finally

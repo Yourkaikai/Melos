@@ -10,9 +10,15 @@ namespace AFMediaBar.Components;
 
 internal static class GradFlowReferenceRenderer
 {
+    internal static (int Width, int Height) FitSize(int width, int height)
+    {
+        var scale = Math.Max(1d, Math.Max(width / 1600d, height / 1000d));
+        return (Math.Max(1, (int)Math.Round(width / scale)), Math.Max(1, (int)Math.Round(height / scale)));
+    }
+
     internal static BitmapSource Render(PlayerVisualTheme theme, GradFlowEffect shader, int width, int height, double time)
     {
-        width = Math.Clamp(width,1,1600); height = Math.Clamp(height,1,1000);
+        (width, height) = FitSize(width, height);
         int stride = width * 4;
         int byteCount = stride * height;
         var bytes = ArrayPool<byte>.Shared.Rent(byteCount);

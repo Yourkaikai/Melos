@@ -119,6 +119,10 @@ public sealed partial class SettingsPersistenceServiceTests
         Assert.AreEqual(Direction.Horizontal, vm.EffectiveOrientation);
         Assert.IsFalse(interaction.HasHiddenTarget);
         SettingsManager.Replace(new AppSettings { LayoutOrientationMode = Direction.Vertical }, SettingsResetScope.Layout);
+        Assert.AreEqual(Direction.Vertical, vm.Orientation);
+        Assert.AreEqual(Direction.Horizontal, vm.EffectiveOrientation);
+        Assert.IsFalse(interaction.HasHiddenTarget);
+        SettingsManager.Current.TaskbarTargetMonitorDeviceIds = ["DISPLAY2"];
         Assert.AreEqual(Direction.Vertical, vm.EffectiveOrientation);
         Assert.AreEqual("DisplayModes.Placement.Row.Orientation.Title", interaction.HiddenTargetKey);
     }
@@ -153,19 +157,19 @@ public sealed partial class SettingsPersistenceServiceTests
         limits.ReportLayout(host, "DISPLAY1", TaskbarEdge.Left, 82);
         Assert.AreEqual(2, updates);
         vm.Orientation = Direction.Horizontal;
+        Assert.IsTrue(vm.IsWideVertical, "The Left host remains vertical.");
+        limits.ReportLayout(host, "DISPLAY1", TaskbarEdge.Bottom, null);
         Assert.AreEqual(Direction.Horizontal, vm.EffectiveOrientation);
         Assert.IsFalse(vm.IsWideVertical);
         Assert.AreEqual("DisplayModes.Rest.Row.HideArtwork.Title", interaction.HiddenTargetKey);
-        limits.ReportLayout(host, "DISPLAY1", TaskbarEdge.Bottom, null);
         vm.Orientation = Direction.Vertical;
-        Assert.AreEqual(Direction.Vertical, vm.EffectiveOrientation);
+        Assert.AreEqual(Direction.Horizontal, vm.EffectiveOrientation);
         Assert.IsTrue(interaction.HasHiddenTarget);
-        limits.ReportLayout(host, "DISPLAY1", TaskbarEdge.Bottom, 80);
+        limits.ReportLayout(host, "DISPLAY1", TaskbarEdge.Right, 80);
         Assert.IsTrue(vm.IsWideVertical);
         Assert.IsFalse(interaction.HasHiddenTarget);
         vm.Orientation = Direction.Auto;
-        Assert.AreEqual(Direction.Horizontal, vm.EffectiveOrientation);
-        Assert.AreEqual("DisplayModes.Rest.Row.HideArtwork.Title", interaction.HiddenTargetKey);
+        Assert.AreEqual(Direction.Vertical, vm.EffectiveOrientation);
         limits.Remove(host);
         Assert.AreEqual(5, updates);
     }

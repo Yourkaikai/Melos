@@ -56,11 +56,20 @@ internal static partial class FoobarClientTimeline
 
     private static readonly SemaphoreSlim Access = new(1, 1);
 
-    [GeneratedRegex(@"(?<![\d:-])(?<pos>\d{1,2}:\d{2}(?::\d{2})?)\s*/\s*(?<dur>\d{1,2}:\d{2}(?::\d{2})?)(?![\d:])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\d:-])(?<pos>\d{1,6}:\d{2}(?::\d{2})?)\s*/\s*(?<dur>\d{1,6}:\d{2}(?::\d{2})?)(?![\d:])", RegexOptions.CultureInvariant)]
     private static partial Regex StatusBarClockRegex();
 
-    [GeneratedRegex(@"^\[(?<album>[^\]]+)\]\s*(?<rest>.+)$", RegexOptions.CultureInvariant)]
-    private static partial Regex AlbumPrefixRegex();
+    private static int AlbumEnd(string remainder)
+    {
+        if (!remainder.StartsWith('[')) return -1;
+        int depth = 0;
+        for (int i = 0; i < remainder.Length; i++)
+        {
+            if (remainder[i] == '[') depth++;
+            else if (remainder[i] == ']' && --depth == 0) return i;
+        }
+        return -1;
+    }
 
     [GeneratedRegex(@"\s+(?:CD\d+|#\d+)(?:\s+#\d+)?$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex AlbumDiscTrackSuffixRegex();
@@ -76,15 +85,12 @@ internal static partial class FoobarClientTimeline
 
     internal static async Task<FoobarTimelineState?> ReadAsync(MediaSnapshot snapshot, FoobarTimelineState? previous, CancellationToken token)
     {
-        if (!snapshot.IsConnected || !IsSource(snapshot.SourceId) || snapshot.Duration > 0 ||
-            !Access.Wait(0, token))
+        if (!snapshot.IsConnected || !IsSource(snapshot.SourceId) || snapshot.Duration > 0)
         {
             return null;
         }
 
-        try
-        {
-            return await Task.Run(() =>
+        return await ReadBoundedAsync<FoobarTimelineState>(() =>
             {
                 token.ThrowIfCancellationRequested();
                 // The standard status bar keeps ticking in the tray, including across seeks
@@ -100,10 +106,23 @@ internal static partial class FoobarClientTimeline
 
                 return ReadStatusBar(FindMainWindow(snapshot.Title), token, out _);
             }, token).ConfigureAwait(false);
-        }
+    }
+
+    internal static async Task<T?> ReadBoundedAsync<T>(Func<T?> read, CancellationToken token) where T : class
+    {
+        if (!Access.Wait(0, token)) return null;
+        var pending = Task.Run(() =>
+        {
+            try { return token.IsCancellationRequested ? null : read(); }
+            finally { Access.Release(); }
+        });
+        try { return await pending.WaitAsync(TimeSpan.FromMilliseconds(900), token).ConfigureAwait(false); }
+        catch (TimeoutException) { return null; }
         finally
         {
-            Access.Release();
+            // The worker keeps the gate until the in-flight UIA call returns.
+            _ = pending.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
     }
 
@@ -118,9 +137,13 @@ internal static partial class FoobarClientTimeline
     internal static bool MatchesTrayTrack(string caption, string trackTitle, bool hasAnchor)
     {
         if (string.IsNullOrWhiteSpace(trackTitle) || IdleFoobarCaptionRegex().IsMatch(caption.Trim())) return false;
-        return TryParseWindowCaption(caption, out var title, out _, out _)
-            ? title.Equals(trackTitle.Trim(), StringComparison.OrdinalIgnoreCase)
-            : hasAnchor;
+        if (!TryParseWindowCaption(caption, out var title, out _, out _)) return hasAnchor;
+        var expected = trackTitle.Trim();
+        if (title.Equals(expected, StringComparison.OrdinalIgnoreCase)) return true;
+        var raw = FoobarCaptionSuffixRegex().Replace(caption, string.Empty).Trim();
+        if (raw.Equals(expected, StringComparison.OrdinalIgnoreCase)) return true;
+        int split = raw.IndexOf(" - ", StringComparison.Ordinal);
+        return split > 0 && raw[(split + 3)..].Trim().Equals(expected, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static FoobarTimelineState? ResolveTrayClock(FoobarTimelineState previous, FoobarTimelineState? sample, bool playing)
@@ -151,6 +174,7 @@ internal static partial class FoobarClientTimeline
             }
 
             token.ThrowIfCancellationRequested();
+            if (!BackgroundPlayerWindow.Responsive(statusBar, owner)) return null;
             var reading = ReadStatusBarViaUia(statusBar, token);
             if (!reading.Stopped && reading.Duration == 0 && OpenAccessibility(statusBar, acquired) is { } accessible)
                 reading = ParseStatusPanes(EnumerateStatusBarTexts(accessible, acquired, token));
@@ -337,11 +361,11 @@ internal static partial class FoobarClientTimeline
             remainder = core;
         }
 
-        var albumMatch = AlbumPrefixRegex().Match(remainder);
-        if (albumMatch.Success)
+        int albumEnd = AlbumEnd(remainder);
+        if (albumEnd > 1 && albumEnd < remainder.Length - 1)
         {
-            album = AlbumDiscTrackSuffixRegex().Replace(albumMatch.Groups["album"].Value.Trim(), string.Empty).Trim();
-            title = albumMatch.Groups["rest"].Value.Trim();
+            album = AlbumDiscTrackSuffixRegex().Replace(remainder[1..albumEnd].Trim(), string.Empty).Trim();
+            title = remainder[(albumEnd + 1)..].Trim();
         }
         else
         {
@@ -376,13 +400,8 @@ internal static partial class FoobarClientTimeline
             return false;
         }
 
-        var exePath = !string.IsNullOrWhiteSpace(executablePath) && File.Exists(executablePath)
-            ? executablePath
-            : FindRunningExecutablePath();
-        if (string.IsNullOrWhiteSpace(exePath))
-        {
-            return false;
-        }
+        var exePath = FindRunningExecutablePath(executablePath);
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
 
         try
         {
@@ -436,7 +455,7 @@ internal static partial class FoobarClientTimeline
         return windows;
     }
 
-    private static string? FindRunningExecutablePath()
+    private static string? FindRunningExecutablePath(string? expectedPath)
     {
         Process[] processes = [];
         try
@@ -446,7 +465,9 @@ internal static partial class FoobarClientTimeline
             {
                 try
                 {
-                    if (PlayerWindowAccess.Executable(process.Id) is { Length: > 0 } path)
+                    if (!process.HasExited && PlayerWindowAccess.Executable(process.Id) is { Length: > 0 } path &&
+                        (string.IsNullOrWhiteSpace(expectedPath) || path.Equals(expectedPath, StringComparison.OrdinalIgnoreCase)) &&
+                        PlayerWindowAccess.CanControl(process.Id))
                     {
                         return path;
                     }

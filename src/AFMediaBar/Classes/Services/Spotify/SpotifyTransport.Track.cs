@@ -85,27 +85,37 @@ internal sealed partial class SpotifyTransport
         });
 
     internal Task<bool?> SeekAsync(MediaSnapshot snapshot, double seconds, Func<bool> stillSelected,
-        SpotifyTrackState? expectedTrack = null, Action<SpotifyTrackState>? confirmed = null) => WithTrackLockAsync<bool?>(async () =>
+        SpotifyTrackState? expectedTrack = null, Action<SpotifyTrackState>? confirmed = null,
+        Func<Task<bool>>? audibleHere = null) => WithTrackLockAsync<bool?>(async () =>
     {
         if (!IsDesktopSource(snapshot.SourceId) || _connection?.DeviceId is null) return null;
         if (!stillSelected() || !double.IsFinite(seconds)) return false;
         expectedTrack ??= LastObservedTrack(snapshot);
-        var current = await ReadTrackLockedAsync(snapshot, fresh: true).ConfigureAwait(false);
+        PlayerRead read = default;
+        var current = await ReadTrackLockedAsync(snapshot, fresh: true, observed: value => read = value).ConfigureAwait(false);
+        if (!stillSelected() || expectedTrack is not null &&
+            (expectedTrack.ConnectionGeneration != ConnectionGeneration || expectedTrack.DeviceId != _connection?.DeviceId))
+            return false;
+        if (read.WindowsItem is { } local)
+            return expectedTrack is null && !local.Blocks("seeking") ? LocalFallback : false;
+        if ((read.NoDevice || read.Unavailable) && !_knownRemote && snapshot.IsPlaying && audibleHere is not null &&
+            await audibleHere().ConfigureAwait(false) && stillSelected())
+            return LocalFallback;
         if (current is not { CanSeek: true } || expectedTrack is not null && !current.SameItem(expectedTrack)) return false;
         long milliseconds = (long)Math.Clamp(seconds * 1000, 0, Math.Round(current.DurationSeconds * 1000) - 1);
         bool sent = await WriteLockedAsync(HttpMethod.Put, PlayerCommand($"seek?position_ms={milliseconds}", current),
             stillSelected).ConfigureAwait(false);
-        bool AtTarget(SpotifyTrackState seen) => ConfirmedSeek(current, seen, milliseconds / 1000d);
+        bool AtTarget(SpotifyTrackState seen) => ConfirmedSeek(current, seen, milliseconds / 1000d, snapshot.PlaybackRate);
         var result = await ConfirmTrackAsync(snapshot, current, stillSelected, sent, AtTarget).ConfigureAwait(false);
         if (!sent || result is null || !AtTarget(result)) return false;
         confirmed?.Invoke(result);
         return true;
     }, failure: false);
 
-    internal static bool ConfirmedSeek(SpotifyTrackState before, SpotifyTrackState after, double target)
+    internal static bool ConfirmedSeek(SpotifyTrackState before, SpotifyTrackState after, double target, double rate = 1)
     {
         if (before.PositionSeconds is not { } origin || after.PositionSeconds is not { } position) return false;
-        var elapsed = before.IsPlaying ? Math.Max(0, (after.ObservedAt - before.ObservedAt).TotalSeconds) : 0;
+        var elapsed = before.IsPlaying ? Math.Max(0, (after.ObservedAt - before.ObservedAt).TotalSeconds) * MediaSessionGuard.Rate(rate) : 0;
         var natural = Math.Min(before.DurationSeconds, origin + elapsed);
         var projected = Math.Min(before.DurationSeconds, target + elapsed);
         return position >= target - 2 && position <= projected + 2 &&
@@ -168,19 +178,19 @@ internal sealed partial class SpotifyTransport
     private SpotifyTrackState? LastObservedTrack(MediaSnapshot snapshot) =>
         _trackCacheKey.Matches(snapshot) ? _cachedTrack : null;
 
-    private async Task<SpotifyTrackState?> ReadTrackLockedAsync(MediaSnapshot snapshot, bool fresh)
+    private async Task<SpotifyTrackState?> ReadTrackLockedAsync(MediaSnapshot snapshot, bool fresh, Action<PlayerRead>? observed = null)
     {
         if (!snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId) || _connection?.DeviceId is not { Length: > 0 } pinned)
             return null;
         var key = TrackKey(snapshot);
         if (!fresh && _trackCacheKey.Matches(snapshot) && _trackCacheUntil > Environment.TickCount64) return _cachedTrack;
-        _trackCacheKey = key;
-        _cachedTrack = null;
-        _trackCacheUntil = Environment.TickCount64 + 5000;
         var read = await ReadPlayerLockedAsync(pinned, snapshot).ConfigureAwait(false);
-        if (read.Track is { DurationSeconds: > 0 } actual && key.Duration <= 0)
-            _trackCacheKey = key with { Duration = actual.DurationSeconds };
-        return _cachedTrack = read.Idle ? null : read.Track;
+        observed?.Invoke(read);
+        if (read.Idle || read.Track is not { } actual) return null;
+        _trackCacheKey = actual.DurationSeconds > 0 && key.Duration <= 0
+            ? key with { Duration = actual.DurationSeconds } : key;
+        _trackCacheUntil = Environment.TickCount64 + 5000;
+        return _cachedTrack = actual;
     }
 
     private async Task<T> WithTrackLockAsync<T>(Func<Task<T>> operation, T failure = default!)

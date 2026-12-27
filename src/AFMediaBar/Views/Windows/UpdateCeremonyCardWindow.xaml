@@ -83,6 +83,10 @@
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Source={x:Static SystemParameters.HighContrast}}" Value="True">
+                                    <Setter TargetName="Surface" Property="BorderThickness" Value="1" />
+                                    <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" />
+                                </DataTrigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.46" />
                             </Trigger>
@@ -259,7 +263,7 @@
                                            VerticalAlignment="Center"
                                            FontSize="11.5"
                                            Foreground="{DynamicResource UpdateMeta}" />
-                                <Button x:Name="ViewFullChangelogButton"
+                                <Button x:Name="ViewFullChangelogButton" AutomationProperties.Name="{Binding Text, ElementName=ViewFullChangelogLabel}"
                                         Grid.Column="1"
                                         Height="26"
                                         Padding="8,0"
@@ -294,7 +298,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Button x:Name="UpdateNowButton" MinWidth="119" Padding="10,0,11,0"
+                                <Button x:Name="UpdateNowButton" AutomationProperties.Name="{Binding Text, ElementName=UpdateNowLabel}" MinWidth="119" Padding="10,0,11,0"
                                         IsDefault="True"
                                         Style="{StaticResource UpdatePrimaryButtonStyle}"
                                         Click="UpdateNowButton_Click">
@@ -316,6 +320,10 @@
                                 </Button>
                             </Grid>
 
+                            <Button x:Name="InvitationFolderButton" Padding="4,0" Visibility="Collapsed"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    Style="{StaticResource UpdateGhostButtonStyle}"
+                                    Click="ChooseInstallFolder_Click" />
                             <Button x:Name="SkipVersionButton" Padding="4,0"
                                     Grid.Column="0"
                                     HorizontalAlignment="Left"
@@ -457,7 +465,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Button x:Name="CeremonyPrimaryActionButton" Padding="10,0,11,0"
+                                <Button x:Name="CeremonyPrimaryActionButton" AutomationProperties.Name="{Binding Text, ElementName=CeremonyPrimaryActionLabel}" Padding="10,0,11,0"
                                         Style="{StaticResource UpdatePrimaryButtonStyle}"
                                         Visibility="Collapsed"
                                         Click="CeremonyPrimaryActionButton_Click">
@@ -480,7 +488,11 @@
                                 </Button>
                             </Grid>
 
-                            <Button x:Name="CeremonyManualDownloadButton" Padding="4,0"
+                            <Button x:Name="ReadyFolderButton" Padding="4,0" Visibility="Collapsed"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    Style="{StaticResource UpdateGhostButtonStyle}"
+                                    Click="ChooseInstallFolder_Click" />
+                            <Button x:Name="CeremonyManualDownloadButton" AutomationProperties.Name="{Binding Text, ElementName=CeremonyManualDownloadLabel}" Padding="4,0"
                                     HorizontalAlignment="Left" VerticalAlignment="Center"
                                     Style="{StaticResource UpdateGhostButtonStyle}"
                                     Visibility="Collapsed"

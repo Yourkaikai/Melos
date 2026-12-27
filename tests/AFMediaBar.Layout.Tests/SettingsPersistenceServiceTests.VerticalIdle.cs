@@ -58,9 +58,12 @@ public sealed partial class SettingsPersistenceServiceTests
         var saved = SettingsManager.Current.TaskbarExperience.IdleComponents!.ToArray();
         Assert.AreEqual(5, saved.Length);
         vm.Orientation = LayoutOrientationMode.Horizontal;
+        CheckHints(true);
+        limits.ReportLayout(primary, "DISPLAY1", TaskbarEdge.Bottom, null);
         CheckHints(false);
         CollectionAssert.AreEquivalent(saved, vm.CreateCapsulePreview(true).Parts.ToArray());
         vm.Orientation = LayoutOrientationMode.Auto;
+        limits.ReportLayout(primary, "DISPLAY1", TaskbarEdge.Left, 80);
         CheckHints(true);
         limits.Remove(primary);
         CheckHints(false);

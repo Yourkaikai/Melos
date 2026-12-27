@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using AFMediaBar.Classes.Settings;
 using System.IO;
 using AFMediaBar.Classes.Interop;
@@ -29,13 +30,91 @@ public sealed class MediaSourceActivationService
     /// 尝试恢复并前置来源进程的主窗口；找不到安全窗口时保持无操作。
     /// Attempts to restore and foreground the source process main window, becoming a no-op when no safe window is found.
     /// </summary>
-    public void Activate(string sourceId)
+    public void Activate(string sourceId) => Activate(sourceId, 0);
+
+    internal static bool UsesAppsFolder(string sourceId) => QuickLaunchSettings.IsAppId(sourceId) &&
+        (sourceId.Contains('!') || sourceId.Contains("._crx_", StringComparison.OrdinalIgnoreCase) &&
+            !sourceId.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && MediaSourceKindPolicy.IsSupportedMusicSource(sourceId));
+
+    private static bool IsLaunchable(string? path) => path is not null &&
+        !path.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) &&
+        path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(path);
+
+    private static bool IsHelper(string name) =>
+        name.Equals("KwService", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("AMPLibraryAgent", StringComparison.OrdinalIgnoreCase) ||
+        name.EndsWith("_proxy", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool AvoidDuplicateLaunch(string processName) =>
+        processName.Equals("vlc", StringComparison.OrdinalIgnoreCase) ||
+        processName.Equals("mpv", StringComparison.OrdinalIgnoreCase) ||
+        processName.StartsWith("PotPlayer", StringComparison.OrdinalIgnoreCase);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint window, uint command);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextLengthW(nint window);
+
+    internal static bool IsActivationCandidate(int style, int extendedStyle, bool hasOwner, bool hasTitle,
+        bool visible, bool minimized, int width, int height)
+    {
+        const int toolWindow = 0x80, noActivate = 0x08000000, minimizeBox = 0x20000, thickFrame = 0x40000;
+        if (hasOwner || !hasTitle || (extendedStyle & (toolWindow | noActivate)) != 0) return false;
+        if (visible && minimized) return true;
+        if (width < 240 || height < 140) return false;
+        return visible || (style & (minimizeBox | thickFrame)) != 0;
+    }
+
+    private static nint FindPlayerWindow(Process process)
+    {
+        int processId = process.Id;
+        nint result = 0;
+        long best = 0;
+        NativeMethods.EnumWindows((hwnd, _) =>
+        {
+            if (NativeMethods.GetWindowThreadProcessId(hwnd, out var pid) == 0 || pid != processId ||
+                !NativeMethods.GetWindowRect(hwnd, out var bounds)) return true;
+            int width = bounds.Right - bounds.Left, height = bounds.Bottom - bounds.Top;
+            bool visible = NativeMethods.IsWindowVisible(hwnd), minimized = NativeMethods.IsIconic(hwnd);
+            if (!IsActivationCandidate(NativeMethods.GetWindowLong(hwnd, -16), NativeMethods.GetWindowLong(hwnd, -20),
+                GetWindow(hwnd, 4) != 0, GetWindowTextLengthW(hwnd) != 0, visible, minimized, width, height))
+                return true;
+            var score = (visible ? 1L << 40 : 0) + (long)width * height;
+            if (score > best) { best = score; result = hwnd; }
+            return true;
+        }, 0);
+        return result != 0 && !process.HasExited && BackgroundPlayerWindow.Owns(result, processId) ? result : 0;
+    }
+
+    private static void Show(nint window)
+    {
+        if (NativeMethods.IsIconic(window)) NativeMethods.ShowWindow(window, NativeMethods.SW_RESTORE);
+        else if (!NativeMethods.IsWindowVisible(window)) NativeMethods.ShowWindow(window, 5);
+        NativeMethods.SetForegroundWindow(window);
+    }
+
+    internal void Activate(string sourceId, nint knownWindow)
     {
         if (string.IsNullOrWhiteSpace(sourceId))
         {
             return;
         }
 
+        if (knownWindow != 0 && NativeMethods.GetWindowThreadProcessId(knownWindow, out int pid) != 0 &&
+            _processResolver.ResolveProcessNames(sourceId).Any(name => PlayerWindowAccess.MatchesProcess(pid, name)))
+        {
+            Show(knownWindow);
+            return;
+        }
+        if (sourceId.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.Ordinal)) return;
+        if (UsesAppsFolder(sourceId) && !sourceId.Contains('!'))
+        {
+            _ = LaunchAsync(new QuickLaunchEntry(sourceId, sourceId, QuickLaunchTargetKind.AppUserModelId, sourceId));
+            return;
+        }
+        using var current = Process.GetCurrentProcess();
+        int session = current.SessionId;
         var executablePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var processName in _processResolver.ResolveProcessNames(sourceId))
         {
@@ -46,11 +125,13 @@ public sealed class MediaSourceActivationService
                 {
                     try
                     {
-                        var handle = process.MainWindowHandle;
+                        if (process.SessionId != session || IsHelper(processName)) continue;
+                        var handle = FindPlayerWindow(process);
                         if (handle == IntPtr.Zero)
                         {
-                            var executablePath = process.MainModule?.FileName;
-                            if (!string.IsNullOrWhiteSpace(executablePath))
+                            if (AvoidDuplicateLaunch(processName)) continue;
+                            var executablePath = PlayerWindowAccess.Executable(process.Id);
+                            if (IsLaunchable(executablePath) && executablePath is not null)
                             {
                                 executablePaths.Add(executablePath);
                             }
@@ -58,8 +139,7 @@ public sealed class MediaSourceActivationService
                             continue;
                         }
 
-                        NativeMethods.ShowWindow(handle, NativeMethods.SW_RESTORE);
-                        NativeMethods.SetForegroundWindow(handle);
+                        Show(handle);
                         return;
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or
@@ -81,9 +161,9 @@ public sealed class MediaSourceActivationService
 
         try
         {
-            if (sourceId.Contains('!') && QuickLaunchSettings.IsAppId(sourceId))
+            if (UsesAppsFolder(sourceId))
             {
-                Process.Start(new ProcessStartInfo
+                using var launchedApp = Process.Start(new ProcessStartInfo
                 {
                     FileName = "explorer.exe",
                     ArgumentList = { $"shell:AppsFolder\\{sourceId}" },
@@ -95,7 +175,7 @@ public sealed class MediaSourceActivationService
             var executablePath = executablePaths.FirstOrDefault(File.Exists);
             if (executablePath is not null)
             {
-                Process.Start(new ProcessStartInfo(executablePath) { UseShellExecute = true });
+                using var launched = Process.Start(new ProcessStartInfo(executablePath) { UseShellExecute = true });
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -110,11 +190,13 @@ public sealed class MediaSourceActivationService
         var displayName = MediaSourceNameFormatter.GetDisplayName(sourceId, Translations.Get("Service.MediaSource.Unknown"));
         if (string.IsNullOrWhiteSpace(sourceId))
             return new MediaSourceDescriptor(string.Empty, displayName, null, null);
-        if (sourceId.Contains('!') && QuickLaunchSettings.IsAppId(sourceId))
+        if (UsesAppsFolder(sourceId))
             return new MediaSourceDescriptor(sourceId, displayName, QuickLaunchTargetKind.AppUserModelId, sourceId);
 
+        using var owner = Process.GetCurrentProcess();
         foreach (var processName in _processResolver.ResolveProcessNames(sourceId))
         {
+            if (IsHelper(processName)) continue;
             var processes = Process.GetProcessesByName(processName);
             try
             {
@@ -122,8 +204,9 @@ public sealed class MediaSourceActivationService
                 {
                     try
                     {
-                        var path = process.MainModule?.FileName;
-                        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                        if (process.SessionId != owner.SessionId) continue;
+                        var path = PlayerWindowAccess.Executable(process.Id);
+                        if (path is not null && IsLaunchable(path))
                             return new MediaSourceDescriptor(sourceId, displayName, QuickLaunchTargetKind.Executable, Path.GetFullPath(path));
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
@@ -147,8 +230,8 @@ public sealed class MediaSourceActivationService
     /// <summary>激活或启动一个经过设置归一化的快速启动项。 / Activates or starts a normalized quick-launch entry.</summary>
     public Task<QuickLaunchResult> LaunchAsync(QuickLaunchEntry entry)
     {
-        if (!string.IsNullOrWhiteSpace(entry.SourceId) && TryActivateRunning(entry.SourceId))
-            return Task.FromResult(QuickLaunchResult.Success);
+        if (!string.IsNullOrWhiteSpace(entry.SourceId) && TryActivateRunning(entry.SourceId) is { } activation)
+            return Task.FromResult(activation);
 
         try
         {
@@ -156,32 +239,39 @@ public sealed class MediaSourceActivationService
             switch (entry.Kind)
             {
                 case QuickLaunchTargetKind.AppUserModelId when QuickLaunchSettings.IsAppId(target):
-                    Process.Start(new ProcessStartInfo
+                {
+                    using var launchedApp = Process.Start(new ProcessStartInfo
                     {
                         FileName = "explorer.exe",
                         ArgumentList = { $"shell:AppsFolder\\{target}" },
                     UseShellExecute = false
                     });
                     return Task.FromResult(QuickLaunchResult.Success);
+                }
                 case QuickLaunchTargetKind.Executable
-                    when File.Exists(target) && string.Equals(Path.GetExtension(target), ".exe", StringComparison.OrdinalIgnoreCase):
+                    when QuickLaunchSettings.IsLocalFileTarget(target) && new DriveInfo(target[..3]).DriveType != DriveType.Network && File.Exists(target) && string.Equals(Path.GetExtension(target), ".exe", StringComparison.OrdinalIgnoreCase):
                 case QuickLaunchTargetKind.Shortcut
-                    when File.Exists(target) && string.Equals(Path.GetExtension(target), ".lnk", StringComparison.OrdinalIgnoreCase):
-                    Process.Start(new ProcessStartInfo(Path.GetFullPath(target)) { UseShellExecute = true });
+                    when QuickLaunchSettings.IsLocalFileTarget(target) && new DriveInfo(target[..3]).DriveType != DriveType.Network && File.Exists(target) && string.Equals(Path.GetExtension(target), ".lnk", StringComparison.OrdinalIgnoreCase):
+                {
+                    using var file = Process.Start(new ProcessStartInfo(Path.GetFullPath(target)) { UseShellExecute = entry.Kind == QuickLaunchTargetKind.Shortcut });
                     return Task.FromResult(QuickLaunchResult.Success);
+                }
                 default:
                     return Task.FromResult(QuickLaunchResult.InvalidTarget);
             }
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException or ArgumentException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"[MediaSourceActivationService] Quick launch failed: {ex}");
             return Task.FromResult(QuickLaunchResult.Failed);
         }
     }
 
-    private bool TryActivateRunning(string sourceId)
+    private QuickLaunchResult? TryActivateRunning(string sourceId)
     {
+        if (sourceId.Contains("._crx_", StringComparison.OrdinalIgnoreCase)) return null;
+        bool refuseDuplicate = false;
+        using var owner = Process.GetCurrentProcess();
         foreach (var processName in _processResolver.ResolveProcessNames(sourceId))
         {
             var processes = Process.GetProcessesByName(processName);
@@ -191,11 +281,12 @@ public sealed class MediaSourceActivationService
                 {
                     try
                     {
-                        if (process.MainWindowHandle == IntPtr.Zero)
-                            continue;
-                        NativeMethods.ShowWindow(process.MainWindowHandle, NativeMethods.SW_RESTORE);
-                        NativeMethods.SetForegroundWindow(process.MainWindowHandle);
-                        return true;
+                        if (IsHelper(processName) || process.SessionId != owner.SessionId) continue;
+                        refuseDuplicate |= AvoidDuplicateLaunch(processName);
+                        var window = FindPlayerWindow(process);
+                        if (window == 0) continue;
+                        Show(window);
+                        return QuickLaunchResult.Success;
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
                     {
@@ -211,7 +302,7 @@ public sealed class MediaSourceActivationService
                 }
             }
         }
-        return false;
+        return refuseDuplicate ? QuickLaunchResult.Failed : null;
     }
 
 }

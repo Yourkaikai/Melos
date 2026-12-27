@@ -127,7 +127,11 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         }
     }
 
-    public string AccountsSummary => Translations.Get(!QQMusicFavoriteEnabled
+    public string AccountsSummary => QQMusicFavoriteEnabled && CanRemoveQQMusic && !HasQQMusicCredential
+        ? Translations.Get(CanRemoveNetEase && !HasNetEaseCredential ? "Media.Accounts.ReadBoth" : "Media.Accounts.ReadQQ")
+        : QQMusicFavoriteEnabled && CanRemoveNetEase && !HasNetEaseCredential
+        ? Translations.Get("Media.Accounts.ReadNetEase")
+        : Translations.Get(!QQMusicFavoriteEnabled
         ? "Media.Accounts.Off"
         : (HasQQMusicCredential, HasNetEaseCredential) switch
         {
@@ -198,6 +202,9 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     }
 
     /// <summary>当前是否已保存 QQ 音乐凭据（控制退出按钮显隐）。/ Whether a QQ Music credential is stored (controls sign-out button visibility).</summary>
+    public bool CanRemoveQQMusic => !string.IsNullOrWhiteSpace(SettingsManager.Current.QQMusicFavorite.CookieCipher);
+    public bool CanRemoveNetEase => !string.IsNullOrWhiteSpace(SettingsManager.Current.NetEaseFavorite.CookieCipher);
+
     public bool HasQQMusicCredential => ReadableQQMusicCredential(SettingsManager.Current.QQMusicFavorite.CookieCipher);
 
     internal static bool ReadableQQMusicCredential(string? value) => QQMusicCookieVault.Load(value) is not null;
@@ -506,6 +513,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             _ => "Media.QQMusicFavorite.Status.NetworkError"
         };
         SetQQMusicFavoriteStatus(status, result.Uin, replacing && result.Outcome != QQMusicFavoriteOutcome.Success);
+        OnPropertyChanged(nameof(CanRemoveQQMusic));
         OnPropertyChanged(nameof(HasQQMusicCredential));
     }
 
@@ -533,6 +541,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
 
     private void ShowSavedQQMusicCredential()
     {
+        OnPropertyChanged(nameof(CanRemoveQQMusic));
         OnPropertyChanged(nameof(HasQQMusicCredential));
         SetQQMusicFavoriteStatus(HasQQMusicCredential ? "Media.QQMusicFavorite.Status.Saved" :
             SettingsManager.Current.QQMusicFavorite.CookieCipher is null ? "Media.QQMusicFavorite.Status.NotConfigured" :
@@ -542,6 +551,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     private void ShowSavedNetEaseCredential()
     {
         var saved = NetEaseCookieVault.Load(SettingsManager.Current.NetEaseFavorite.CookieCipher);
+        OnPropertyChanged(nameof(CanRemoveNetEase));
         OnPropertyChanged(nameof(HasNetEaseCredential));
         SetNetEaseFavoriteStatus(
             saved is not null ? "Media.NetEaseFavorite.Status.Valid" :
@@ -567,6 +577,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         CancelQQMusicVerification();
         SettingsManager.SetQQMusicFavoriteSettings(
             SettingsManager.Current.QQMusicFavorite with { CookieCipher = cipher });
+        OnPropertyChanged(nameof(CanRemoveQQMusic));
         OnPropertyChanged(nameof(HasQQMusicCredential));
         var displayId = !string.IsNullOrWhiteSpace(result.NickName) ? result.NickName : result.Uin;
         SetQQMusicFavoriteStatus(
@@ -581,6 +592,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         CancelQQMusicVerification();
         SettingsManager.SetQQMusicFavoriteSettings(
             SettingsManager.Current.QQMusicFavorite with { CookieCipher = null });
+        OnPropertyChanged(nameof(CanRemoveQQMusic));
         OnPropertyChanged(nameof(HasQQMusicCredential));
         SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.NotConfigured", string.Empty);
     }
@@ -604,6 +616,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         var identity = !string.IsNullOrWhiteSpace(result.NickName)
             ? result.NickName
             : (!string.IsNullOrWhiteSpace(parsed.DisplayIdentity) ? parsed.DisplayIdentity : result.Uin);
+        OnPropertyChanged(nameof(CanRemoveNetEase));
         OnPropertyChanged(nameof(HasNetEaseCredential));
         SetNetEaseFavoriteStatus("Media.NetEaseFavorite.Status.Valid", identity);
     }
@@ -614,6 +627,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     {
         SettingsManager.SetNetEaseFavoriteSettings(
             SettingsManager.Current.NetEaseFavorite with { CookieCipher = null });
+        OnPropertyChanged(nameof(CanRemoveNetEase));
         OnPropertyChanged(nameof(HasNetEaseCredential));
         SetNetEaseFavoriteStatus("Media.NetEaseFavorite.Status.NotConfigured", string.Empty);
     }
@@ -696,7 +710,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             SetStatus("Media.Status.OnlyExistingFiles");
             return;
         }
-        var entry = new QuickLaunchEntry(Guid.NewGuid().ToString("N"), Path.GetFileNameWithoutExtension(path), kind.Value, Path.GetFullPath(path));
+        var entry = new QuickLaunchEntry(Guid.NewGuid().ToString("N"), Path.GetFileNameWithoutExtension(path), kind.Value, Path.GetFullPath(path),
+            kind == QuickLaunchTargetKind.Shortcut ? ConnectionLaunchPolicy.ShortcutSource(path) : null);
         SetStatus(AddQuickLaunch(entry));
     }
 
@@ -926,9 +941,11 @@ public partial class ExtraFeaturesViewModel : ObservableObject
                 case nameof(AppSettings.QQMusicFavorite):
                     OnPropertyChanged(nameof(QQMusicFavoriteEnabled));
                     if (!QQMusicFavoriteEnabled) CancelQQMusicVerification();
+                    ShowSavedQQMusicCredential();
                     OnPropertyChanged(nameof(AccountsSummary));
                     break;
                 case nameof(AppSettings.NetEaseFavorite):
+                    ShowSavedNetEaseCredential();
                     OnPropertyChanged(nameof(AccountsSummary));
                     break;
                 default:

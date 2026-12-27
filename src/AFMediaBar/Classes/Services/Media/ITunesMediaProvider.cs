@@ -92,6 +92,13 @@ internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IM
             _timer.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ForceRefreshNow));
             return;
         }
+        if (!Allowed)
+        {
+            _generation++;
+            _timer.Stop();
+            Clear();
+            return;
+        }
         _timer.Interval = TimeSpan.FromMilliseconds(75);
         _timer.Start();
     }

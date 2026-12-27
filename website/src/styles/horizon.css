@@ -5,6 +5,7 @@
   --paper: #fff;
   --grey: #53686d;
   --rule: rgb(15 49 57 / 14%);
+  --nav-height: 72px;
   --nav-height: clamp(72px, 8.8svh, 98px);
 }
 
@@ -35,6 +36,7 @@
   width: 39px;
   height: 24px;
   background: currentColor;
+  -webkit-mask: url("/assets/melos-mark.svg") center / contain no-repeat;
   mask: url("/assets/melos-mark.svg") center / contain no-repeat;
 }
 .topbar__nav { gap: clamp(0px, 1.55vw, 34px); }
@@ -85,6 +87,7 @@
   display: grid;
   justify-items: center;
   grid-template-rows: 56fr 32fr 12fr;
+  height: max(680px, 100vh);
   height: max(680px, 100svh);
   grid-template-columns: minmax(0, 1fr);
   color: var(--coast);
@@ -111,7 +114,7 @@
   inset: 0;
   z-index: 1;
   isolation: isolate;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
   pointer-events: none;
   background: linear-gradient(#a8cfe0, #f6f7f3 50%, #71999e 64%, #0e3747);
 }
@@ -120,7 +123,7 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
   pointer-events: none;
   transition: filter 860ms ease-in-out;
 }
@@ -155,7 +158,7 @@
   z-index: -2;
   left: 50%;
   top: 50%;
-  translate: -50% -50%;
+  transform: translate(-50%, -50%);
   width: 100%;
   min-height: 100%;
   width: max(100%, 177.778cqh);
@@ -245,6 +248,7 @@
   place-items: center;
   position: absolute;
   right: max(4vw, 18px);
+  bottom: 18px;
   bottom: clamp(18px, 4svh, 50px);
   color: white;
   width: 40px;
@@ -377,8 +381,8 @@ span.native-frame { position: relative; }
 .native-action:active { transform: translateY(-50%) scale(.96); background: #102b322e; }
 .native-progress {
   cursor: pointer;
-  bottom: -17%;
-  height: 42%;
+  top: 84%;
+  height: 33%;
   margin: 0;
   padding: 0;
   opacity: 0;
@@ -408,7 +412,7 @@ span.native-frame { position: relative; }
   .horizon-copy p { max-width: 24em; font-size: 1rem; }
 }
 @media (max-width: 580px) {
-  .horizon { height: max(640px, 100svh); }
+  .horizon { height: max(640px, 100vh); height: max(640px, 100svh); }
   :lang(en) .horizon-copy h1 { max-width: 10em; margin-inline: auto; font-size: clamp(2rem, 10vw, 3.5rem); }
   :lang(en) .horizon-copy p { width: min(100%, 20em); font-size: .91rem; }
   .horizon-copy p span { display: block; }
@@ -419,7 +423,7 @@ span.native-frame { position: relative; }
   .horizon-next { font-size: .77rem; }
   .listen { max-width: calc(100% - 30px); }
   .native-action::before { content: ""; position: absolute; inset: -7px 0 0; }
-  .native-progress { min-height: 21px; top: 78%; bottom: auto; }
+  .native-progress { min-height: 21px; top: 84%; bottom: auto; }
 }
 @media (max-width: 360px) {
   .horizon-version { font-size: .68rem; }
@@ -427,6 +431,34 @@ span.native-frame { position: relative; }
   .topbar__dl { padding-inline: 9px; margin-inline-start: 0; }
   .brand-mark { font-size: 1.18rem; gap: 5px; }
   .brand-symbol { width: 28px; }
+}
+@media (max-height: 600px) {
+  :root { --nav-height: 54px; }
+  .horizon {
+    height: max(350px, 100vh);
+    height: max(350px, 100svh);
+    grid-template-rows: minmax(min-content, 64fr) 19fr minmax(56px, 17fr);
+  }
+  .horizon-copy h1, :lang(en) .horizon-copy h1 {
+    font-size: clamp(1.65rem, 8.8vh, 2.8rem);
+    max-width: none;
+  }
+  .horizon-copy p, :lang(en) .horizon-copy p {
+    width: auto;
+    max-width: none;
+    margin-top: 6px;
+    line-height: 1.4;
+    font-size: .9rem;
+  }
+  .horizon-copy p span { display: inline; }
+  .horizon-download { min-height: 40px; margin-top: 11px; font-size: .94rem; }
+  .horizon-version { margin-top: 6px; font-size: .74rem; }
+  .horizon-next { margin-bottom: 6px; gap: 0; }
+  .horizon-motion { bottom: 10px; }
+  .listen { width: min(440px, 86vw); }
+}
+@media (max-height: 600px) and (max-width: 520px) {
+  .horizon { height: max(415px, 100vh); height: max(415px, 100svh); }
 }
 @media (prefers-reduced-motion: reduce) {
   .horizon *, .topbar *, .native-capsule * { animation: none !important; transition: none !important; }

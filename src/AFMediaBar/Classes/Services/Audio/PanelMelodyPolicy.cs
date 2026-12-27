@@ -117,7 +117,7 @@ public static class PanelMelodyPolicy
         int boundary = LyricLineIndexPolicy.FindIndex(lines, position);
         int previousIndex = boundary, nextIndex = boundary + 1;
         while (previousIndex >= 0 && string.IsNullOrWhiteSpace(lines[previousIndex].Text)) previousIndex--;
-        while (nextIndex < lines.Count && string.IsNullOrWhiteSpace(lines[nextIndex].Text)) nextIndex++;
+        while (nextIndex < lines.Count && (lines[nextIndex].IsBackground || string.IsNullOrWhiteSpace(lines[nextIndex].Text))) nextIndex++;
         LyricLine? previous = previousIndex >= 0 ? lines[previousIndex] : null;
         LyricLine? next = nextIndex < lines.Count ? lines[nextIndex] : null;
 
@@ -137,6 +137,7 @@ public static class PanelMelodyPolicy
         if (ResolveSungEnd(previous) is not { } prevEnd)
             return PanelMelodyStageMode.Hidden;
 
+        prevEnd = Math.Max(prevEnd, VocalEnds.GetValue(document, ResolveVocalEnds)[previousIndex]);
         if (next is not null)
         {
             double gap = next.Start - prevEnd;
@@ -463,6 +464,23 @@ public static class PanelMelodyPolicy
                 return adjusted;
         }
         return ok.ToColor();
+    }
+
+    // The most recently started line may be a short duet over a longer voice.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<LyricDocument, double[]> VocalEnds = new();
+
+    private static double[] ResolveVocalEnds(LyricDocument document)
+    {
+        var ends = new double[document.Lines.Count];
+        double latest = double.NegativeInfinity;
+        for (int i = 0; i < ends.Length; i++)
+        {
+            var line = document.Lines[i];
+            if (!string.IsNullOrWhiteSpace(line.Text) && ResolveSungEnd(line) is { } end)
+                latest = Math.Max(latest, end);
+            ends[i] = latest;
+        }
+        return ends;
     }
 
     private static double? ResolveSungEnd(LyricLine line)

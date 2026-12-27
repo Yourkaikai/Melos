@@ -33,6 +33,8 @@
 
   const stripCanvas = document.createElement('canvas');
   const stripCtx = stripCanvas.getContext('2d');
+  const sustainCanvas = document.createElement('canvas');
+  const sustainCtx = sustainCanvas.getContext('2d');
   const settledCanvas = document.createElement('canvas');
   const settledCtx = settledCanvas.getContext('2d');
   let capturingSettled = false;
@@ -65,6 +67,7 @@
     settledCache.plan = null;
     stripCanvas.width = stripCanvas.height = 1;
     settledCanvas.width = settledCanvas.height = 1;
+    sustainCanvas.width = sustainCanvas.height = 1;
   }
 
   const inkByLayout = new WeakMap();
@@ -168,6 +171,7 @@
         b.fillRect(0, 0, w, h);
         g.drawImage(bevel, 0, 0);
       }
+      bevel.width = bevel.height = 0;
     } else if (styleTag === 'fold') {
       // 60-degree sapphire crystal facet sheen inside strokes matching maelstrom folds
       const fGrad = g.createLinearGradient(0, h * 0.85, w * 0.9, h * 0.1);
@@ -402,8 +406,10 @@
     ctx.restore();
   }
 
-  function prepareStrip(ctx, plan) {
-    const { size, glyphs } = plan;
+  function prepareStrip(ctx, plan, canvas = stripCanvas, layer = stripCtx) {
+    const { size } = plan;
+    const visible = plan.glyphs.filter(g => g.inkBounds || g.isColorEmoji);
+    const glyphs = visible.length ? visible : [plan.glyphs[0]];
     const pad = Math.ceil(size * 0.72);
     const x = Math.floor(Math.min(...glyphs.map(g => g.left))) - pad;
     const y = Math.floor(Math.min(...glyphs.map(g => g.top))) - pad;
@@ -412,13 +418,13 @@
     const dpi = Math.min(2, Math.max(1, ctx.getTransform().a));
     const pw = Math.max(1, Math.ceil(width * dpi));
     const ph = Math.max(1, Math.ceil(height * dpi));
-    if (stripCanvas.width !== pw || stripCanvas.height !== ph) {
-      stripCanvas.width = pw;
-      stripCanvas.height = ph;
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
     }
-    stripCtx.setTransform(1, 0, 0, 1, 0, 0);
-    stripCtx.clearRect(0, 0, pw, ph);
-    stripCtx.setTransform(dpi, 0, 0, dpi, -x * dpi, -y * dpi);
+    layer.setTransform(1, 0, 0, 1, 0, 0);
+    layer.clearRect(0, 0, pw, ph);
+    layer.setTransform(dpi, 0, 0, dpi, -x * dpi, -y * dpi);
     return { x, y, width, height, dpi };
   }
 
@@ -568,7 +574,7 @@
 
     const { enters, leaves, telemetry } = timing;
     const rect = prepareStrip(ctx, plan);
-    const gf = window.focusGradFlow?.getState?.() || { time: frame.t, time2: frame.t * 0.6 };
+    const gf = (stage.engine === 'gradflow' && window.focusGradFlow?.getState?.()) || { time: frame.t, time2: frame.t * 0.6 };
     const bands = 12;
     const size = plan.size;
     const isWave = variant === 'wave';
@@ -695,6 +701,7 @@
     if (stage.ink?.core) {
       const coreTint = makeTintedMask(mask, stage.ink.core);
       g.drawImage(coreTint, 0, 0, box, box);
+      coreTint.width = coreTint.height = 0;
     }
     for (const p of marks) {
       g.fillStyle = dustColors[p.tone];
@@ -969,7 +976,7 @@
     const { enters, leaves, telemetry } = timing;
     const rect = prepareStrip(ctx, plan);
     const size = plan.size;
-    const gf = window.focusGradFlow?.getState?.() || { scale: 1, time: frame.t };
+    const gf = (stage.engine === 'gradflow' && window.focusGradFlow?.getState?.()) || { scale: 1, time: frame.t };
     const aspect = frame.w / Math.max(frame.h, 1);
 
     for (let i = 0; i < plan.glyphs.length; i++) {
@@ -1131,7 +1138,7 @@
     const { enters, leaves, telemetry } = timing;
     const rect = prepareStrip(ctx, plan);
     const size = plan.size;
-    const gf = window.focusGradFlow?.getState?.() || { time: frame.t };
+    const gf = (stage.engine === 'gradflow' && window.focusGradFlow?.getState?.()) || { time: frame.t };
     const t = frame.reduced ? 0 : gf.time;
 
     const raySrcX = frame.w * 0.5 + frame.h * 0.18 * Math.sin(t * 0.12);
@@ -1285,7 +1292,7 @@
     const { enters, leaves, telemetry } = timing;
     const rect = prepareStrip(ctx, plan);
     const size = plan.size;
-    const gf = window.focusGradFlow?.getState?.() || { time: frame.t };
+    const gf = (stage.engine === 'gradflow' && window.focusGradFlow?.getState?.()) || { time: frame.t };
     const t = frame.reduced ? 0 : gf.time;
 
     const coronaAngle = t * 0.21 + 1.2;
@@ -1674,6 +1681,17 @@
       fx.drawBack(ctx, frame, plan, effectiveStage, timing, motifs, semanticMode);
     }
 
+    // destination-out must fade only the glyphs. Use one reusable line-sized
+    // surface only while a sustained cue overlaps a semantic backdrop.
+    const composite = ctx;
+    // Particle trails and screen blends need the full destination. Their glyphs
+    // keep their original opacity on a semantic backdrop instead of erasing it.
+    const direct = Boolean(airTheme || !STRIP_ENGINES.has(inkStyle));
+    const sustain = hasWords && !direct && motifs.length && frame.wordCues.some(cue =>
+      cue && cue.end - cue.start >= .56 && frame.age >= cue.start && frame.age < cue.end)
+      ? prepareStrip(ctx, plan, sustainCanvas, sustainCtx) : null;
+    if (sustain) ctx = sustainCtx;
+
     // 2. Kinetic Ink Engine with Per-Glyph Semantic Motion (tilt/sway/float/heartbeat/flash scale)
     let telemetry = timing.telemetry;
     // A solo line reveals only the words whose cues have started (BUG-701).
@@ -1730,7 +1748,11 @@
       drawSourceEmoji(ctx, plan, timing, mods);
     }
 
-    if (hasWords) shadeSustain(ctx, frame, plan, timing);
+    if (hasWords && (!direct || !motifs.length)) shadeSustain(ctx, frame, plan, timing);
+    if (sustain) {
+      ctx = composite;
+      ctx.drawImage(sustainCanvas, sustain.x, sustain.y, sustainCanvas.width / sustain.dpi, sustainCanvas.height / sustain.dpi);
+    }
 
     // 3. Inner Stroke Illumination Pass ("亮" lights up from inside its own strokes, "光" warms under spotlight)
     if (mods) {
@@ -1813,7 +1835,8 @@
       for (const item of baked) {
         if (!item) continue;
         for (const value of Object.values(item)) {
-          if (value?.getContext) value.width = value.height = 0;
+          const surface = value?.getContext ? value : value?.canvas;
+      if (surface?.getContext) surface.width = surface.height = 0;
         }
         for (const layer of item.layers || []) freeLayer(layer);
       }
@@ -1826,15 +1849,19 @@
         glowMaskCache.delete(mask);
       }
     }
+    window.focusSemanticFX?.release?.(plan);
     window.focusAirStage?.release?.(plan, freeLayer);
     window.focusGold?.release?.(plan, freeLayer);
   }
 
   function freeLayer(layer) {
     for (const value of Object.values(layer)) {
-      if (value?.getContext) value.width = value.height = 0;
+      const surface = value?.getContext ? value : value?.canvas;
+      if (surface?.getContext) surface.width = surface.height = 0;
     }
   }
 
-  window.focusKineticStage = { draw, prepareNext, release, clear() { cancelNext(); clearStripBuffers(); } };
+  window.focusKineticStage = { draw, prepareNext, release,
+    invalidateBackground() { settledCache.valid = false; },
+    clear() { cancelNext(); clearStripBuffers(); } };
 })();

@@ -75,6 +75,7 @@ namespace AFMediaBar.Views.Pages
                 _performanceSubscriptionsAttached = true;
                 Translations.LanguageChanged += OnLanguageChanged;
                 HardwarePerformanceTierPolicy.TierChanged += OnPerformanceTierChanged;
+        HardwarePerformanceTierPolicy.PowerProfileChanged += OnBudgetChanged;
                 SettingsManager.SettingsChanged += OnSettingsChanged;
                 _persistence.SaveStatusChanged += OnSaveStatusChanged;
                 _settingsOwner = Window.GetWindow(this);
@@ -100,6 +101,7 @@ namespace AFMediaBar.Views.Pages
             ClearPointerCheck();
             Translations.LanguageChanged -= OnLanguageChanged;
             HardwarePerformanceTierPolicy.TierChanged -= OnPerformanceTierChanged;
+        HardwarePerformanceTierPolicy.PowerProfileChanged -= OnBudgetChanged;
             SettingsManager.SettingsChanged -= OnSettingsChanged;
             _persistence.SaveStatusChanged -= OnSaveStatusChanged;
             if (_settingsOwner is not null)
@@ -154,6 +156,7 @@ namespace AFMediaBar.Views.Pages
             {
                 ClearPointerCheck();
                 RestorePointerFocus();
+                ReportStatus.Text = string.Empty;
                 RefreshPerformanceModeUi();
             });
 
@@ -208,7 +211,10 @@ namespace AFMediaBar.Views.Pages
             _ => Translations.Get("About.Row.ClickCheck.Inconclusive")
         };
 
-        private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e) =>
+        private void OnBudgetChanged(object? sender, EventArgs e) =>
+        Dispatcher.InvokeAsync(() => { if (IsLoaded) RefreshPerformanceModeUi(); });
+
+    private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e) =>
             Dispatcher.BeginInvoke(RefreshPerformanceModeUi);
 
         private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)

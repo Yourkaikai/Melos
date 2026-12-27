@@ -80,6 +80,10 @@ public partial class DesktopMusicCardWindow
             });
             _collar = Ink(_pressed?.Collar ?? Color.FromRgb(25,24,32));
             _lightInk = Ink(_pale ? Mix(bloom,Colors.Black,.66) : Mix(bloom,Colors.White,.44));
+            if (SystemParameters.HighContrast)
+                _lightInk = SystemColors.WindowTextBrush;
+            else if (_card._appliedVisualTheme != PlayerVisualTheme.Default)
+                _lightInk = Ink(ReadableTurntableInk(((SolidColorBrush)_lightInk).Color, _card._activeColorField.FieldMid));
             _needle = Stroke(_lightInk,1.33);
             _activeNeedle = Stroke(_lightInk,2.1);
         }
@@ -167,7 +171,9 @@ public partial class DesktopMusicCardWindow
             g.Pop();
             if (_fold <= .001) return;
             g.PushClip(_paper);
-            if (_card._desktopAppearance.Material is DesktopCardMaterial.FollowPanel or DesktopCardMaterial.AlbumColor &&
+            if (SystemParameters.HighContrast)
+                g.DrawGeometry(SystemColors.WindowBrush, null, _paper);
+            else if (_card._desktopAppearance.Material is DesktopCardMaterial.FollowPanel or DesktopCardMaterial.AlbumColor &&
                 _card._appliedVisualTheme == PlayerVisualTheme.Default && _art != null)
             {
                 g.DrawRectangle(_art,null,new Rect(59,32,494,494));
@@ -207,7 +213,7 @@ public partial class DesktopMusicCardWindow
         private void DrawSleeveType(DrawingContext g)
         {
             void Write(FormattedText text, double x, double y) =>
-                g.DrawText(text,new Point(x,y-text.Height/2));
+                g.DrawText(text,new Point(x + UnboundedRtlOrigin(text),y-text.Height/2));
             var lines = _card._lyricsVisible ? Track.Lyrics?.Document.Lines : null;
             int index = lines is { Count: > 0 } ? LyricLineIndexPolicy.FindIndex(lines, Seconds) : -1;
             FollowVerse(lines,index);
@@ -288,8 +294,8 @@ public partial class DesktopMusicCardWindow
                 if (wrapped && lead.Height>42.1)
                 {
                     lead = Measure(phrase,16,0,_ink,true,active:true);
-                    offset = Components.LyricScrollViewport.Offset(lead.Width,range,progress,
-                        DesktopMotion.UseContinuousMotion && !SystemParameters.HighContrast);
+                    offset = Components.LyricScrollViewport.DirectedOffset(lead.Width,range,progress,
+                        DesktopMotion.UseContinuousMotion && !SystemParameters.HighContrast, lead.FlowDirection == FlowDirection.RightToLeft);
                 }
                 _reading.Rect = new Rect(x-2,y-25,range+4,50);
                 g.PushClip(_reading);
@@ -298,7 +304,7 @@ public partial class DesktopMusicCardWindow
                     Track.Lyrics?.Document.SyncType != LyricsSyncType.Unsynced && !prelude &&
                     !SystemParameters.HighContrast && words.TimingLine != null)
                 {
-                    double start = Components.KineticLyricPresenter.UseRtlShaping(phrase) ? lead.Width * (1 - progress) : 0;
+                    double start = Components.KineticLyricPresenter.UseRtlShaping(phrase) ? range - lead.Width * progress : 0;
                     _sung.Rect = new Rect(x-2+start,y-25,lead.Width*progress+2,50);
                     g.PushClip(_sung);
                     Write(Measure(phrase,25,range,_lightInk,true,active:true),x,y);
@@ -307,7 +313,7 @@ public partial class DesktopMusicCardWindow
                 g.Pop();
                 if (showTranslation)
                 {
-                    g.PushOpacity(.83*strength);
+                    g.PushOpacity((SystemParameters.HighContrast || _card._appliedVisualTheme != PlayerVisualTheme.Default ? 1 : .83) * strength);
                     Write(Measure(translation!,13,range,_lightInk,true,single:true),x-7,y+23);
                     g.Pop();
                 }

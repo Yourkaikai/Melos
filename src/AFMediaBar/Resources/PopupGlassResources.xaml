@@ -17,7 +17,7 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="FontFamily" Value="{DynamicResource AfSettingsTypeface}" />
         <Setter Property="FontSize" Value="11.5" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="Padding" Value="9.5,4.5" />
         <Setter Property="HasDropShadow" Value="False" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
@@ -27,7 +27,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ToolTip">
                     <Grid Margin="8,5,8,10">
-                        <Border Background="{TemplateBinding Background}" CornerRadius="7" IsHitTestVisible="False" SnapsToDevicePixels="False">
+                        <Border Visibility="{DynamicResource AfPopupShadowVisibility}" Background="{TemplateBinding Background}" CornerRadius="7" IsHitTestVisible="False" SnapsToDevicePixels="False">
                             <Border.Effect>
                                 <DropShadowEffect BlurRadius="14" Direction="270" Opacity="0.28" ShadowDepth="3" Color="#000000" />
                             </Border.Effect>
@@ -83,7 +83,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ContextMenu}">
                     <Grid Margin="8,5,8,12">
-                        <Border Background="{TemplateBinding Background}" CornerRadius="12" IsHitTestVisible="False" SnapsToDevicePixels="False">
+                        <Border Visibility="{DynamicResource AfPopupShadowVisibility}" Background="{TemplateBinding Background}" CornerRadius="12" IsHitTestVisible="False" SnapsToDevicePixels="False">
                             <Border.Effect>
                                 <DropShadowEffect BlurRadius="20" Direction="270" Opacity="0.34" ShadowDepth="6" Color="#000000" />
                             </Border.Effect>
@@ -188,7 +188,7 @@
                             <Grid Margin="8,5,8,12"
                                   TextOptions.TextFormattingMode="Ideal"
                                   TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
-                                <Border Background="{DynamicResource AppMenuBackgroundBrush}" CornerRadius="12" IsHitTestVisible="False" SnapsToDevicePixels="False">
+                                <Border Visibility="{DynamicResource AfPopupShadowVisibility}" Background="{DynamicResource AppMenuBackgroundBrush}" CornerRadius="12" IsHitTestVisible="False" SnapsToDevicePixels="False">
                                     <Border.Effect>
                                         <DropShadowEffect BlurRadius="20" Direction="270" Opacity="0.34" ShadowDepth="6" Color="#000000" />
                                     </Border.Effect>
@@ -223,7 +223,7 @@
                             <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible" />
                             <Setter TargetName="IconSite" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
                             <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
-                            <Setter Property="FontWeight" Value="Medium" />
+                            <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
                         </Trigger>
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="RowSurface" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />

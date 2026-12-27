@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Music2, Search, X } from 'lucide-react';
 import { SITE_COPY, type Locale } from '../data/content';
 
 // The two localizations share player order, including the alias lookup below.
@@ -19,9 +19,9 @@ export function ArchitectureSection({ locale }: ArchitectureSectionProps) {
   const query = search.toLowerCase().replace(/\s/g, '');
   const matches = players.map((player, index) => ({
     ...player, icon: playerIcons[index],
-  })).filter(({ name }, index) => {
+  })).filter(({ name, note }, index) => {
     const alias = SITE_COPY[zh ? 'en' : 'zh'].arch.players[index]?.name;
-    return [name, alias].join(' ').toLowerCase().replace(/\s/g, '').includes(query);
+    return [name, alias, note, SITE_COPY[zh ? 'en' : 'zh'].arch.players[index]?.note].join(' ').toLowerCase().replace(/\s/g, '').includes(query);
   });
 
   const specs = [
@@ -90,9 +90,9 @@ export function ArchitectureSection({ locale }: ArchitectureSectionProps) {
         </div>
         <div id="player-list">
           {matches.map(({ name, note, icon }) => (
-            <details className="hairline-details" key={icon} name="music-app">
+            <details className="hairline-details" key={name} name="music-app">
               <summary>
-                <img src={'./assets/players/' + icon} width="28" height="28" loading="lazy" alt="" />
+                {icon ? <img src={'./assets/players/' + icon} width="28" height="28" loading="lazy" alt="" /> : <Music2 size={24} aria-hidden="true" />}
                 <span>{name}</span>
               </summary>
               <p className="hairline-details__body">{note}</p>

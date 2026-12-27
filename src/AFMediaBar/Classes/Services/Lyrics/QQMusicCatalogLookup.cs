@@ -115,13 +115,11 @@ internal static class QQMusicCatalogLookup
                         continue;
                     }
 
-                    var sdkScore = CompareHelper.CompareTrack(track, candidate);
                     var policyScore = LyricsMatchPolicy.Evaluate(track, candidate, request.ArtistSeparators);
-                    if (!requireSameRelease && policyScore == CompareHelper.MatchType.NoMatch)
-                        continue;
+                    if (policyScore == CompareHelper.MatchType.NoMatch) continue;
                     candidate.MatchType = request.MatchStrictness == LyricsMatchStrictness.Exact
-                        ? sdkScore
-                        : (requireSameRelease ? (policyScore > sdkScore ? policyScore : sdkScore) : policyScore);
+                        ? (CompareHelper.MatchType)Math.Min((int)CompareHelper.CompareTrack(track, candidate), (int)policyScore)
+                        : policyScore;
                     if (candidate.MatchType != CompareHelper.MatchType.NoMatch && candidate.MatchType >= minimumMatch)
                         verified.Add(candidate);
                 }

@@ -8,8 +8,6 @@ using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Windows.Media.Control;
-using WindowsMediaController;
-using MediaSession = WindowsMediaController.MediaManager.MediaSession;
 
 namespace AFMediaBar.Layout.Tests;
 
@@ -48,6 +46,54 @@ public sealed class MediaSourceSelectionTests
         Set(service, "_dispatcher", Dispatcher.CurrentDispatcher);
         Set(service, "_pendingRefresh", 2); // Leave the catalog refresh queued. No system catalog runs in this test.
         return service;
+    }
+
+    [STATestMethod]
+    public void Bug938_AppleTitleGapTemporarilyAcceleratesTheExistingWatchdogOnlyOnce()
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var catalog = new MediaSessionCatalog();
+        var service = Create(selection);
+        var timer = new DispatcherTimer();
+        var system = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        Set(service, "_appleSnapshotTimer", timer);
+        Set(service, "_systemResyncTimer", system);
+        Set(service, "_catalog", catalog);
+        Set(selection, "<SelectedSourceId>k__BackingField", AppleMusicTimeline.SourceId);
+        var gap = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, IsPlaying = true, Title = " ", SourceId = AppleMusicTimeline.SourceId
+        };
+        void Publish(MediaSnapshot snapshot)
+        {
+            Set(service, "_lastResolvedSnapshot", snapshot);
+            Invoke(service, "UpdateAppleSnapshotTimer", snapshot);
+        }
+        try
+        {
+            foreach (var delay in new[] { 1200, 3000, 6000 })
+            {
+                for (var i = 0; i < 10; i++) Publish(gap);
+                Assert.IsTrue(timer.IsEnabled);
+                Assert.AreEqual(TimeSpan.FromMilliseconds(delay), timer.Interval);
+                Invoke(service, "OnAppleSnapshotTick", timer, EventArgs.Empty);
+            }
+            for (var i = 0; i < 100; i++) Publish(gap);
+            Assert.IsTrue(timer.Interval >= TimeSpan.FromSeconds(12));
+            Publish(gap with { Title = "Song" });
+            Publish(gap);
+            Assert.AreEqual(TimeSpan.FromMilliseconds(1200), timer.Interval);
+            Publish(gap with { IsPlaying = false });
+            Assert.IsTrue(timer.Interval >= TimeSpan.FromSeconds(20));
+            system.Start();
+            Publish(gap);
+            system.Stop();
+            Publish(gap);
+            Assert.IsTrue(timer.Interval >= TimeSpan.FromSeconds(12));
+            Publish(gap with { SourceId = "MSEdge._/music.apple.com" });
+            Assert.IsFalse(timer.IsEnabled);
+        }
+        finally { timer.Stop(); system.Stop(); }
     }
 
     [STATestMethod]
@@ -313,17 +359,11 @@ public sealed class MediaSourceSelectionTests
     [TestMethod]
     public void Bug471_ClosedSessionDoesNotClaimPlayback()
     {
-        var closed = Shell<WindowsMediaController.MediaManager.MediaSession>();
+        var closed = Shell<MediaSession>();
         Assert.IsFalse(MediaSessionGuard.ReportsPlaying(closed));
     }
 
-    private static MediaSession NewTab(string id)
-    {
-        var tab = Shell<MediaSession>();
-        typeof(MediaSession).GetField(nameof(MediaSession.Id))!.SetValue(tab, id);
-        Set(tab, "<ControlSession>k__BackingField", Shell<GlobalSystemMediaTransportControlsSession>());
-        return tab;
-    }
+    private static MediaSession NewTab(string id) => new(id, Shell<GlobalSystemMediaTransportControlsSession>());
 
     [STATestMethod]
     [DataRow(false)]
@@ -377,9 +417,9 @@ public sealed class MediaSourceSelectionTests
         using var monitor = new QQMusicPlaybackMonitor(() => throw new AssertFailedException("Unexpected native read"));
         var (media, local, _, first, _) = CreatePair(catalog, selection, monitor);
         var tab = NewTab(id);
-        var sessions = new Dictionary<string, MediaSession> { [id] = tab };
-        var manager = Shell<MediaManager>();
-        Set(manager, "_CurrentMediaSessions", sessions);
+        var sessions = new[] { tab };
+        var manager = new NativeSessionDirectory();
+        Set(manager, "_sessions", sessions);
         Set(catalog, "_mediaManager", manager);
         var metadata = new ConditionalWeakTable<MediaSession, SessionMetadataRead<GlobalSystemMediaTransportControlsSessionMediaProperties>>();
         Set(media, "_sessionMetadata", metadata);
@@ -428,7 +468,7 @@ public sealed class MediaSourceSelectionTests
             Assert.IsTrue(stale.IsClaimedPlaying && !stale.IsPlaying);
 
             // A replacement with the same AUMId cannot inherit the previous song, claim or clock.
-            var replacement = sessions[id] = NewTab(id);
+            var replacement = sessions[0] = NewTab(id);
             var pending = metadata.GetOrCreateValue(replacement);
             Assert.IsTrue(pending.TryBeginRead(false, DateTimeOffset.UtcNow, out var revision));
             int callbacks = 0;
@@ -462,8 +502,8 @@ public sealed class MediaSourceSelectionTests
         using var monitor = new QQMusicPlaybackMonitor(() => throw new AssertFailedException("Unexpected native read"));
         var (media, _, _, _, _) = CreatePair(catalog, selection, monitor);
         var tab = NewTab("Spotify.exe");
-        var manager = Shell<MediaManager>();
-        Set(manager, "_CurrentMediaSessions", new Dictionary<string, MediaSession> { [tab.Id] = tab });
+        var manager = new NativeSessionDirectory();
+        Set(manager, "_sessions", new[] { tab });
         Set(catalog, "_mediaManager", manager);
         Set(media, "_sessionMetadata", new ConditionalWeakTable<MediaSession, SessionMetadataRead<GlobalSystemMediaTransportControlsSessionMediaProperties>>());
         Set(media, "_optionPlayback", new SessionOptionPlayback(
@@ -547,17 +587,17 @@ public sealed class MediaSourceSelectionTests
         Set(media, "_kugouState", new KugouClientState(42, 300, DateTimeOffset.UtcNow, MediaRepeatMode.Unavailable));
         Invoke(media, "PreparePublishDisplayLocked", track);
         var read = typeof(MediaSessionService).GetMethod("ReadKugouStateAsync", Members)!
-            .CreateDelegate<Func<MediaSnapshot, Task>>(media);
+            .CreateDelegate<Func<MediaSnapshot, CancellationToken, Task>>(media);
 
         var misses = typeof(MediaSessionService).GetField("_kugouNullReads", Members)!;
         for (int i = 1; i <= 2; i++)
         {
-            await read(track);
+            await read(track, default);
             Assert.AreEqual(i, misses.GetValue(media));
             Assert.AreEqual(42d, media.CurrentSnapshot!.Position);
             Assert.AreEqual(300d, media.CurrentSnapshot.Duration);
         }
-        await read(track);
+        await read(track, default);
         Assert.AreEqual(0d, media.CurrentSnapshot!.Duration);
         Assert.AreEqual(0, misses.GetValue(media));
     }
@@ -614,8 +654,8 @@ public sealed class MediaSourceSelectionTests
         Set(media, "_pendingRefresh", 0);
         Set(media, "_sessionMetadata", Activator.CreateInstance(
             typeof(MediaSessionService).GetField("_sessionMetadata", Members)!.FieldType)!);
-        var a = Shell<WindowsMediaController.MediaManager.MediaSession>();
-        var b = Shell<WindowsMediaController.MediaManager.MediaSession>();
+        var a = Shell<MediaSession>();
+        var b = Shell<MediaSession>();
         var posted = new List<DispatcherOperation>();
         void Capture(object? sender, DispatcherHookEventArgs e) => posted.Add(e.Operation);
         var dispatcher = Dispatcher.CurrentDispatcher;
@@ -629,12 +669,12 @@ public sealed class MediaSourceSelectionTests
             Assert.AreEqual(1, posted.Count);
             for (int i = 0; i < 50; i++)
             {
-                Invoke(media, "OnAnyMediaPropertyChanged", a, null);
-                Invoke(media, "OnAnyMediaPropertyChanged", b, null);
+                Invoke(media, "OnAnyMediaPropertyChanged", a);
+                Invoke(media, "OnAnyMediaPropertyChanged", b);
             }
             Assert.AreEqual(3, posted.Count);
             Set(catalog, "_connectionVersion", 1);
-            Invoke(media, "OnAnyMediaPropertyChanged", a, null);
+            Invoke(media, "OnAnyMediaPropertyChanged", a);
             Assert.AreEqual(4, posted.Count);
             Assert.IsTrue(posted.All(op => op.Priority == DispatcherPriority.Loaded));
         }
@@ -728,7 +768,8 @@ public sealed class MediaSourceSelectionTests
         Set(media, "_qqOwner", new QQMusicProcessRecovery());
         Set(media, "_qqTrackPreview", new QQMusicTrackPreview());
         Set(media, "_qqPlayback", monitor);
-        foreach (var timer in new[] { "_appleSnapshotTimer", "_kugouTimelineTimer", "_foobarTimelineTimer" })
+        Set(media, "_snapshotBuilder", Shell<MediaSnapshotBuilder>());
+        foreach (var timer in new[] { "_systemResyncTimer", "_qqPlaybackTimer", "_appleSnapshotTimer", "_kugouTimelineTimer", "_foobarTimelineTimer" })
             Set(media, timer, new DispatcherTimer());
         return (media, a, b, first, second);
     }

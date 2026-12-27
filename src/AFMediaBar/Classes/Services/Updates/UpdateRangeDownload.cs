@@ -184,7 +184,7 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
         // On a fast connection the original GET stays alone. Once the split
         // transfer starts, keep workers busy through the last partial block.
         if ((!large || _stop is null) && ReceivedBytes(received) * 46d >= _size * seconds) return;
-        int limit = large ? Math.Min(MaxHelpers, 4 + (int)(seconds * 2)) : Math.Min(3, (int)seconds);
+        int limit = large ? HelperLimit(ReceivedBytes(received), seconds) : Math.Min(3, (int)seconds);
         for (; _active.Count < limit && end - received >= (large ? 1 : 2 * Block); end -= Block)
         {
             if (_saved.Contains(end) || _failures.GetValueOrDefault(end) >= 2 || IsPending(end)) continue;
@@ -203,6 +203,16 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
         }
         if (large) HelpLastBlock(received, elapsed);
     }
+
+    // A shared slow link should not be split eleven ways. Keep one helper for
+    // route discovery, then grow only when aggregate throughput justifies it.
+    internal static int HelperLimit(long bytes, double seconds) =>
+        Math.Clamp((int)(bytes / Math.Max(.5, seconds) / (256 * 1024)), 1,
+            Math.Min(MaxHelpers, 4 + (int)(seconds * 2)));
+
+    internal static bool ShouldChangeRoute(int transferred, double seconds, double alternativeRate) =>
+        seconds > 5 && alternativeRate > 0 &&
+        transferred < seconds * Math.Min(128 * 1024, alternativeRate / 5);
 
     private void HelpLastBlock(long received, TimeSpan elapsed)
     {
@@ -329,6 +339,7 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
                 }
                 await using var body = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
                 var start = Stopwatch.GetTimestamp();
+                var pacingDelay = TimeSpan.Zero;
                 var initial = read;
                 while (read < length)
                 {
@@ -340,12 +351,24 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
                     read += n;
                     part.Read = read;
                     int transferred = read - initial;
+                    var receivedAt = Stopwatch.GetTimestamp();
                     if (Resumable && ((transferred >= MiB && transferred - n < MiB) || read == length))
-                        Volatile.Write(ref _rates[route], transferred / Math.Max(0.01, Stopwatch.GetElapsedTime(started).TotalSeconds));
-                    await pace.YieldAsync(n, stop).ConfigureAwait(false);
-                    var seconds = Stopwatch.GetElapsedTime(start).TotalSeconds;
-                    if (Resumable && seconds > 5 && transferred < seconds * 128 * 1024)
-                        break;
+                    {
+                        var measured = Stopwatch.GetElapsedTime(started, receivedAt) - pacingDelay;
+                        Volatile.Write(ref _rates[route], transferred / Math.Max(0.01, measured.TotalSeconds));
+                    }
+                    var seconds = (Stopwatch.GetElapsedTime(start, receivedAt) - pacingDelay).TotalSeconds;
+                    var wait = pace.YieldAsync(n, stop);
+                    if (!wait.IsCompletedSuccessfully)
+                    {
+                        await wait.ConfigureAwait(false);
+                        pacingDelay += Stopwatch.GetElapsedTime(receivedAt);
+                    }
+                    // Change a progressing stream at most once for speed. Without
+                    // a measured faster route, only the real idle timeout applies.
+                    if (Resumable && attempt == 0 && initial == 0 && seconds > 5 &&
+                        FastestRoute(route) is var other && other >= 0 &&
+                        ShouldChangeRoute(transferred, seconds, Volatile.Read(ref _rates[other]))) break;
                 }
                 if (read == length) return true;
             }

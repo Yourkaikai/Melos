@@ -67,7 +67,7 @@ internal sealed record KuwoFooter(
         if (window == 0 ||
             !NativeMethods.IsWindowVisible(window) ||
             NativeMethods.IsIconic(window) ||
-            IsHungAppWindow(window))
+            IsHungAppWindow(window) || !BackgroundPlayerWindow.Responsive(window))
         {
             return null;
         }
@@ -327,9 +327,13 @@ internal sealed record KuwoFooter(
         }
 
         bool down = SendPointerWithWindowDpi(window, WmLButtonDown, 1, clientX, clientY);
-        _ = SendPointerWithWindowDpi(window, WmMouseMove, 1, clientX, clientY);
-        await Task.Delay(PointerSettleDelayMs, token).ConfigureAwait(false);
-        bool up = SendPointerWithWindowDpi(window, WmLButtonUp, 0, clientX, clientY);
+        bool up;
+        try
+        {
+            _ = SendPointerWithWindowDpi(window, WmMouseMove, 1, clientX, clientY);
+            await Task.Delay(PointerSettleDelayMs, token).ConfigureAwait(false);
+        }
+        finally { up = SendPointerWithWindowDpi(window, WmLButtonUp, 0, clientX, clientY); }
         return down && up;
     }
 

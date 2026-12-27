@@ -101,20 +101,20 @@ public static class TrackMetadataNormalizer
         RegexOptions.Compiled);
 
     private static readonly Regex BracketedVideoNoiseRegex = new(
-        @"\s*[\(\[（【「]\s*(?:Official\s+(?:Music\s+)?Video|Official\s+Audio|Official\s+MV|Official\s+M/V|Official\s+Lyric(?:s)?\s+Video|Official\s+Visualizer|Music\s+Video|Lyric(?:s)?\s+Video|Audio\s+Only|Visualizer|Lyrics?|M/?V|HD|4K|HQ|UHD|1080P|60FPS|官方\s*MV|官方完整版|完整版|高清(?:版)?|纯享(?:版)?|歌词(?:版)?|动态歌词)\s*[\)\]）】」]",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        @"\s*[\(\[（【「]\s*(?:Official\s+(?:Music\s+)?Video|Official\s+Audio|Official\s+MV|Official\s+M/V|Official\s+Lyric(?:s)?\s+Video|Official\s+Visualizer|Music\s+Video|Lyric(?:s)?\s+Video|Audio\s+Only|Visualizer|Lyrics?|M/?V|HD|4K|HQ|UHD|1080P|60FPS|官方\s*MV|官方完整版|完整版|高清(?:版)?|歌词(?:版)?|动态歌词)\s*[\)\]）】」]",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.NonBacktracking);
 
     private static readonly Regex TrailingVideoNoiseRegex = new(
-        @"(?:\s+[-–—|]\s*|\s+|(?<=[】》\)\]）】」])\s*)(?:Official\s+(?:Music\s+)?Video|Official\s+Audio|Official\s+MV|Official\s+M/V|Official\s+Lyric(?:s)?\s+Video|Official\s+Visualizer|Music\s+Video|Lyric(?:s)?\s+Video)\s*$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        @"(?:\s+[-–—|]\s*|\s+|(?<=[】》\)\]）】」]))(?:Official\s+(?:Music\s+)?Video|Official\s+Audio|Official\s+MV|Official\s+M/V|Official\s+Lyric(?:s)?\s+Video|Official\s+Visualizer|Music\s+Video|Lyric(?:s)?\s+Video)\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
 
     private static readonly Regex ArtistTopicSuffixRegex = new(
         @"\s*[-–—]\s*Topic\s*$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.NonBacktracking);
 
     private static readonly Regex ArtistOfficialSuffixRegex = new(
         @"(?:\s*[\(\[（【]\s*Official\s*[\)\]）】]|\s+Official\s+Channel|\s+官方频道)\s*$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.NonBacktracking);
 
     private static readonly Regex DashSeparatorRegex = new(
         @"\s+[-–—]\s+",
@@ -170,7 +170,9 @@ public static class TrackMetadataNormalizer
         string? sourceId = null,
         string? album = null)
     {
-        var rawTitle = title?.Trim() ?? string.Empty;
+        var rawTitle = TrackText.Clean(title);
+        if (rawTitle.Length > 2048 || artist is { Length: > 2048 } || album is { Length: > 2048 })
+            return new(rawTitle, TrackText.Clean(artist));
         var isChineseWebMusicTitle = ChineseWebMusicSuffixRegex.IsMatch(rawTitle);
         var cleanedTitle = StripVideoNoise(rawTitle);
         var cleanedArtist = CleanArtistChannelNoise(artist);
@@ -286,7 +288,7 @@ public static class TrackMetadataNormalizer
             return string.Empty;
         }
 
-        var value = artist.Trim();
+        var value = TrackText.Clean(artist);
         value = ArtistTopicSuffixRegex.Replace(value, string.Empty).Trim();
         value = ArtistOfficialSuffixRegex.Replace(value, string.Empty).Trim();
         return string.IsNullOrWhiteSpace(value) ? artist.Trim() : value;
@@ -397,6 +399,6 @@ public static class TrackMetadataNormalizer
         return false;
     }
 
-    private static bool IsPlaceholderArtist(string artist) =>
+    internal static bool IsPlaceholderArtist(string artist) =>
         string.IsNullOrWhiteSpace(artist) || PlaceholderArtists.Contains(artist.Trim());
 }

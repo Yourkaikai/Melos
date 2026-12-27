@@ -58,6 +58,9 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     private bool _renderLoopSubscribed;
     private bool _isClosing;
     private bool _hasUserMovedWindow;
+    private bool _isDragging;
+    private bool _screenOff;
+    private readonly Stopwatch _previewClock = new();
     private bool _liveInstallTriggered;
     private long _lastFrameTimestamp;
     private double _targetProgress;
@@ -84,10 +87,10 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     public static CapsuleUpdateBannerState CurrentCapsuleBannerState => _currentCapsuleBanner;
 
     /// <summary>当前是否已有活跃更新窗口处于打开或最小化至胶囊状态。 / Whether an update window session is currently open or minimized to the capsule.</summary>
-    public static bool IsCurrentlyOpen => _activeInstance is { _isClosing: false } instance && (instance.IsVisible || instance._isMinimizedToCapsule);
+    public static bool IsCurrentlyOpen => _activeInstance is { _isClosing: false, _isPreviewMode: false } instance && (instance.IsVisible || instance._isMinimizedToCapsule);
 
     /// <summary>当前更新窗口是否正最小化在任务栏/灵动岛胶囊中运行。 / Whether the update window is currently minimized into the taskbar/Dynamic Island capsule.</summary>
-    public static bool IsMinimizedToCapsule => _activeInstance is { _isClosing: false, _isMinimizedToCapsule: true };
+    public static bool IsMinimizedToCapsule => _activeInstance is { _isClosing: false, _isPreviewMode: false, _isMinimizedToCapsule: true };
 
     /// <summary>
     /// 以真实更新模式打开或还原更新窗口，并绑定到 <paramref name="updateService"/> 的实时状态流。
@@ -139,7 +142,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         UpdateService? updateService,
         WindowAppearanceService? appearanceService = null)
     {
-        if (_activeInstance is { _isClosing: false } existing)
+        if (_activeInstance is { _isClosing: false, _isPreviewMode: false } existing)
         {
             if (existing._isMinimizedToCapsule)
                 existing.RestoreFromCapsule();
@@ -163,7 +166,15 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     {
         appearanceService ??= TryResolveAppearanceService();
         if (_activeInstance is { _isClosing: false } existing)
+        {
+            if (!existing._isPreviewMode)
+            {
+                if (existing._isMinimizedToCapsule) existing.RestoreFromCapsule();
+                else existing.Activate();
+                return existing;
+            }
             existing.CloseImmediately();
+        }
 
         var window = new UpdateCeremonyCardWindow(
             updateService: null,
@@ -194,6 +205,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         ShowActivated = UpdateCardWindowPolicy.ShouldActivateOnPresent(userInitiated);
 
         InitializeComponent();
+        if (!userInitiated) FocusLyricsWindow.FollowPresentation(this);
         BlueNoiseDitherBrush.Apply(CardDitherVeil, System.Windows.Shapes.Shape.FillProperty, false);
         ApplyAlbumTone(MediaSessionService.Current?.CurrentSnapshot?.Artwork);
 
@@ -202,11 +214,14 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         appearanceService?.AttachCustomRoundedSurface(this);
         ApplyBorderlessPerPixelFrame(handle: IntPtr.Zero);
 
+        StateChanged += OnCardStateChanged;
+        HardwarePerformanceTierPolicy.TierChanged += OnTierChanged;
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         Translations.LanguageChanged += OnLanguageChanged;
         if (!_isPreviewMode && _updateService is not null)
             _updateService.UpdateStateChanged += OnUpdateStateChanged;
 
+        if (_isPreviewMode) MinimizeButton.Visibility = CeremonyMinimizeButton.Visibility = Visibility.Collapsed;
         ApplyMotionCapability();
         PopulateInvitationContent();
 
@@ -222,12 +237,12 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             EnterFailedOrBlockedStage(_currentState);
         }
 
-        Left = -10000;
-        Top = -10000;
+        Left = SystemParameters.WorkArea.Left + 8;
+        Top = SystemParameters.WorkArea.Top + 8;
         Opacity = 0;
     }
 
-    private static bool IsReducedMotion => !SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast;
+    private static bool IsReducedMotion => !MotionPolicy.ResolveCurrent().UseContinuousMotion;
 
     private bool IsPreviewProgressRunning => _isPreviewMode && _stage == CardStage.ActiveProgress;
 
@@ -397,7 +412,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
 
     private void RepositionAfterSizeChange()
     {
-        if (!IsVisible)
+        if (_isDragging || !IsVisible)
             return;
 
         if (!_hasUserMovedWindow)
@@ -526,6 +541,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             : ResolveText("Update.Card.Action.Snooze", "明天再提醒");
         SkipVersionLabel.Text = ResolveText("Update.Action.Skip", "跳过此版本");
 
+        UpdateFolderButton(InvitationFolderButton);
         var showSkip = !_isPreviewMode && UpdatePresentationPolicy.CanSkipVersion(_currentState);
         SkipVersionButton.Visibility = showSkip ? Visibility.Visible : Visibility.Collapsed;
 
@@ -745,12 +761,12 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     private void StartPreviewProgressFlow()
     {
         StopPreviewTimer();
-        long started = Stopwatch.GetTimestamp();
+        _previewClock.Restart();
         _previewVerifyApplied = false;
 
         _previewProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
-        _previewProgressTimer.Tick += (_, _) => AdvancePreviewProgress(Stopwatch.GetElapsedTime(started).TotalSeconds);
-        _previewProgressTimer.Start();
+        _previewProgressTimer.Tick += (_, _) => AdvancePreviewProgress(_previewClock.Elapsed.TotalSeconds);
+        SyncCardTimers();
     }
 
     private void AdvancePreviewProgress(double elapsedSeconds)
@@ -797,6 +813,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     {
         _liveInstallTriggered = false;
         FinishRecord(CardStage.Ready);
+        UpdateFolderButton(ReadyFolderButton);
         CeremonyPhaseText.Text = ResolveText("Update.Card.Phase.Convergence", "新版本已准备就绪");
         CeremonyDetailText.Text = _currentState.CanInstallOnStartup
             ? ResolveText("Update.Card.Detail.Ready", "安装包已核对。现在重启即可安装，也可以等下次打开 Melos 时自动安装。")
@@ -971,6 +988,8 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
 
     private void ApplyLiveProgressState(UpdateState state)
     {
+        ReadyFolderButton.Visibility = Visibility.Collapsed;
+        if (_liveInstallTriggered && state.InstallMode == UpdateInstallMode.Launching) return;
         switch (state.Phase)
         {
             case UpdatePhase.Downloading:
@@ -1075,6 +1094,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
 
     private void MinimizeToCapsule()
     {
+        if (_isPreviewMode) { BeginExitAndClose(); return; }
         if (_isClosing || _isMinimizedToCapsule)
             return;
 
@@ -1209,14 +1229,41 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     internal static void SetScreenOff(bool off)
     {
         if (_activeInstance is not { } card) return;
-        if (off) card.StopRenderLoop();
-        else if (card.IsVisible) card.StartRenderLoop();
+        card._screenOff = off;
+        card.SyncCardTimers();
+    }
+
+    private void OnCardStateChanged(object? sender, EventArgs e) => SyncCardTimers();
+
+    private void OnTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e)
+    {
+        if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(() => { if (!_isClosing) ApplyMotionCapability(); });
+    }
+
+    private bool Paused => _screenOff || WindowState == WindowState.Minimized ||
+        MemoryPruneCoordinator.Current?.CurrentLevel >= AFMediaBar.Classes.Abstractions.MemoryPruneLevel.DisplayOff;
+
+    private void SyncCardTimers()
+    {
+        if (Paused || _isClosing)
+        {
+            _previewProgressTimer?.Stop();
+            _previewClock.Stop();
+            StopRenderLoop();
+            return;
+        }
+        if (_previewProgressTimer != null)
+        {
+            _previewClock.Start();
+            _previewProgressTimer.Start();
+        }
+        if (IsVisible) StartRenderLoop();
     }
 
     private void StartRenderLoop()
     {
         if (MemoryPruneCoordinator.Current?.CurrentLevel >= AFMediaBar.Classes.Abstractions.MemoryPruneLevel.DisplayOff ||
-            _renderLoopSubscribed || _isClosing || _liveInstallTriggered || IsReducedMotion || _isMinimizedToCapsule || _stage != CardStage.ActiveProgress)
+            Paused || _renderLoopSubscribed || _isClosing || _liveInstallTriggered || IsReducedMotion || _isMinimizedToCapsule || _stage != CardStage.ActiveProgress)
             return;
 
         _renderLoopSubscribed = true;
@@ -1236,7 +1283,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
 
     private void OnRendering(object? sender, EventArgs e)
     {
-        if (_isClosing || !IsVisible || IsReducedMotion || _isMinimizedToCapsule || _stage != CardStage.ActiveProgress)
+        if (Paused || _isClosing || !IsVisible || IsReducedMotion || _isMinimizedToCapsule || _stage != CardStage.ActiveProgress)
         {
             StopRenderLoop();
             return;
@@ -1341,12 +1388,24 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         BeginExitAndClose();
     }
 
-    private void TriggerInstallAndExit()
+    private void UpdateFolderButton(Button button)
+    {
+        button.Content = ResolveText("Update.Action.ChooseFolder", "更改安装位置");
+        button.Visibility = !_isPreviewMode && !_liveInstallTriggered &&
+            _updateService is { IsIsolated: false } && UpdatePresentationPolicy.CanInstallNow(_currentState)
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ChooseInstallFolder_Click(object sender, RoutedEventArgs e) =>
+        TriggerInstallAndExit(chooseDirectory: true);
+
+    private void TriggerInstallAndExit(bool chooseDirectory = false)
     {
         if (_isClosing || _liveInstallTriggered || _isPreviewMode || _updateService is null || _currentState.IsInstallPaused)
             return;
 
         _liveInstallTriggered = true;
+        ReadyFolderButton.Visibility = InvitationFolderButton.Visibility = Visibility.Collapsed;
 
         // Keep the window open in launching state while Setup is verified and started:
         // on success RestartRequested shuts down Melos; on UAC cancel or file lock, UpdateStateChanged surfaces the error cleanly.
@@ -1360,7 +1419,9 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         UpdateProgressVisuals(100.0);
         ShowEditionMark(true, false);
         CeremonyPhaseText.Text = ResolveText("Update.Card.Phase.Convergence", "新版本已准备就绪");
-        CeremonyDetailText.Text = ResolveText("Update.Card.Detail.LaunchingInstaller", "正在启动安装程序，完成后将自动回到 Melos");
+        CeremonyDetailText.Text = chooseDirectory
+            ? ResolveText("Update.Install.OpeningWizard", "正在打开安装向导，请选择安装位置。")
+            : ResolveText("Update.Card.Detail.LaunchingInstaller", "正在启动安装程序，完成后将自动回到 Melos");
         CeremonyFooterHintText.Text = string.Empty;
         CeremonyPrimaryActionButton.IsEnabled = false;
         CeremonySecondaryActionButton.IsEnabled = false;
@@ -1368,7 +1429,11 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         EnsureContentSizedWindow();
         RepositionAfterSizeChange();
 
-        _updateService.RequestInstallAndExit();
+        if (!_updateService.TryRequestInstallAndExit(chooseDirectory))
+        {
+            _liveInstallTriggered = false;
+            HandleLiveStateChanged(_updateService.CurrentState);
+        }
     }
 
     private void BeginExitAndClose(Action? onCompleted = null)
@@ -1456,7 +1521,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             if (_updateService is not null)
                 _updateService.OpenManualDownloadPage(useAccelerator: false);
             else
-                TryOpenExternalUrl(_currentState.Manifest?.ReleasePageUrl ?? "https://yourkaikai.github.io/Melos/#download");
+                AFMediaBar.Classes.Utils.ExternalLinkLauncher.TryOpen(_currentState.Manifest?.ReleasePageUrl ?? "https://yourkaikai.github.io/Melos/#download");
             return;
         }
 
@@ -1487,7 +1552,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     {
         var url = _currentState.Manifest?.ReleaseNotesUrl ?? _currentState.Manifest?.ReleasePageUrl;
         if (!string.IsNullOrWhiteSpace(url))
-            TryOpenExternalUrl(url);
+            AFMediaBar.Classes.Utils.ExternalLinkLauncher.TryOpen(url);
     }
 
     private void MinimizeButton_Click(object sender, RoutedEventArgs e) => MinimizeToCapsule();
@@ -1533,7 +1598,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             }
 
             _updateService?.CancelDownload();
-            ReturnToInvitationStage();
+            // Wait for the matching Available event before exposing a new download.
             return;
         }
 
@@ -1581,7 +1646,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         }
 
         var url = _currentState.Manifest?.ReleasePageUrl ?? "https://yourkaikai.github.io/Melos/#download";
-        TryOpenExternalUrl(url);
+        AFMediaBar.Classes.Utils.ExternalLinkLauncher.TryOpen(url);
     }
 
     private void CardVessel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -1592,17 +1657,16 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         if (IsInsideInteractiveControl(e.OriginalSource as DependencyObject))
             return;
 
-        var startLeft = Left;
-        var startTop = Top;
-        try
+        var previous = _hasUserMovedWindow;
+        var start = new Point(Left, Top);
+        _isDragging = _hasUserMovedWindow = true;
+        try { DragMove(); }
+        catch (InvalidOperationException) { }
+        finally
         {
-            DragMove();
-            if (Math.Abs(Left - startLeft) > 1.0 || Math.Abs(Top - startTop) > 1.0)
-                _hasUserMovedWindow = true;
-        }
-        catch (InvalidOperationException)
-        {
-            // Ignore transient drag error if button released before entering modal move loop.
+            _isDragging = false;
+            _hasUserMovedWindow = previous || Math.Abs(Left - start.X) > 1 || Math.Abs(Top - start.Y) > 1;
+            if (IsVisible && !_isClosing) ClampToCurrentWorkArea();
         }
     }
 
@@ -1644,7 +1708,22 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
                 EnterPreviewFinaleStage();
             else if (_stage == CardStage.FailedOrBlocked)
                 EnterFailedOrBlockedStage(_currentState);
-            else if (!_isPreviewMode && _stage == CardStage.ActiveProgress)
+            else if (_isPreviewMode && _stage == CardStage.ActiveProgress)
+            {
+                CeremonySecondaryActionLabel.Text = ResolveText("Update.Card.Action.StopPreview", "结束演示");
+                CeremonyFooterHintText.Text = ResolveText("Update.Card.Detail.BackgroundHint", "最小化后，可在任务栏胶囊查看进度");
+                CeremonyPhaseText.Text = _previewVerifyApplied
+                    ? ResolveText("Update.Card.Phase.Verifying", "正在核对安装包")
+                    : ResolveText("Update.Card.Phase.Downloading", "正在下载新版本");
+                if (_previewVerifyApplied)
+                    CeremonyDetailText.Text = ResolveText("Update.Card.Detail.VerifyingSignature", "正在检查文件是否完整，请稍候。");
+                else
+                {
+                    _lastTransferTenth = -1;
+                    UpdateProgressVisuals(_displayedProgress);
+                }
+            }
+            else if (_stage == CardStage.ActiveProgress)
                 ApplyLiveProgressState(_currentState);
 
             SyncCapsuleBannerIfMinimized();
@@ -1659,6 +1738,8 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         StopRenderLoop();
         StopPreviewTimer();
 
+        StateChanged -= OnCardStateChanged;
+        HardwarePerformanceTierPolicy.TierChanged -= OnTierChanged;
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         _displaySource?.RemoveHook(ObserveDisplayChange);
         _displaySource = null;
@@ -1684,22 +1765,6 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         }
 
         return false;
-    }
-
-    private static void TryOpenExternalUrl(string url)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
-            return;
-
-        try
-        {
-            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
-        }
-        catch
-        {
-            // Ignore shell launch errors.
-        }
     }
 
     private static UpdateState CreatePreviewState(string currentDisplay)

@@ -503,7 +503,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             return true;
 
         var automationOccupied = new List<TaskbarPrimaryRange>();
-        TryCollectAutomationRanges(taskbarHandle, taskbarRect, orientation, primaryLength, dpiScale, automationOccupied);
+        if (!TryCollectAutomationRanges(taskbarHandle, taskbarRect, orientation, primaryLength, dpiScale, automationOccupied)) return false;
 
         var shellOccupied = new List<TaskbarPrimaryRange>();
         // Native Shell controls remain useful when XAML or classic taskbars omit individual buttons.
@@ -812,7 +812,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         return false;
     }
 
-    private static void TryCollectAutomationRanges(
+    private static bool TryCollectAutomationRanges(
         IntPtr taskbarHandle,
         RECT taskbarRect,
         LayoutOrientation orientation,
@@ -858,7 +858,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                 }
                 catch (ElementNotAvailableException)
                 {
-                    continue; // A disappearing button must not hide adjacent icons.
+                    return false; // An entire subtree may have disappeared during enumeration.
                 }
 
                 foreach (AutomationElement element in elements)
@@ -869,19 +869,15 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                             AddAutomationRange(element.Cached.BoundingRectangle, taskbarRect,
                                 orientation, primaryLength, dpiScale, occupied);
                     }
-                    catch (ElementNotAvailableException) { }
-                    catch (InvalidOperationException) { }
+                    catch (ElementNotAvailableException) { return false; }
+                    catch (InvalidOperationException) { return false; }
                 }
             }
+            return true;
         }
-        catch (ElementNotAvailableException)
+        catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException)
         {
-        }
-        catch (COMException)
-        {
-        }
-        catch (InvalidOperationException)
-        {
+            return false;
         }
     }
 
@@ -1003,6 +999,12 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
     {
         if (taskbar == IntPtr.Zero) return false;
         var rebar = FindWindowEx(taskbar, IntPtr.Zero, "ReBarWindow32", null);
+        var worker = FindWindowEx(taskbar, IntPtr.Zero, "WorkerW", null);
+        if (worker != 0 && IsWindowVisible(worker))
+        {
+            var secondary = FindWindowEx(worker, 0, "MSTaskListWClass", null);
+            if (secondary != 0 && IsWindowVisible(secondary)) return true;
+        }
         if (rebar == IntPtr.Zero || !IsWindowVisible(rebar)) return false;
         var list = FindWindowEx(rebar, IntPtr.Zero, "MSTaskSwWClass", null);
         return list != IntPtr.Zero && IsWindowVisible(list);
@@ -1076,7 +1078,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                 // Only the taskbar's own direct controls reserve space, never the surrounding task band.
                 if (GetParent(child) != taskbarHandle) return true;
             }
-            else if (name is not ("TrayButton" or "TrayNotifyWnd"))
+            else if (name is not ("TrayButton" or "TrayNotifyWnd" or "ClockButton"))
             {
                 // Reserve individual visible desk bands, never the full task-list container.
                 if (rebar == IntPtr.Zero || name is "MSTaskSwWClass" or "MSTaskListWClass" ||

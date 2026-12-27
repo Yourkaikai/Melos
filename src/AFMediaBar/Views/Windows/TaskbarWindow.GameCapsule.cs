@@ -156,11 +156,17 @@ public partial class TaskbarWindow
             window.Controls.ProgressSeekPrewarmRequested += MediaControl_ProgressSeekPrewarmRequested;
             window.DockPoint = CapsuleDockPoint;
         }
+        window.OpenSettings = () => _viewModel.OpenSettingsCommand.Execute(null);
+        window.Controls.FavoriteRequested += OnFavoriteRequested;
+        window.Controls.UpdateOverlayRestoreRequested += MediaControl_UpdateOverlayRestoreRequested;
         window.Controls.RequestPlaybackAsync = _viewModel.SetPlaybackAsync;
         window.Controls.SkipPreviousRequested += MediaControl_SkipPreviousRequested;
         window.Controls.SkipNextRequested += MediaControl_SkipNextRequested;
         window.Closed += (_, _) =>
         {
+            window.OpenSettings = null;
+            window.Controls.FavoriteRequested -= OnFavoriteRequested;
+            window.Controls.UpdateOverlayRestoreRequested -= MediaControl_UpdateOverlayRestoreRequested;
             window.Controls.ProgressSeekRequested -= MediaControl_ProgressSeekRequested;
             window.Controls.ProgressSeekPrewarmRequested -= MediaControl_ProgressSeekPrewarmRequested;
             window.Controls.SkipPreviousRequested -= MediaControl_SkipPreviousRequested;
@@ -188,6 +194,7 @@ public partial class TaskbarWindow
             window.Controls.ApplyQuickLaunchEntries(SettingsManager.Current.QuickLaunch.Entries ?? []);
             window.Controls.ApplyFavoriteState(_favorites.CurrentState);
             window.Present(_lastSnapshot, MediaControl.ActualWidth, MediaControl);
+            window.Controls.ApplyUpdateOverlay(_banner);
             return window;
         }
         catch

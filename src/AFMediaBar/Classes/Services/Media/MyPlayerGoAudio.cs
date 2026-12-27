@@ -84,7 +84,8 @@ internal static partial class MyPlayerGoAudio
         {
             var ext = Path.GetExtension(text).ToLowerInvariant();
             if (ext is ".mp3" or ".flac" or ".m4a" or ".aac" or ".alac" or ".wav" or ".aif" or ".aiff" or
-                ".ape" or ".ogg" or ".oga" or ".opus" or ".wma" or ".dsf" or ".dff" or ".wv")
+                ".ape" or ".ogg" or ".oga" or ".opus" or ".wma" or ".dsf" or ".dff" or ".wv" or
+                ".tak" or ".tta" or ".mpc" or ".mka" or ".mp4")
                 text = text[..^ext.Length];
             return string.Join(' ', text.Replace('_', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         }

@@ -116,8 +116,8 @@ public sealed class SmoothGlow : Border
         Matrix translation = gradient.RelativeTransform.Value;
         translation.OffsetX *= ActualWidth;
         translation.OffsetY *= ActualHeight;
-        drawing.PushClip(new RectangleGeometry(new Rect(RenderSize)));
-        drawing.PushTransform(new MatrixTransform(translation));
+        drawing.PushClip(FrozenDrawing.Value(new RectangleGeometry(new Rect(RenderSize))));
+        drawing.PushTransform(FrozenDrawing.Value(new MatrixTransform(translation)));
         drawing.DrawImage(_texture, _textureBounds);
         drawing.Pop();
         drawing.Pop();

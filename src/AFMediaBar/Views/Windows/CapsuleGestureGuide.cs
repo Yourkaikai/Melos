@@ -20,8 +20,9 @@ internal sealed class CapsuleGestureGuide : FrameworkElement
     private readonly double _position;
     private readonly Dictionary<(string, double, double, double), FormattedText> _labels = new();
     private CapsuleGuideFrame _frame;
-    private static readonly Brush Ink = Brushes.White;
-    private static readonly Brush Subtle = Solid(255, 255, 255, 196);
+    private static Brush Ink => SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Brushes.White;
+    private static readonly Brush QuietInk = Solid(255, 255, 255, 196);
+    private static Brush Subtle => SystemParameters.HighContrast ? SystemColors.WindowTextBrush : QuietInk;
     private static readonly Brush Glass = Solid(255, 255, 255, 32);
     private static readonly Brush Shade = Solid(0, 0, 0, 55);
     private static readonly Pen Edge = Frozen(new Pen(Glass, 1));
@@ -65,12 +66,12 @@ internal sealed class CapsuleGestureGuide : FrameworkElement
         var secondary = ArtworkColorSampler.TrySample(song.Artwork, out var sample) && sample.IsChromatic
             ? sample.RawSecondary : primary;
         var deep = Color.FromRgb(10, 11, 16);
-        _accent = contrast ? Ink : Frozen(new SolidColorBrush(Mix(primary, Colors.White, .54)));
+        _accent = contrast ? SystemColors.WindowTextBrush : Frozen(new SolidColorBrush(Mix(primary, Colors.White, .54)));
         _cover = song.Artwork == null ? Brushes.Transparent :
             Frozen(new ImageBrush(song.Artwork) { Stretch = Stretch.UniformToFill });
-        _plate = contrast ? Brushes.Black : Frozen(new LinearGradientBrush(
+        _plate = contrast ? SystemColors.WindowBrush : Frozen(new LinearGradientBrush(
             Mix(deep, primary, .10), Mix(deep, secondary, .28), 20));
-        _shell = contrast ? Brushes.Black : Frozen(new LinearGradientBrush(
+        _shell = contrast ? SystemColors.WindowBrush : Frozen(new LinearGradientBrush(
             Mix(deep, primary, .19), Mix(deep, primary, .055), 8));
         _light = contrast ? Brushes.Transparent : Pool(primary, 102);
         _bloom = contrast ? Brushes.Transparent : Pool(secondary, 112);
@@ -332,7 +333,7 @@ internal sealed class CapsuleGestureGuide : FrameworkElement
         }
         dc.PushTransform(Frozen(new TranslateTransform(cursor.X, cursor.Y)));
         dc.PushTransform(Frozen(new ScaleTransform(.9 - .15 * f.Pressure, .9 - .15 * f.Pressure)));
-        dc.DrawGeometry(Ink, CursorEdge, Pointer);
+        dc.DrawGeometry(Ink, SystemParameters.HighContrast ? null : CursorEdge, Pointer);
         dc.Pop();
         dc.Pop();
         dc.Pop();

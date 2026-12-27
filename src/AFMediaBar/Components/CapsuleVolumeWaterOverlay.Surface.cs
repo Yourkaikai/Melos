@@ -13,9 +13,8 @@ public sealed partial class CapsuleVolumeWaterOverlay
     private readonly double[] _reflection = new double[SurfaceSamples + 1];
     private readonly double[] _floorLight = new double[SurfaceSamples + 1];
 
-    private void SampleWaterSurface(Rect rect, double levelY, double exposure)
+    private void SampleWaterSurface(Rect rect, double levelY, double exposure, double radius)
     {
-        double radius = Math.Min(rect.Width, rect.Height) * 0.5;
         double distanceIntoCap = Math.Clamp(Math.Abs(levelY - (rect.Top + rect.Height * 0.5))
             - (rect.Height * 0.5 - radius), 0.0, radius);
         double capReach = Math.Sqrt(radius * radius - distanceIntoCap * distanceIntoCap);
@@ -168,13 +167,25 @@ public sealed partial class CapsuleVolumeWaterOverlay
 
         DrawFloorCaustics(dc, rect, radius, fill, depth);
 
-        double relativeY = Math.Clamp(levelY - rect.Top, 0.0, rect.Height);
-        double wetCapY = rect.Top + relativeY + (rect.Height - relativeY) * 0.56;
         Color capTint = ScaleAlpha(_palette.CausticFloorBounce, 0.15 * SmoothStep(fill / 0.20));
-        DrawCapRefraction(dc, new Point(rect.Left + radius * 0.23, wetCapY),
-            radius * 0.78, Math.Min(radius, depth * 0.63), capTint);
-        DrawCapRefraction(dc, new Point(rect.Right - radius * 0.23, wetCapY),
-            radius * 0.78, Math.Min(radius, depth * 0.63), capTint);
+        if (rect.Height > rect.Width)
+        {
+            double cx = rect.Left + rect.Width / 2;
+            DrawCapRefraction(dc, new Point(cx, rect.Bottom - radius * .23),
+                rect.Width * .39, Math.Min(radius * .78, depth * .63), capTint);
+            if (levelY < rect.Top + radius)
+                DrawCapRefraction(dc, new Point(cx, rect.Top + radius * .23),
+                    rect.Width * .39, radius * .78, capTint);
+        }
+        else
+        {
+            double relativeY = Math.Clamp(levelY - rect.Top, 0.0, rect.Height);
+            double wetCapY = rect.Top + relativeY + (rect.Height - relativeY) * 0.56;
+            DrawCapRefraction(dc, new Point(rect.Left + radius * 0.23, wetCapY),
+                radius * 0.78, Math.Min(radius, depth * 0.63), capTint);
+            DrawCapRefraction(dc, new Point(rect.Right - radius * 0.23, wetCapY),
+                radius * 0.78, Math.Min(radius, depth * 0.63), capTint);
+        }
 
         if (_physics.FullBoundaryPulse > 0.01)
         {

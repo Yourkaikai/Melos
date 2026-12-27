@@ -45,6 +45,7 @@ public static class MediaSourceNameFormatter
         (null, "Qobuz", MediaSourceKindPolicy.QobuzIdFragments),
         (null, "Deezer", MediaSourceKindPolicy.DeezerIdFragments),
         (null, "SoundCloud", MediaSourceKindPolicy.SoundCloudIdFragments),
+        (null, "foobar2000", MediaSourceKindPolicy.FoobarIdFragments),
         (null, "Spotify", MediaSourceKindPolicy.SpotifyIdFragments),
         ("Service.MediaSource.Browser360", string.Empty, ["360chrome", "360se"]),
         (null, "Google Chrome", ["chrome"]),
@@ -68,7 +69,6 @@ public static class MediaSourceNameFormatter
         (null, "PotPlayer", ["potplayer", "daum"]),
         (null, "Windows Media Player", ["zunemusic", "media.player", "wmplayer"]),
         (null, "mpv", ["mpv"]),
-        (null, "foobar2000", MediaSourceKindPolicy.FoobarIdFragments)
     ];
 
     /// <summary>
@@ -77,9 +77,19 @@ public static class MediaSourceNameFormatter
     /// </summary>
     /// <param name="sourceId">来源应用标识。/ Source application identifier.</param>
     /// <param name="unknownSourceName">无法识别时的回退名称，由调用方按当前语言给出。/ Fallback name when the identifier is unrecognized, given by the caller in the active language.</param>
-    public static string GetDisplayName(string? sourceId, string unknownSourceName)
+    public static string GetDisplayName(string? sourceId, string unknownSourceName) =>
+        Resolve(sourceId, unknownSourceName, false);
+
+    internal static string Localize(string? sourceId, string fallback) =>
+        Resolve(sourceId, fallback, true);
+
+    private static string Resolve(string? sourceId, string unknownSourceName, bool onlyLocalized)
     {
-        var value = sourceId?.Trim() ?? string.Empty;
+        var value = TrackText.Clean(sourceId);
+        if (Path.IsPathFullyQualified(value)) value = Path.GetFileName(value);
+        if (onlyLocalized && (string.IsNullOrWhiteSpace(unknownSourceName) ||
+            !SourceNames.Any(mapping => mapping.Key is not null && MediaSourceKindPolicy.MatchesSourceId(value, mapping.Tokens))))
+            return unknownSourceName;
         if (MyPlayerGoAudio.IsSource(value)) return "MyPlayerGO";
         if (MusicPlayer2ClientControls.IsMusicPlayer2Source(value))
         {
@@ -89,6 +99,8 @@ public static class MediaSourceNameFormatter
         if (MediaSourceKindPolicy.IsFirefoxInstallId(value)) return "Firefox";
         foreach (var mapping in SourceNames)
         {
+            if (mapping.Tokens[0] is "ego" or "arc" or "zen" &&
+                MediaSourceKindPolicy.GetBrowserFamily(value) != mapping.Tokens[0]) continue;
             if (MediaSourceKindPolicy.MatchesSourceId(value, mapping.Tokens))
             {
                 if (mapping.Key == "Service.MediaSource.QuarkBrowser" && MediaSourceKindPolicy.IsQuarkCloudDrive(value))
@@ -105,19 +117,8 @@ public static class MediaSourceNameFormatter
             return unknownSourceName;
         }
 
-        var bangIndex = value.LastIndexOf('!');
-        if (bangIndex >= 0 && bangIndex < value.Length - 1)
-        {
-            value = value[(bangIndex + 1)..];
-        }
-
-        value = Path.GetFileNameWithoutExtension(value);
-        var packageIndex = value.IndexOf('_');
-        if (packageIndex > 0)
-        {
-            value = value[..packageIndex];
-        }
-
+        if (onlyLocalized) return unknownSourceName;
+        value = Lyrics.LyricTimingPolicy.NormalizeRawPlayerId(value, preserveCase: true);
         return string.IsNullOrWhiteSpace(value) ? unknownSourceName : value;
     }
 }

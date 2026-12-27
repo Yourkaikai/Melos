@@ -12,7 +12,7 @@ internal static class AppleMusicFavorite
     private static readonly SemaphoreSlim Access = new(1, 1);
 
     internal static bool Supports(MediaSnapshot track) =>
-        track.IsConnected && track.SourceId.Equals(AppleMusicTimeline.SourceId, StringComparison.OrdinalIgnoreCase) &&
+        track.IsConnected && NativeMediaTransport.IsAppleMusic(track.SourceId) &&
         !string.IsNullOrWhiteSpace(track.Title) && !string.IsNullOrWhiteSpace(track.Artist);
 
     internal static async Task<bool?> ApplyAsync(MediaSnapshot track, bool? target, CancellationToken token)
@@ -35,7 +35,7 @@ internal static class AppleMusicFavorite
             {
                 try
                 {
-                    if (process.HasExited || process.SessionId != self.SessionId) continue;
+                    if (process.SessionId != self.SessionId || PlayerWindowAccess.CreationTime(process.Id) == 0) continue;
                     if (pid != 0) return null;
                     pid = process.Id;
                 }
@@ -57,7 +57,7 @@ internal static class AppleMusicFavorite
         foreach (var candidate in windows.OrderByDescending(PlayerWindowAccess.Area))
         {
             token.ThrowIfCancellationRequested();
-            if (!BackgroundPlayerWindow.Owns(candidate, pid)) continue;
+            if (!BackgroundPlayerWindow.Responsive(candidate, pid)) continue;
             bool invoked = false;
             try
             {

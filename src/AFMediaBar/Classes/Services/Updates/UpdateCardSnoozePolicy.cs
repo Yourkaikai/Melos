@@ -78,7 +78,7 @@ public static class UpdateCardSnoozePolicy
             return current with { PendingInstallDeferral = new UpdateInstallDeferral(version!, nowUtc + DefaultSnoozeDuration) };
         }
 
-        var pending = state.DeferredInstall;
+        var pending = state.DeferredInstall ?? current.PendingInstallDeferral;
         return CreateSnoozedSettings(current, version, nowUtc) with
         {
             PendingInstallDeferral = pending?.UntilUtc > nowUtc && !UpdateVersionPolicy.IsSameVersion(pending.Version, version)

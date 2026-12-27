@@ -31,7 +31,10 @@ namespace AFMediaBar.Views.Pages
 
         private void OnBackdropLoaded(object sender, RoutedEventArgs e)
         {
-            SystemParameters.StaticPropertyChanged += OnMotionChanged;
+            ViewModel.PropertyChanged += AccentChanged;
+        DisplayModesPage.SelectSwatch(AccentSwatches, ViewModel.AccentColorHex);
+        SystemParameters.StaticPropertyChanged += OnMotionChanged;
+        HardwarePerformanceTierPolicy.TierChanged += OnBudgetChanged;
             ViewModel.RefreshMotion();
             if (_owner != null || Window.GetWindow(this) is not SettingsWindow owner) return;
             _owner = owner;
@@ -39,7 +42,16 @@ namespace AFMediaBar.Views.Pages
             ApplyBackdrop(owner.AppliedBackdrop);
         }
 
-        private void OnMotionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        private void OnBudgetChanged(object? sender, EventArgs e) =>
+        Dispatcher.InvokeAsync(() => { if (IsLoaded) ViewModel.RefreshMotion(); });
+
+    private void AccentChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppearanceViewModel.AccentColorHex))
+            DisplayModesPage.SelectSwatch(AccentSwatches, ViewModel.AccentColorHex);
+    }
+
+    private void OnMotionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
             if (e.PropertyName is not (nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast) or null or "")) return;
             if (Dispatcher.CheckAccess()) ViewModel.RefreshMotion();
@@ -48,7 +60,9 @@ namespace AFMediaBar.Views.Pages
 
         private void OnBackdropUnloaded(object sender, RoutedEventArgs e)
         {
-            SystemParameters.StaticPropertyChanged -= OnMotionChanged;
+            ViewModel.PropertyChanged -= AccentChanged;
+        SystemParameters.StaticPropertyChanged -= OnMotionChanged;
+        HardwarePerformanceTierPolicy.TierChanged -= OnBudgetChanged;
             if (_owner != null) _owner.BackdropChanged -= ApplyBackdrop;
             _owner = null;
         }

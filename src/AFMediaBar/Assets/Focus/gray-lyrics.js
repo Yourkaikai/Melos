@@ -8,9 +8,9 @@
   const japaneseWords = segmenter && new Intl.Segmenter('ja', { granularity: 'word' });
   const kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
   const whitespace = /^\s+$/u;
-  const latinWordChar = /^(?!.*\u20e3)[\p{Script=Latin}\p{Number}]/u;
+  const latinWordChar = /^(?!.*\u20e3)[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Number}]/u;
   const wordJoiner = /^['’.‐‑-]$/u;
-  const westernGlyph = /^[\x21-\x7e\p{Script=Latin}\p{Number}]/u;
+  const westernGlyph = /^[\x21-\x7e\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Number}]/u;
   const opening = /^[\p{Ps}\p{Pi}]$/u;
   const closing = /^[\p{Pe}\p{Pf}、，。；：？！,.!?:;%％…—]$/u;
   const clauseEnd = /^[、，。；：？！,.!?:;…—]$/u;
@@ -20,7 +20,7 @@
   const flagFamily = '"Focus Lyric Flags",' + emojiFamily;
 
   let cached = null, prepared = null;
-  let flagFontStarted = false;
+  let flagFace = null;
   let flagFontReady = false;
   const MAX_TEXT_MASK_POOL = 64;
   const MAX_EMOJI_MASK_POOL = 16;
@@ -68,11 +68,13 @@
     }
   }
 
-  function loadFlagFont() {
-    if (flagFontStarted || typeof FontFace !== 'function') return;
-    flagFontStarted = true;
-    new FontFace('Focus Lyric Flags', 'url("./lyric-flags.woff2?v=20261226-focus")').load().then(face => {
-      document.fonts.add(face);
+  // Register once without fetching. Only flag sequences in CSS or a canvas cue
+  // request the bundled glyphs. Ordinary prose keeps the selected family.
+  if (typeof FontFace === 'function' && document.fonts?.add) {
+    flagFace = new FontFace('Focus Lyric Flags', 'url("./lyric-flags.woff2?v=20261227-focus")',
+      { unicodeRange: 'U+1F1E6-1F1FF, U+1F3F4, U+E0061-E007A, U+E007F', display: 'swap' });
+    document.fonts.add(flagFace);
+    flagFace.loaded.then(() => {
       flagFontReady = true;
       window.dispatchEvent(new Event('focus-flag-font-ready'));
     }).catch(() => { /* The native emoji font remains available offline. */ });
@@ -228,6 +230,12 @@
         index += char.length;
         range.setEnd(node, index);
         const r = range.getBoundingClientRect();
+        if (!r.width || !r.height) {
+          const prior = glyphs[glyphs.length - 1];
+          const y = prior?.y ?? frame.h / 2;
+          glyphs.push({ char, x: prior?.x ?? frame.w / 2, y, baseline: y + size * .36, row: Math.max(0, rows - 1), advance: 0 });
+          continue;
+        }
         const x = frame.w / 2 + (r.left + r.width / 2 - box.left - box.width / 2) / scale;
         const y = frame.h / 2 + (r.top + r.height / 2 - box.top - box.height / 2) / scale;
         if (!rows || Math.abs(previousY - y) > size * .65) rows++;
@@ -288,7 +296,7 @@
     const faces = chars.map(ch => {
       if (ch.includes('\ufe0e') || !emojiPresentation.test(ch)) return null;
       if (!flagSequence.test(ch)) return emojiFamily;
-      loadFlagFont();
+      if (flagFace?.status === 'unloaded') flagFace.load().catch(() => {});
       return flagFontReady ? flagFamily : emojiFamily;
     });
 

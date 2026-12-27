@@ -53,7 +53,9 @@ internal static class MusicBeeCurrentFile
     internal static bool IsLocalRecording(string path) =>
         MusicPlayer2ClientControls.IsAudioPath(path) && IsSafeLocalFile(path);
 
-    internal static bool IsSafeLocalFile(string path)
+    internal static bool IsSafeLocalFile(string path) => IsSafeLocalPath(path, directory: false);
+
+    internal static bool IsSafeLocalPath(string path, bool directory)
     {
         if (path.Length is < 4 or > 32767 || !char.IsAsciiLetter(path[0]) || path[1] != ':' ||
             path[2] != '\\' || path.AsSpan(2).ContainsAny(":/\0") ||
@@ -73,7 +75,9 @@ internal static class MusicBeeCurrentFile
             if (File.GetAttributes(path[..end]).HasFlag(FileAttributes.ReparsePoint)) return false;
             end++;
         }
-        return (File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.Device)) == 0;
+        var attributes = File.GetAttributes(path);
+        return attributes.HasFlag(FileAttributes.Directory) == directory &&
+            (attributes & (FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Offline)) == 0;
     }
 
     private static bool Send(nint window, int command, nint arg, out nint result) =>

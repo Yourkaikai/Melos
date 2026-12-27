@@ -195,6 +195,7 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         {
             Title = Translations.Get("Media.Dialog.Browse.Title"),
             Filter = Translations.Get("Media.Dialog.Browse.Filter"),
+            DereferenceLinks = false,
             Multiselect = false,
             CheckFileExists = true
         };

@@ -17,6 +17,12 @@ public partial class DesktopMusicCardWindow
 {
     internal static void PrepareTurntableArtwork() => DeckFace.PrepareArtwork();
 
+    internal static Color ReadableTurntableInk(Color foreground, Color background)
+    {
+        if (PanelArtworkPalettePolicy.ContrastRatio(foreground, background) >= 4.5) return foreground;
+        return PanelArtworkPalettePolicy.ContrastRatio(Colors.Black, background) >= 4.5 ? Colors.Black : Colors.White;
+    }
+
     private DeckFace? _deck, _zoomDeck;
     private double _deckAngle;
     private bool _deckFast;
@@ -195,6 +201,7 @@ public partial class DesktopMusicCardWindow
                 _retireFrom = from;
             }
             _inspecting = open;
+            _card.SyncAmbientMotionSubscription();
             BeginAnimation(InspectionProperty, null);
             if (from == to || !DesktopMotion.UseDecorativeEffects || SystemParameters.HighContrast || !IsVisible)
             {
@@ -210,6 +217,8 @@ public partial class DesktopMusicCardWindow
             Timeline.SetDesiredFrameRate(animation, Math.Clamp(DisplayRefreshRatePolicy.CurrentDesiredFrameRate, 1, 120));
             BeginAnimation(InspectionProperty, animation);
         }
+
+        internal bool NeedsFrames => _near || _inspecting || _rowTravel > 0;
 
         internal void Spin(double dt)
         {
@@ -343,6 +352,8 @@ public partial class DesktopMusicCardWindow
         private static Pen Stroke(Brush brush, double width) => Cold(new Pen(brush,width)
             { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
         private Color? _tint;
+        private (Color Ground, Color Ink, bool Contrast, PlayerVisualTheme Theme) _colourContext;
+        private Brush? _solidDeck;
         private bool _pale;
         private Brush _ink = Brushes.White, _accent = Brushes.Beige, _bed = Brushes.Black;
         private Brush _bevel = Brushes.DimGray, _bounce = Brushes.Transparent, _stone = Brushes.White;
@@ -396,8 +407,11 @@ public partial class DesktopMusicCardWindow
             var pale = field.IsLightSurface;
             var tint = field.Orb1Core;
             double pixels = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-            if (tint != _tint || pale != _pale || pixels != _pixels)
+            bool contrast = SystemParameters.HighContrast;
+            var context = (contrast ? SystemColors.WindowColor : field.FieldMid, SystemColors.WindowTextColor, contrast, _card._appliedVisualTheme);
+            if (tint != _tint || pale != _pale || pixels != _pixels || _colourContext != context)
             {
+                _colourContext = context;
                 _tint = tint;
                 _pale = pale;
                 _pixels = pixels;
@@ -405,6 +419,14 @@ public partial class DesktopMusicCardWindow
                 _ink = Ink(pale ? Color.FromRgb(32,30,27) : Color.FromRgb(245,241,232));
                 var accent = Mix(pale ? Color.FromRgb(75,60,47) : Color.FromRgb(236,225,204), tint, pale ? .17 : .22);
                 _accent = Ink(accent);
+                _solidDeck = _near && !contrast && _card._appliedVisualTheme == PlayerVisualTheme.SolidColor
+                    ? Ink(field.FieldMid) : null;
+                if (contrast) _ink = _accent = SystemColors.WindowTextBrush;
+                else if (_solidDeck != null || (!_near && _card._appliedVisualTheme != PlayerVisualTheme.Default))
+                {
+                    _ink = Ink(ReadableTurntableInk(((SolidColorBrush)_ink).Color, field.FieldMid));
+                    _accent = Ink(ReadableTurntableInk(accent, field.FieldMid));
+                }
                 var metal = Mix(Color.FromRgb(201,181,151), tint, .40);
                 var glint = Mix(metal, Colors.White, .82);
                 var shade = Mix(metal, Colors.Black, .73);
@@ -461,7 +483,8 @@ public partial class DesktopMusicCardWindow
             {
                 glyph.MaxTextWidth = width;
                 glyph.Trimming = TextTrimming.CharacterEllipsis;
-                glyph.TextAlignment = song ? TextAlignment.Left : TextAlignment.Center;
+                glyph.TextAlignment = !song ? TextAlignment.Center :
+                    glyph.FlowDirection == FlowDirection.RightToLeft ? TextAlignment.Right : TextAlignment.Left;
             }
             _text[key] = glyph;
             return glyph;
@@ -486,16 +509,11 @@ public partial class DesktopMusicCardWindow
                 DrawSleeve(g);
                 return;
             }
-            var mat = _card._desktopAppearance.Material;
-            bool machined = _near || (mat is DesktopCardMaterial.AlbumColor or DesktopCardMaterial.FollowPanel &&
-                _card._appliedVisualTheme == PlayerVisualTheme.Default);
             var face = new Rect(0, 0, Width, Height);
-            // Carry the same animated pigments that surround the capsule through
-            // the whole deck. The close-up has its own window and no surface below.
-            if (machined && !_near) g.PushOpacity(.38);
-            g.DrawRectangle(machined ? _bed : Brushes.Transparent, null, face);
-            if (machined && !_near) g.Pop();
-            if (machined)
+            // The close-up has a separate HWND. Supply its own matching solid surface.
+            bool contrast = SystemParameters.HighContrast;
+            g.DrawRectangle(contrast ? SystemColors.WindowBrush : _solidDeck ?? _bed, null, face);
+            if (_solidDeck == null && !contrast)
             {
                 g.DrawRectangle(_wash, null, face);
                 g.DrawRectangle(_reflection, null, face);
@@ -665,7 +683,7 @@ public partial class DesktopMusicCardWindow
                     DesktopMotion.UseContinuousMotion && !SystemParameters.HighContrast);
                 double left = TextX - column / 2;
                 g.PushClip(Cold(new RectangleGeometry(new Rect(left, center - 21, column, 42))));
-                g.DrawText(full, new Point(left - offset, center - full.Height / 2));
+                g.DrawText(full, new Point(full.FlowDirection == FlowDirection.RightToLeft ? left + column + offset : left - offset, center - full.Height / 2));
                 g.Pop();
                 return;
             }
@@ -686,12 +704,15 @@ public partial class DesktopMusicCardWindow
         private void FollowVerse(IReadOnlyList<LyricLine>? lines, int index)
         {
             var line = index >= 0 ? lines![index] : null;
-            if (!_card._ambientSubscribed || !Track.IsPlaying || _preview.HasValue ||
+            if (!Track.IsPlaying || _preview.HasValue ||
                 _phase < 1 || _card._pull != null || SystemParameters.HighContrast ||
                 !DesktopMotion.UseContinuousMotion || Seconds - _lastVerseTime is < 0 or > .32)
                 _rowTravel = 0;
             else if (!ReferenceEquals(line, _lastVerse))
+            {
                 _rowTravel = index > 0 && ReferenceEquals(lines![index - 1], _lastVerse) ? 1 : 0;
+                if (_rowTravel > 0) _card.SyncAmbientMotionSubscription();
+            }
             _lastVerse = line;
             _lastVerseTime = Seconds;
         }
@@ -832,6 +853,9 @@ public partial class DesktopMusicCardWindow
             if (_phase == 1 && _card._pull == null && _card.ResizeScaleBadge.Visibility != Visibility.Visible) DrawFeedback(g);
         }
 
+        private static double UnboundedRtlOrigin(FormattedText text) =>
+            text.FlowDirection == FlowDirection.RightToLeft && text.MaxTextWidth == 0 ? text.Width : 0;
+
         private void DrawCredits(DrawingContext g, string title, string artist)
         {
             const double y = DesktopCardLayoutPolicy.CreditY, width = DesktopCardLayoutPolicy.CreditWidth;
@@ -852,11 +876,11 @@ public partial class DesktopMusicCardWindow
             phase *= CapsuleCardGesture.Ease(_pose.Aperture.Right - x - span, 4, 22);
             g.PushOpacity(phase * .90);
             double top = inline || !hasArtist ? y - heading.Height / 2 : y - 9 - heading.Height / 2;
-            g.DrawText(heading, new Point(x, top));
+            g.DrawText(heading, new Point(x + UnboundedRtlOrigin(heading), top));
             if (hasArtist && inline)
             {
                 g.DrawEllipse(_stone, null, new Point(x + heading.Width + 9, y), 1.5, 1.5);
-                g.DrawText(credit, new Point(x + heading.Width + 18, y - credit.Height / 2));
+                g.DrawText(credit, new Point(x + heading.Width + 18 + UnboundedRtlOrigin(credit), y - credit.Height / 2));
             }
             else if (hasArtist)
                 g.DrawText(credit, new Point(x, y + 9 - credit.Height / 2));

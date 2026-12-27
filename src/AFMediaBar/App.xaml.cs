@@ -278,12 +278,15 @@ namespace AFMediaBar
             AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
             TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
             log.LogSessionStart();
+            LyricsMatchPolicy.InitializeConversion();
 
             // 必须先加载用户设置，再执行一次性硬件能力探测与性能分级，最后把分级上限写入 WPF 全局动画帧率默认值，
             // 确保轻量节能设备从第 0 帧即锁定 60 Hz 动画时钟。
             // Load user settings first, then run one-shot hardware probing and tier resolution before applying WPF's
             // global animation frame-rate default so Efficiency PCs lock the clock at 60 Hz from frame 0.
             var settingsPersistenceService = Services.GetRequiredService<SettingsPersistenceService>();
+            SessionEnding += OnSessionEnding;
+            System.Windows.Input.InputManager.Current.PreProcessInput += OnLocalInput;
             settingsPersistenceService.Initialize(Services.GetRequiredService<StartupRegistrationService>().ReadRecoveredPreference);
 
             var powerStateMonitor = Services.GetRequiredService<PowerStateMonitor>();
@@ -368,6 +371,8 @@ namespace AFMediaBar
             // the whole set of application-level brushes at once.
             Services.GetRequiredService<WindowAppearanceService>().SystemColorizationChanged +=
                 () => _themeCoordinator?.Apply(SettingsManager.Current.Appearance);
+            var pruneCoordinator = Services.GetRequiredService<MemoryPruneCoordinator>();
+            pruneCoordinator.AttachForWindowCreation();
             await _host.StartAsync();
             if (InstanceActivation is { } activation)
             {
@@ -383,7 +388,6 @@ namespace AFMediaBar
             // window has to be created on the UI thread, which is also the thread every SystemEvents callback is marshalled back to.
             var mediaSessionService = _mediaSession = Services.GetRequiredService<MediaSessionService>();
             powerStateMonitor.Start();
-            var pruneCoordinator = Services.GetRequiredService<MemoryPruneCoordinator>();
             pruneCoordinator.SetPlaybackActivityProvider(() => mediaSessionService.IsAnyPlaybackActive);
             pruneCoordinator.Start();
             Services.GetRequiredService<UiFreezeWatchdog>().Start(Dispatcher);
@@ -408,7 +412,7 @@ namespace AFMediaBar
                 await Dispatcher.InvokeAsync(() =>
                 {
                     // A last edit may have arrived while the request was crossing to the UI thread.
-                    if (preferences.CanExitForUpdate && !Dispatcher.HasShutdownStarted) Shutdown();
+                    if (preferences.CanExitForUpdate && !Dispatcher.HasShutdownStarted) ShutDownForUpdate();
                 });
             }
             catch (Exception error)
@@ -417,7 +421,13 @@ namespace AFMediaBar
             }
         }
 
-        private void OnUpdateInstallerStarted(object? sender, EventArgs e) => Shutdown();
+        private void OnUpdateInstallerStarted(object? sender, EventArgs e) => ShutDownForUpdate();
+
+        private void ShutDownForUpdate()
+        {
+            MemoryPruneCoordinator.Current?.BeginExit();
+            Shutdown();
+        }
 
         private void OnMediaSnapshotChanged(object? sender, MediaSnapshot snapshot)
         {
@@ -460,6 +470,19 @@ namespace AFMediaBar
         /// 应用退出事件：停止 Host 并释放资源。
         /// Application exit event: stops the Host and disposes resources.
         /// </summary>
+        private static void OnLocalInput(object sender, System.Windows.Input.PreProcessInputEventArgs e)
+        {
+            if (e.StagingItem.Input is System.Windows.Input.MouseButtonEventArgs or System.Windows.Input.KeyEventArgs or
+                System.Windows.Input.MouseWheelEventArgs or System.Windows.Input.TouchEventArgs)
+                MemoryPruneCoordinator.Current?.RecoverMissedDisplayOn();
+        }
+
+        private static void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
+        {
+            Services.GetRequiredService<SettingsPersistenceService>().Flush();
+            AppLogService.Current?.Flush(TimeSpan.FromMilliseconds(250));
+        }
+
         private void OnExit(object sender, ExitEventArgs e)
         {
             // Exit can be requested by both a ContextMenu command and MainWindow.OnClosed.
@@ -470,6 +493,15 @@ namespace AFMediaBar
                 return;
             }
 
+            MemoryPruneCoordinator.Current?.BeginExit();
+            InstanceActivation?.BeginExit();
+            System.Windows.Input.InputManager.Current.PreProcessInput -= OnLocalInput;
+            SessionEnding -= OnSessionEnding;
+            try { Services.GetRequiredService<UiFreezeWatchdog>().Dispose(); }
+            catch (Exception error) { Debug.WriteLine(error.GetType().Name); }
+            try { Services.GetRequiredService<ShellTrayIconService>().Dispose(); }
+            catch (Exception error) { Debug.WriteLine(error.GetType().Name); }
+            AppLogService.Current?.Flush(TimeSpan.FromMilliseconds(250));
             var installCoordinatorMutex = Services.GetRequiredService<InstallCoordinatorMutex>();
 
             if (_updates is not null)
@@ -608,6 +640,12 @@ namespace AFMediaBar
             if (e.PropertyName is null or nameof(AppSettings.FullPanelPresentation)) RefreshPopupGlass();
         }
 
+        internal void RefreshDesktopTheme()
+        {
+            _themeCoordinator?.RefreshSystemContrast();
+            if (SystemParameters.HighContrast) RefreshPopupGlass();
+        }
+
         private void OnPopupSystemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
             if (e.PropertyName == nameof(SystemParameters.HighContrast))
@@ -627,7 +665,7 @@ namespace AFMediaBar
 
             var theme = SettingsGlassPalette.ResolveSurfaceTheme(_lastExtractedArtwork, followCardPolarity: false);
             var current = (theme.Surface, theme.Accent, theme.IsDark, SystemParameters.HighContrast);
-            if (_publishedPopup == current) return;
+            if (_publishedPopup == current && !current.HighContrast) return;
             _publishedPopup = current;
             SettingsGlassPalette.ApplyWorkspace(Resources, theme.Surface, theme.Accent, theme.IsDark, current.HighContrast);
         }
@@ -773,7 +811,8 @@ namespace AFMediaBar
         /// <param name="e">异常参数。/ Exception arguments.</param>
         private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
         {
-            AppLogService.Current?.CaptureUnhandled("Task", e.Exception);
+            ThreadPool.QueueUserWorkItem(static error =>
+                AppLogService.Current?.CaptureUnhandled("Task", error), e.Exception, preferLocal: false);
             e.SetObserved();
         }
 

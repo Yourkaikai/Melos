@@ -103,7 +103,13 @@ internal static partial class KugouClientControls
                 token.ThrowIfCancellationRequested();
                 var groupNodes = Descendants(group, 4, 120, token, acquired).ToArray();
                 if (!HasTrack(groupNodes, track))
-                    continue;
+                {
+                    var clocks = groupNodes.Select(Name).Where(text => TryReadClock(text, out _, out _)).Distinct().Take(2).ToArray();
+                    if (!IsDetailFooter(track.Artist, groupNodes.Any(node => Name(node) == "收起歌曲详情页"),
+                        clocks.FirstOrDefault(), clocks.Length > 1 || groupNodes.Any(node =>
+                            Role(node) == TextRole && !string.IsNullOrWhiteSpace(Name(node)) && !TryReadClock(Name(node), out _, out _))))
+                        continue;
+                }
 
                 // This group contains the current track and clock. It excludes the lyric window,
                 // recommendation list and MV controls, each of which also exposes favorite buttons.

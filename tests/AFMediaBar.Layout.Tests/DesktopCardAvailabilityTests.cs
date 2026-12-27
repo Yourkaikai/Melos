@@ -34,7 +34,7 @@ public sealed class DesktopCardAvailabilityTests
         AttachMaterialLayers(card);
         foreach (var field in type.GetFields(Members))
         {
-            if (typeof(Button).IsAssignableFrom(field.FieldType) || field.FieldType == typeof(TextBlock) ||
+            if (typeof(System.Windows.Controls.Primitives.ButtonBase).IsAssignableFrom(field.FieldType) || field.FieldType == typeof(TextBlock) ||
                 field.FieldType == typeof(HiFiTransportIcon) || field.FieldType == typeof(Image) ||
                 field.Name is "WideProgressSlider" or "BarProgressHitHost" or "SquareProgressHitHost" or
                     "WideArtworkPlaceholder" or "BarArtworkPlaceholder" or "SquareArtworkPlaceholder" or

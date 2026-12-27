@@ -61,7 +61,7 @@ public partial class TaskBarMediaControl
     private bool _capsuleLatinScaleEnabled;
     private FontWeight _capsuleTypographyWeight;
 
-    private void ApplyCapsuleTypography()
+    private bool ApplyCapsuleTypography()
     {
         var source = TryFindResource("AppPlayerTextFontFamily") as FontFamily ?? SystemFonts.MessageFontFamily;
         var resolvedWeight = TryFindResource("AppPlayerTextFontWeight") is FontWeight resourceWeight
@@ -78,7 +78,7 @@ public partial class TaskBarMediaControl
         if (ReferenceEquals(source, _capsuleTypographySource)
             && enlargeLatin == _capsuleLatinScaleEnabled
             && resolvedWeight == _capsuleTypographyWeight)
-            return;
+            return false;
 
         _capsuleTypographySource = source;
         _capsuleLatinScaleEnabled = enlargeLatin;
@@ -99,8 +99,10 @@ public partial class TaskBarMediaControl
 
         Resources["CapsuleMediaTextFontFamily"] = family;
         Resources["CapsuleMediaTextFontWeight"] = resolvedWeight;
-        FitTaskbarFonts();
+        // Vertical fitting needs a real column width from the geometry pass.
+        if (!_isVertical) FitTaskbarFonts();
         _measuredLyricFontSize = double.NaN;
         _lastSizeFingerprint = string.Empty;
+        return true;
     }
 }

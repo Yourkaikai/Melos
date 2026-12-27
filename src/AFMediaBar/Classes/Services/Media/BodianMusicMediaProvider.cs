@@ -249,7 +249,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
                 lock (_stateGate)
                 {
                     var now = DateTimeOffset.UtcNow;
-                    knownPlaying = now < _intentExpiresUtc && _intentPlaying.HasValue
+                    knownPlaying = now < _intentExpiresUtc && _intentExpiresUtc - now <= TimeSpan.FromMilliseconds(2200) && _intentPlaying.HasValue
                         ? _intentPlaying
                         : _lastObservedPlaying ?? _snapshots.Current?.IsPlaying;
                     hotkeyEnabled = _lastPreferences.HotkeyOpenMedium;
@@ -389,6 +389,16 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(AppSettings.SongLyricsChoices))
+        {
+            if (_lyricsCache.ConsumeChoiceChangeFor(_snapshots.Current))
+            {
+                CancelLyricsLookup();
+                SignalWake();
+            }
+            return;
+        }
+
         if (LyricsCacheInvalidationPolicy.ShouldClearCache(e.PropertyName, e.ResetScope))
         {
             CancelLyricsLookup();
@@ -507,7 +517,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             return false;
         }
 
-        if (_lastObservedPlaying.HasValue && nowUtc - _lastAudioProbeUtc < TimeSpan.FromSeconds(2.5))
+        if (_lastObservedPlaying.HasValue && nowUtc >= _lastAudioProbeUtc && nowUtc - _lastAudioProbeUtc < TimeSpan.FromSeconds(2.5))
         {
             return _cachedAudioActive;
         }
@@ -561,7 +571,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         lock (_stateGate)
         {
             var wasPlayingOrTransitioning = _lastObservedPlaying == true ||
-                                            (_intentPlaying == true && nowUtc < _intentExpiresUtc);
+                                            (_intentPlaying == true && nowUtc < _intentExpiresUtc && _intentExpiresUtc - nowUtc <= TimeSpan.FromMilliseconds(2200));
             _lastPreferences = state.Preferences;
             _lastObservedPlaying = state.IsPlaying;
             if (trackChanged)
@@ -577,7 +587,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
                     _intentExpiresUtc = default;
                 }
             }
-            else if (_intentPlaying.HasValue && (nowUtc >= _intentExpiresUtc || state.IsPlaying == _intentPlaying))
+            else if (_intentPlaying.HasValue && (nowUtc >= _intentExpiresUtc || _intentExpiresUtc - nowUtc > TimeSpan.FromMilliseconds(2200) || state.IsPlaying == _intentPlaying))
             {
                 _intentPlaying = null;
                 _intentExpiresUtc = default;
@@ -587,15 +597,16 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         }
 
         var version = _version;
-        var artwork = _artworkCache.Get(trackKey);
+        var artwork = _artworkCache.Select(trackKey);
         var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null && !trackChanged)
         {
             lyrics = _snapshots.Current?.Lyrics;
         }
 
-        bool canHotkeys = state.Preferences.HotkeyOpenMedium;
-        bool canPlayPause = canHotkeys || (player.IsVisible && !player.IsMinimized);
+        bool controllable = PlayerWindowAccess.CanControl(player.ProcessId);
+        bool canHotkeys = controllable && state.Preferences.HotkeyOpenMedium;
+        bool canPlayPause = controllable && (canHotkeys || (player.IsVisible && !player.IsMinimized));
 
         var snapshot = new MediaSnapshot(
             IsConnected: true,
@@ -623,9 +634,9 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             PublishSnapshot(snapshot);
         }
 
-        if (artwork is null && _artworkCache.TryBeginLoad(trackKey))
+        if (artwork is null && _artworkCache.TryBeginLoad(trackKey, token, out var artworkToken))
         {
-            _ = LoadArtworkAsync(trackKey, track, version, token);
+            _ = LoadArtworkAsync(trackKey, track, version, artworkToken);
         }
 
         if (!hasCachedLyrics)
@@ -661,7 +672,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
                 }
             }
 
-            image ??= await _onlineArtworkService.GetArtworkAsync(track.Title, track.Artist, track.Album, token).ConfigureAwait(false);
+            image ??= await _onlineArtworkService.GetArtworkForSourceAsync(PrimarySourceId, track.Title, track.Artist, track.Album, token).ConfigureAwait(false);
             var current = _snapshots.Current;
             if (!token.IsCancellationRequested && !_isDisposed && !_nativeActive && version == _version &&
                 string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
@@ -708,6 +719,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             }
         }
 
+        LyricsCache.Binding? binding = null;
         try
         {
             var settings = SettingsManager.Current;
@@ -722,7 +734,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
                 SourceAppId: BodianSourceId,
                 ArtistSeparators: settings.LyricsArtistSeparators.Separators);
 
-            var binding = new LyricsCache.Binding(request);
+            binding = new LyricsCache.Binding(request);
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
             if (!IsCurrentLookup())
             {
@@ -740,9 +752,9 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         }
         catch
         {
-            if (IsCurrentLookup())
+            if (binding is not null && IsCurrentLookup())
             {
-                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics);
+                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics, binding);
             }
         }
         finally

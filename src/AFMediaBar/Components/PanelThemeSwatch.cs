@@ -78,7 +78,7 @@ public sealed class PanelThemeSwatch : FrameworkElement
 
         var samples = GetValue(SamplesProperty) as PanelThemeSamples;
         var bounds = new Rect(RenderSize);
-        dc.PushClip(new RectangleGeometry(bounds, 6, 6));
+        dc.PushClip(FrozenDrawing.Value(new RectangleGeometry(bounds, 6, 6)));
         if (Theme == PlayerVisualTheme.Default)
         {
             dc.DrawRectangle(samples?.Stage ?? DefaultStageBrush, null, bounds);
@@ -99,7 +99,7 @@ public sealed class PanelThemeSwatch : FrameworkElement
             {
                 double side = bounds.Height * 0.84;
                 var sleeve = new Rect(bounds.Width * 0.20, bounds.Height * 0.08, side, side);
-                dc.PushTransform(new RotateTransform(-6, sleeve.X + side / 2, sleeve.Y + side / 2));
+                dc.PushTransform(FrozenDrawing.Value(new RotateTransform(-6, sleeve.X + side / 2, sleeve.Y + side / 2)));
                 dc.DrawRoundedRectangle(CoverShadowBrush, null,
                     new Rect(sleeve.X + 1.0, sleeve.Y + 1.2, side, side), 1.5, 1.5);
                 dc.DrawRoundedRectangle(_cover, CoverRimPen, sleeve, 1.5, 1.5);

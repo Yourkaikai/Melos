@@ -11,6 +11,7 @@ namespace AFMediaBar.Views.Windows;
 // Restoring on MouseLeave would repeatedly hide and reveal the same player.
 internal sealed class DesktopPointerAvoidance
 {
+    internal event Action<bool>? HiddenChanged;
     private Window? _hidden;
     private DispatcherTimer? _timer;
     internal bool IsHidden => _hidden != null;
@@ -38,6 +39,7 @@ internal sealed class DesktopPointerAvoidance
         _timer.Tick += CheckPointer;
         _timer.Start();
         player.Opacity = 0;
+        HiddenChanged?.Invoke(true);
         return true;
     }
 
@@ -66,5 +68,6 @@ internal sealed class DesktopPointerAvoidance
         int style = NativeMethods.GetWindowLong(handle, NativeMethods.GWL_EXSTYLE);
         NativeMethods.SetWindowLong(handle, NativeMethods.GWL_EXSTYLE, style & ~NativeMethods.WS_EX_TRANSPARENT);
         player.Opacity = 1;
+        HiddenChanged?.Invoke(false);
     }
 }

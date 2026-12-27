@@ -149,7 +149,7 @@
                 <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="Opacity" Value="{DynamicResource CardSeekLyricOpacity}" />
-                <Setter Property="Focusable" Value="False" />
+                <Setter Property="Focusable" Value="True" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
@@ -176,14 +176,14 @@
                 <Setter Property="HorizontalContentAlignment" Value="Left" />
             </Style>
 
-            <Style x:Key="CardPreferenceRow" TargetType="Button">
+            <Style x:Key="CardPreferenceRow" TargetType="ToggleButton">
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Foreground" Value="{DynamicResource CardPopoverInkStrongBrush}" />
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="Height" Value="32" />
                 <Setter Property="Template">
                     <Setter.Value>
-                        <ControlTemplate TargetType="Button">
+                        <ControlTemplate TargetType="ToggleButton">
                             <Border x:Name="RowBg" Padding="6,0" CornerRadius="7" Background="Transparent">
                                 <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch"/>
                             </Border>
@@ -393,7 +393,7 @@
             <Border x:Name="ShadowLayer3" Margin="-1,15,-1,-12" CornerRadius="27" Background="#12000000" IsHitTestVisible="False" />
             <Border x:Name="ShadowLayer2" Margin="1,12,1,-8" CornerRadius="25" Background="#1A000000" IsHitTestVisible="False" />
             <Border x:Name="ShadowLayer1" Margin="3,9,3,-5" CornerRadius="23.5" Background="#23000000" IsHitTestVisible="False" />
-            <Border x:Name="ShadowLayer0" Margin="5,6,5,-3" CornerRadius="22.5" Background="#20000000" IsHitTestVisible="False" />
+            <Border x:Name="ShadowLayer0" Margin="5,6,5,-3" CornerRadius="22.5" Background="#20000000" Visibility="{DynamicResource AfPopupShadowVisibility}" IsHitTestVisible="False" />
 
             <!-- Zero-VRAM album-tinted feathered outer halo breathing gently with playback -->
             <Grid x:Name="CardContourGlow" Opacity="0.48" IsHitTestVisible="False">
@@ -868,22 +868,22 @@
                                     </Grid.ColumnDefinitions>
 
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <ui:Button x:Name="WideRepeatButton" Width="26" Height="26" Style="{StaticResource HiFiColorFieldButton}"
+                                        <ui:Button x:Name="WideRepeatButton" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" Width="26" Height="26" Style="{StaticResource HiFiColorFieldButton}"
                                                    ToolTip="{DynamicResource Loc.Panel.FullPanel.RepeatMode}" Click="RepeatButton_Click">
                                             <Grid Width="22" Height="22">
                                                 <components:HiFiTransportIcon x:Name="WideRepeatIcon" Glyph="Repeat" Width="13" Height="13"
                                                                               HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource HiFiDockInkBrush}" />
                                             </Grid>
                                         </ui:Button>
-                                        <ui:Button x:Name="WidePrevButton" Width="28" Height="28" Margin="6,0,6,0" Style="{StaticResource HiFiColorFieldButton}"
+                                        <ui:Button x:Name="WidePrevButton" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" Width="28" Height="28" Margin="6,0,6,0" Style="{StaticResource HiFiColorFieldButton}"
                                                    ToolTip="{DynamicResource Loc.Common.PreviousTrack}" Click="PreviousButton_Click">
                                             <components:HiFiTransportIcon Glyph="Previous" Width="13.5" Height="13.5" Opacity="0.92" Foreground="{DynamicResource HiFiDockInkStrongBrush}" />
                                         </ui:Button>
-                                        <ui:Button x:Name="WidePlayButton" Width="34" Height="34" Style="{StaticResource HiFiPlayOrbButton}"
+                                        <ui:Button x:Name="WidePlayButton" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" Width="34" Height="34" Style="{StaticResource HiFiPlayOrbButton}"
                                                    ToolTip="{DynamicResource Loc.Common.PlayPause}" Click="PlayButton_Click">
                                             <components:HiFiTransportIcon x:Name="WidePlayPauseIcon" Glyph="Playback" Width="14.5" Height="14.5" Foreground="{DynamicResource HiFiPlayOrbInkBrush}" />
                                         </ui:Button>
-                                        <ui:Button x:Name="WideNextButton" Width="28" Height="28" Margin="6,0,6,0" Style="{StaticResource HiFiColorFieldButton}"
+                                        <ui:Button x:Name="WideNextButton" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" Width="28" Height="28" Margin="6,0,6,0" Style="{StaticResource HiFiColorFieldButton}"
                                                    ToolTip="{DynamicResource Loc.Common.NextTrack}" Click="NextButton_Click">
                                             <components:HiFiTransportIcon Glyph="Next" Width="13.5" Height="13.5" Opacity="0.92" Foreground="{DynamicResource HiFiDockInkStrongBrush}" />
                                         </ui:Button>
@@ -899,7 +899,7 @@
                                         <TextBlock Text="/" FontSize="9.5" Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.34" Margin="4,0" VerticalAlignment="Center" />
                                         <TextBlock x:Name="WideDurationText" Text="00:00" FontSize="10.5"
                                                    Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.58" VerticalAlignment="Center" />
-                                        <CheckBox x:Name="WideLyricsToggleButton" Width="26" Height="26" Margin="8,0,0,0"
+                                        <CheckBox x:Name="WideLyricsToggleButton" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" Width="26" Height="26" Margin="8,0,0,0"
                                                   VerticalAlignment="Center" Style="{StaticResource HiFiLyricsToggle}"
                                                   ToolTip="{DynamicResource Loc.DesktopCard.LyricsHide}"
                                                   Checked="LyricsToggleButton_Changed" Unchecked="LyricsToggleButton_Changed" />
@@ -1196,7 +1196,7 @@
                                     </StackPanel.RenderTransform>
 
                                     <Button
-                                        x:Name="PrevLyricButton"
+                                        x:Name="PrevLyricButton" AutomationProperties.Name="{Binding Text, ElementName=PrevLyricText}"
                                         Height="18"
                                         Style="{StaticResource CardContextLyricButton}"
                                         Visibility="Hidden"
@@ -1259,7 +1259,7 @@
                                     </StackPanel>
 
                                     <Button
-                                        x:Name="NextLyricButton"
+                                        x:Name="NextLyricButton" AutomationProperties.Name="{Binding Text, ElementName=NextLyricText}"
                                         Height="18"
                                         Style="{StaticResource CardContextLyricButton}"
                                         Visibility="Hidden"
@@ -1489,15 +1489,15 @@
 
                         <!-- Right Compact Transport + Whisper Utility Actions -->
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                            <ui:Button x:Name="BarPrevButton" Width="26" Height="26" Style="{StaticResource HiFiColorFieldButton}"
+                            <ui:Button x:Name="BarPrevButton" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" Width="26" Height="26" Style="{StaticResource HiFiColorFieldButton}"
                                        ToolTip="{DynamicResource Loc.Common.PreviousTrack}" Click="PreviousButton_Click">
                                 <components:HiFiTransportIcon Glyph="Previous" Width="12.5" Height="12.5" Opacity="0.90" Foreground="{DynamicResource HiFiDockInkStrongBrush}" />
                             </ui:Button>
-                            <ui:Button x:Name="BarPlayButton" Width="32" Height="32" Margin="4,0,4,0" Style="{StaticResource HiFiPlayOrbButton}"
+                            <ui:Button x:Name="BarPlayButton" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" Width="32" Height="32" Margin="4,0,4,0" Style="{StaticResource HiFiPlayOrbButton}"
                                        ToolTip="{DynamicResource Loc.Common.PlayPause}" Click="PlayButton_Click">
                                 <components:HiFiTransportIcon x:Name="BarPlayPauseIcon" Glyph="Playback" Width="13.5" Height="13.5" Foreground="{DynamicResource HiFiPlayOrbInkBrush}" />
                             </ui:Button>
-                            <ui:Button x:Name="BarNextButton" Width="26" Height="26" Style="{StaticResource HiFiColorFieldButton}"
+                            <ui:Button x:Name="BarNextButton" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" Width="26" Height="26" Style="{StaticResource HiFiColorFieldButton}"
                                        ToolTip="{DynamicResource Loc.Common.NextTrack}" Click="NextButton_Click">
                                 <components:HiFiTransportIcon Glyph="Next" Width="12.5" Height="12.5" Opacity="0.90" Foreground="{DynamicResource HiFiDockInkStrongBrush}" />
                             </ui:Button>
@@ -1531,7 +1531,7 @@
                         </StackPanel>
 
                         <!-- Bottom Edge Hairline Luminous Progress (Interactive click-to-seek; kept clear of bottom resize grip) -->
-                        <Grid x:Name="BarProgressHitHost" Grid.ColumnSpan="3" Height="6" VerticalAlignment="Bottom"
+                        <Grid x:Name="BarProgressHitHost" Focusable="True" KeyboardNavigation.IsTabStop="True" AutomationProperties.Name="{DynamicResource Loc.Panel.FullPanel.Progress}" Grid.ColumnSpan="3" Height="6" VerticalAlignment="Bottom"
                               Margin="18,0,18,4.5" Background="Transparent"
                               MouseLeftButtonDown="HairlineProgress_MouseLeftButtonDown"
                               MouseMove="HairlineProgress_MouseMove"
@@ -1549,7 +1549,7 @@
                          1:1 edge-to-edge album artwork as desktop furniture; quiet top utility,
                          centered hover-only floating glass transport, bottom title + whisper lyric.
                          ========================================================================= -->
-                    <Grid x:Name="SquareSleeveStage" Panel.ZIndex="1" Visibility="Collapsed" ClipToBounds="True">
+                    <Grid x:Name="SquareSleeveStage" IsKeyboardFocusWithinChanged="SquareStageFocusChanged" Panel.ZIndex="1" Visibility="Collapsed" ClipToBounds="True">
                         <Grid x:Name="SquareArtworkPlaceholder" IsHitTestVisible="False">
                             <components:StandbySleeveArt x:Name="SquareStandbySleeve" SleeveLayout="ToolbarAndCaption" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
                         </Grid>
@@ -1624,25 +1624,25 @@
                             <StackPanel x:Name="SquareTopActionsHost" IsKeyboardFocusWithinChanged="UtilityFocus_Changed" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Opacity="0.56">
                                 <ui:Button x:Name="SquareStyleButton" Width="24" Height="24" Margin="0,0,1.5,0" Style="{StaticResource HiFiColorFieldButton}"
                                            AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                           Foreground="{DynamicResource CardJacketLabelInk}" ToolTip="{DynamicResource Loc.DesktopCard.Style.ButtonTooltip}" Click="StyleButton_Click">
-                                    <ui:SymbolIcon Symbol="Grid24" FontSize="12" Foreground="{DynamicResource CardJacketLabelInk}" />
+                                           ToolTip="{DynamicResource Loc.DesktopCard.Style.ButtonTooltip}" Click="StyleButton_Click">
+                                    <ui:SymbolIcon Symbol="Grid24" FontSize="12" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
                                 </ui:Button>
                                 <ui:Button x:Name="SquarePinButton" Width="24" Height="24" Margin="0,0,1.5,0" Style="{StaticResource HiFiColorFieldButton}"
                                            AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                           Foreground="{DynamicResource CardJacketLabelInk}" ToolTip="{DynamicResource Loc.DesktopCard.Unpin}" Click="PinButton_Click">
+                                           ToolTip="{DynamicResource Loc.DesktopCard.Unpin}" Click="PinButton_Click">
                                     <Grid Width="20" Height="20">
-                                        <ui:SymbolIcon x:Name="SquarePinIcon" Symbol="Pin20" Filled="True" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#FFFFFF" />
+                                        <ui:SymbolIcon x:Name="SquarePinIcon" Symbol="Pin20" Filled="True" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
                                     </Grid>
                                 </ui:Button>
                                 <ui:Button x:Name="SquareFocusButton" Width="24" Height="24" Margin="0,0,1.5,0" Style="{StaticResource HiFiColorFieldButton}"
                                            AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                           Foreground="{DynamicResource CardJacketLabelInk}" ToolTip="{DynamicResource Loc.Panel.Utility.FocusLyrics}" Click="FocusModeButton_Click">
-                                    <ui:SymbolIcon Symbol="FullScreenMaximize20" FontSize="12" Foreground="{DynamicResource CardJacketLabelInk}" />
+                                           ToolTip="{DynamicResource Loc.Panel.Utility.FocusLyrics}" Click="FocusModeButton_Click">
+                                    <ui:SymbolIcon Symbol="FullScreenMaximize20" FontSize="12" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
                                 </ui:Button>
                                 <ui:Button x:Name="SquareCloseButton" Width="24" Height="24" Style="{StaticResource HiFiColorFieldButton}"
                                            AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                           Foreground="{DynamicResource CardJacketLabelInk}" ToolTip="{DynamicResource Loc.Common.Close}" Click="CloseButton_Click">
-                                    <ui:SymbolIcon Symbol="Dismiss16" FontSize="11" Foreground="{DynamicResource CardJacketLabelInk}" />
+                                           ToolTip="{DynamicResource Loc.Common.Close}" Click="CloseButton_Click">
+                                    <ui:SymbolIcon Symbol="Dismiss16" FontSize="11" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
                                 </ui:Button>
                             </StackPanel>
                         </Grid>
@@ -1674,7 +1674,7 @@
                                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                             </components:LyricScrollViewport>
 
-                            <Grid x:Name="SquareProgressHitHost" Height="8" Margin="0,5,0,0" Background="Transparent"
+                            <Grid x:Name="SquareProgressHitHost" Focusable="True" KeyboardNavigation.IsTabStop="True" AutomationProperties.Name="{DynamicResource Loc.Panel.FullPanel.Progress}" Height="8" Margin="0,5,0,0" Background="Transparent"
                                   MouseLeftButtonDown="HairlineProgress_MouseLeftButtonDown"
                                   MouseMove="HairlineProgress_MouseMove"
                                   MouseLeftButtonUp="HairlineProgress_MouseLeftButtonUp"
@@ -2010,11 +2010,11 @@
                    Placement="Bottom"
                    VerticalOffset="8"
                    HorizontalOffset="-272"
-                   PopupAnimation="Fade">
-                <Grid Margin="10,8,10,12" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
+                   PopupAnimation="None">
+                <Grid KeyboardNavigation.TabNavigation="Cycle" Margin="10,8,10,12" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
                     <!-- Zero-VRAM layered popover shadow -->
-                    <Border Margin="-2,5,-2,-5" CornerRadius="18" Background="#14000000" IsHitTestVisible="False" />
-                    <Border Margin="0,3,0,-3" CornerRadius="17" Background="#20000000" IsHitTestVisible="False" />
+                    <Border Margin="-2,5,-2,-5" CornerRadius="18" Background="#14000000" Visibility="{DynamicResource AfPopupShadowVisibility}" IsHitTestVisible="False" />
+                    <Border Margin="0,3,0,-3" CornerRadius="17" Background="#20000000" Visibility="{DynamicResource AfPopupShadowVisibility}" IsHitTestVisible="False" />
 
                     <Border Width="356" CornerRadius="16" Padding="13"
                             Background="{DynamicResource CardPopoverSurfaceBrush}"
@@ -2093,7 +2093,7 @@
                             </UniformGrid>
                             <TextBlock x:Name="SelectedStyleHint" Margin="6,8,6,9" FontSize="11.5" TextWrapping="Wrap"
                                        Foreground="{DynamicResource CardPopoverInkMutedBrush}" />
-                            <Button x:Name="PopLyricsToggleButton" Style="{StaticResource CardPreferenceRow}"
+                            <ToggleButton x:Name="PopLyricsToggleButton" Style="{StaticResource CardPreferenceRow}"
                                     AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Settings.Lyrics.Title}"
                                     Click="PopLyricsToggleButton_Click">
                                 <Grid>
@@ -2102,8 +2102,8 @@
                                         <Ellipse x:Name="PopLyricsDot" Width="12" Height="12" Margin="2,0" />
                                     </Border>
                                 </Grid>
-                            </Button>
-                            <Button x:Name="PopHideArtworkToggleButton" Style="{StaticResource CardPreferenceRow}"
+                            </ToggleButton>
+                            <ToggleButton x:Name="PopHideArtworkToggleButton" Style="{StaticResource CardPreferenceRow}"
                                     AutomationProperties.Name="{DynamicResource Loc.DesktopCard.Settings.HideArtwork.Title}"
                                     Click="PopHideArtworkToggleButton_Click">
                                 <Grid>
@@ -2112,7 +2112,7 @@
                                         <Ellipse x:Name="PopHideArtworkDot" Width="12" Height="12" Margin="2,0" />
                                     </Border>
                                 </Grid>
-                            </Button>
+                            </ToggleButton>
                             <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.ResizeHint}" Margin="6,8,6,2"
                                        TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource CardPopoverInkMutedBrush}" />
                         </StackPanel>

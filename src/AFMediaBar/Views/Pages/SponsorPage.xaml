@@ -250,7 +250,7 @@
                                                 <TextBlock
                                                     VerticalAlignment="Center"
                                                     FontSize="12"
-                                                    FontWeight="Medium"
+                                                    FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                                     Foreground="{DynamicResource SponsorHeroChipFgBrush}"
                                                     Text="{DynamicResource Loc.Sponsor.Hero.Badge}" />
                                             </StackPanel>
@@ -259,7 +259,7 @@
                                         <TextBlock
                                             Margin="0,7,0,0"
                                             FontSize="20"
-                                            FontWeight="Bold"
+                                            FontWeight="{DynamicResource AppTextStrongFontWeight}"
                                             Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                             Text="{DynamicResource Loc.Sponsor.Hero.Title}"
                                             TextWrapping="Wrap" />
@@ -278,7 +278,7 @@
                                 <TextBlock
                                     Margin="0,16,0,8"
                                     FontSize="12"
-                                    FontWeight="Medium"
+                                    FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                     Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
                                     Text="{DynamicResource Loc.Sponsor.Menu.Label}" />
 
@@ -299,7 +299,7 @@
                                                 Margin="0,6,0,0"
                                                 HorizontalAlignment="Center"
                                                 FontSize="13"
-                                                FontWeight="Medium"
+                                                FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Coffee.Title}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
@@ -328,7 +328,7 @@
                                                 Margin="0,6,0,0"
                                                 HorizontalAlignment="Center"
                                                 FontSize="13"
-                                                FontWeight="Medium"
+                                                FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.MilkTea.Title}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
@@ -357,7 +357,7 @@
                                                 Margin="0,6,0,0"
                                                 HorizontalAlignment="Center"
                                                 FontSize="13"
-                                                FontWeight="Medium"
+                                                FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Meal.Title}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
@@ -387,7 +387,7 @@
                                                 Margin="0,6,0,0"
                                                 HorizontalAlignment="Center"
                                                 FontSize="13"
-                                                FontWeight="Medium"
+                                                FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                                 Text="{DynamicResource Loc.Sponsor.Treat.Spirit.Title}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
@@ -543,7 +543,7 @@
                                                         <TextBlock
                                                             VerticalAlignment="Center"
                                                             FontSize="12"
-                                                            FontWeight="Medium"
+                                                            FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                                             Foreground="{DynamicResource SponsorWeChatInkBrush}"
                                                             Text="{DynamicResource Loc.Sponsor.Qr.WeChat.Title}" />
                                                     </StackPanel>
@@ -684,7 +684,7 @@
                                                         <TextBlock
                                                             VerticalAlignment="Center"
                                                             FontSize="12"
-                                                            FontWeight="Medium"
+                                                            FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                                             Foreground="{DynamicResource SponsorAlipayInkBrush}"
                                                             Text="{DynamicResource Loc.Sponsor.Qr.Alipay.Title}" />
                                                     </StackPanel>
@@ -812,7 +812,7 @@
                         <TextBlock
                             Margin="0,0,0,8"
                             FontSize="12"
-                            FontWeight="Medium"
+                            FontWeight="{DynamicResource AppTextMediumFontWeight}"
                             Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
                             Text="{DynamicResource Loc.Sponsor.Promise.Label}" />
 

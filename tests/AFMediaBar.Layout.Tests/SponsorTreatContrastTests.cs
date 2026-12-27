@@ -33,7 +33,7 @@ public sealed class SponsorTreatContrastTests
         {
             if (block.Attribute("FontSize") is { } size)
                 Assert.IsTrue(int.TryParse(size.Value, out int value) && value >= 12, block.ToString());
-            Assert.IsTrue((string?)block.Attribute("FontWeight") is null or "Normal" or "Medium" or "Bold", block.ToString());
+            Assert.IsTrue((string?)block.Attribute("FontWeight") is null or "Normal" or "Medium" or "Bold" or "{DynamicResource AppTextMediumFontWeight}" or "{DynamicResource AppTextStrongFontWeight}", block.ToString());
         }
     }
 

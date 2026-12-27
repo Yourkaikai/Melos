@@ -527,7 +527,14 @@ namespace AFMediaBar.Views.Windows
 
         private void OpenSearchHit(SettingsSearchHit hit)
         {
-            if (_closed || RootContentDialog.Content != null || !SearchPageTypes.TryGetValue(hit.Page, out var pageType))
+            string? prerequisiteNotice = null;
+        if (hit.TargetKey == "DisplayModes.Rest.Row.Favorite.Title" && !SettingsManager.Current.QQMusicFavorite.Enabled &&
+            SettingsSearchIndex.FindTarget("Media.QQMusicFavorite.Enabled.Title") is { } gate)
+        {
+            prerequisiteNotice = Translations.Format("Settings.Search.EnableFor", gate.Title, hit.Title);
+            hit = gate;
+        }
+        if (_closed || RootContentDialog.Content != null || !SearchPageTypes.TryGetValue(hit.Page, out var pageType))
                 return;
 
             int request = ++_searchRequest;
@@ -556,7 +563,7 @@ namespace AFMediaBar.Views.Windows
             {
                 if (!IsCurrent() || RootContentDialog.Content is ContentDialog) return;
                 var strip = FindDescendant<SettingsGroupStrip>(RootNavigation);
-                if (strip?.RevealSearchHit(hit, OnPrerequisiteFinished) is { } notice)
+                if ((strip?.RevealSearchHit(hit, OnPrerequisiteFinished) ?? prerequisiteNotice) is { } notice)
                 {
                     SearchNotice.Text = notice;
                     SearchNotice.Visibility = Visibility.Visible;

@@ -14,6 +14,7 @@ namespace AFMediaBar.Components;
 /// <summary>在容器范围内绘制 GPU 渐变材质并处理指针交互。 / Renders a GPU gradient material within its container and handles pointer interaction.</summary>
 public sealed partial class GradFlowSurface : Decorator
 {
+    internal double HostCornerRadius { get; set; } = double.PositiveInfinity;
     private readonly Rectangle _gpu = new() { Fill = Brushes.White, IsHitTestVisible = false };
     private GradFlowEffect? _shader;
     private Color? _accent;
@@ -152,8 +153,9 @@ public sealed partial class GradFlowSurface : Decorator
     internal static PanelColorFieldPolicy.ColorFieldPalette ResolveMaterialField(
         PlayerVisualTheme theme, GradFlowMaterialSettings material, Color? artworkAccent)
     {
-        var (first, _, third) = ResolveMaterialColors(theme, material, artworkAccent);
-        return PanelColorFieldPolicy.BuildFromColor(FromPoint(first), FromPoint(third), isLightCover: false, isChromatic: true);
+        var (first, ground, third) = ResolveMaterialColors(theme, material, artworkAccent);
+        var field = PanelColorFieldPolicy.BuildFromColor(FromPoint(first), FromPoint(third), isLightCover: false, isChromatic: true);
+        return PanelColorFieldPolicy.ForProjectedLight(field, FromPoint(ground));
     }
 
     internal static (Point3D,Point3D,Point3D) ResolveColors(PlayerVisualTheme theme, Color? accent)
@@ -291,7 +293,7 @@ public sealed partial class GradFlowSurface : Decorator
         if (!resizing) _softwareRefresh.Stop();
         if (!GradFlowEffect.SupportsShader(Theme) || _shader is null || ActualWidth < 1 || ActualHeight < 1) return;
         double half = Math.Min(ActualWidth, ActualHeight) / 2;
-        double radius = _capsule ? half : Math.Min(19, half);
+        double radius = _capsule ? Math.Min(HostCornerRadius, half) : Math.Min(19, half);
         _shader.Layout = new Point4D(ActualWidth/ActualHeight,
             _material.Scale,_capsule ? 1 : 0,
             radius / ActualHeight);
@@ -306,7 +308,9 @@ public sealed partial class GradFlowSurface : Decorator
             if (IsVisible) _softwareRefresh.Start();
         }
         else if (!HardwareSupported || _referenceFrame)
-            ShowSoftwareFrame(CurrentTime);
+        {
+            if (IsVisible || _referenceFrame) ShowSoftwareFrame(CurrentTime);
+        }
         else if (!ReferenceEquals(Child, _gpu))
             Child = _gpu;
     }

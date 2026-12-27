@@ -53,6 +53,8 @@ internal sealed class BodianLocalStateReader
 
     private int _trackedProcessId;
     private DateTimeOffset _trackedProcessStartUtc;
+    private DateTimeOffset _lastReadUtc;
+    private DateTimeOffset _sessionFloor;
     private long _logOffset;
     private readonly Decoder _decoder = Encoding.UTF8.GetDecoder();
     private bool _skipOversizedLine;
@@ -97,6 +99,8 @@ internal sealed class BodianLocalStateReader
     {
         _trackedProcessId = 0;
         _trackedProcessStartUtc = default;
+        _lastReadUtc = default;
+        _sessionFloor = default;
         _logOffset = 0;
         _decoder.Reset();
         _skipOversizedLine = false;
@@ -122,8 +126,19 @@ internal sealed class BodianLocalStateReader
             Reset();
             _trackedProcessId = processId;
             _trackedProcessStartUtc = processStartUtc;
+            _sessionFloor = processStartUtc;
         }
 
+        if (nowUtc < _lastReadUtc)
+        {
+            if (_clockRunning && _anchorTimestamp != default && _lastReadUtc >= _anchorTimestamp)
+                _anchorPositionSeconds += (_lastReadUtc - _anchorTimestamp).TotalSeconds;
+            _anchorTimestamp = nowUtc;
+            _lastLogTimestamp = _supersededLogBeforeUtc = _lastMpvEventUtc = null;
+            _sessionFloor = nowUtc.AddSeconds(-2);
+        }
+        _lastReadUtc = nowUtc;
+        processStartUtc = _sessionFloor;
         ReadLogIncremental(processStartUtc, nowUtc);
         var prefs = ReadPreferences();
         var dbSample = ReadLatestSongDbTrack(nowUtc);
@@ -270,7 +285,7 @@ internal sealed class BodianLocalStateReader
         try
         {
             if (!File.Exists(_bdLogPath)) return;
-            using var stream = new FileStream(_bdLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = PlayerLocalFile.Open(_bdLogPath, long.MaxValue);
             var length = stream.Length;
             if (length < _logOffset)
             {
@@ -430,7 +445,7 @@ internal sealed class BodianLocalStateReader
             var stamp = (info.Length, info.LastWriteTimeUtc);
             if (stamp == _prefsStamp) return _cachedPrefs;
 
-            using var stream = new FileStream(_sharedPrefsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = PlayerLocalFile.Open(_sharedPrefsPath);
             using var reader = new StreamReader(stream, Encoding.UTF8);
             var json = reader.ReadToEnd();
             if (TryParseSharedPreferences(json, out var parsed))
@@ -470,6 +485,7 @@ internal sealed class BodianLocalStateReader
 
         try
         {
+            if (!PlayerLocalFile.SafeDatabase(_songDbPath)) return LastGood();
             var db = new FileInfo(_songDbPath);
             var wal = new FileInfo(_songDbPath + "-wal");
             // Length throws for a missing source, unlike FileInfo.Exists which also hides access errors.
@@ -551,7 +567,7 @@ internal sealed class BodianLocalStateReader
         timestamp = default;
         var span = line.AsSpan().TrimStart('\uFEFF');
         if (span.Length < 23) return false;
-        if (!DateTime.TryParseExact(
+        if (!DateTimeOffset.TryParseExact(
                 span[..23],
                 "yyyy-MM-dd HH:mm:ss.fff",
                 CultureInfo.InvariantCulture,
@@ -561,7 +577,7 @@ internal sealed class BodianLocalStateReader
             return false;
         }
 
-        timestamp = new DateTimeOffset(localTime);
+        timestamp = localTime;
         return true;
     }
 
@@ -577,9 +593,9 @@ internal sealed class BodianLocalStateReader
             "yyyy-MM-dd HH:mm:ss.fff",
             "yyyy-MM-dd HH:mm:ss"
         ];
-        if (DateTime.TryParseExact(trimmed, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dt))
+        if (DateTimeOffset.TryParseExact(trimmed, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dt))
         {
-            timestamp = new DateTimeOffset(dt);
+            timestamp = dt;
             return true;
         }
         return DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out timestamp);
@@ -692,7 +708,7 @@ internal sealed class BodianLocalStateReader
                 UpdatedAt: updatedAt);
             return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
         }
@@ -724,7 +740,7 @@ internal sealed class BodianLocalStateReader
             prefs = new BodianPreferences(hotkeyOpenMedium, songMode);
             return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
         }
@@ -802,7 +818,7 @@ internal sealed class BodianLocalStateReader
             var ptr = sqlite3_column_text(stmt, col);
             if (ptr == 0) return string.Empty;
             var len = sqlite3_column_bytes(stmt, col);
-            if (len <= 0) return string.Empty;
+            if (len is <= 0 or > 4 * 1024 * 1024) return string.Empty;
             var bytes = new byte[len];
             Marshal.Copy(ptr, bytes, 0, len);
             return Encoding.UTF8.GetString(bytes);

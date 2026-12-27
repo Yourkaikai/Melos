@@ -79,6 +79,7 @@ internal sealed class SharedLyricsPlayback
         (a.QQTrackNumber == 0 || b.QQTrackNumber == 0 || a.QQTrackNumber == b.QQTrackNumber) &&
         (string.IsNullOrWhiteSpace(a.LyricsAlbum) || string.IsNullOrWhiteSpace(b.LyricsAlbum) ||
          a.LyricsAlbum == b.LyricsAlbum) &&
+        (string.IsNullOrEmpty(a.LyricsArtist) || string.IsNullOrEmpty(b.LyricsArtist) || a.LyricsArtist == b.LyricsArtist) &&
         a.Title == b.Title && a.Artist == b.Artist &&
         (ReferenceEquals(a.ArtistCredits, b.ArtistCredits) ||
          a.ArtistCredits is { } left && b.ArtistCredits is { } right && left.SequenceEqual(right));

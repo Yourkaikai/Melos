@@ -23,7 +23,7 @@
                         <!-- WPF UI writes Background during native non-client hover (including the Snap target). -->
                         <Border x:Name="Surface" Margin="1,2" CornerRadius="15" Background="{TemplateBinding Background}" />
                         <Path x:Name="Glyph" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center"
-                              Stroke="{TemplateBinding RenderButtonsForeground}" StrokeThickness="1.25"
+                              Stroke="{TemplateBinding ButtonsForeground}" StrokeThickness="1.25"
                               StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -45,12 +45,15 @@
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Surface" Property="Background" Value="{Binding PressedBackground, RelativeSource={RelativeSource TemplatedParent}}" />
+                            <Setter TargetName="Glyph" Property="Stroke" Value="{Binding MouseOverButtonsForeground, RelativeSource={RelativeSource TemplatedParent}}" />
                         </Trigger>
                         <Trigger Property="AreAnyTouchesOver" Value="True">
                             <Setter TargetName="Surface" Property="Background" Value="{Binding PressedBackground, RelativeSource={RelativeSource TemplatedParent}}" />
+                            <Setter TargetName="Glyph" Property="Stroke" Value="{Binding MouseOverButtonsForeground, RelativeSource={RelativeSource TemplatedParent}}" />
                         </Trigger>
                         <Trigger Property="windows:SettingsWindow.IsCaptionPressed" Value="True">
                             <Setter TargetName="Surface" Property="Background" Value="{Binding PressedBackground, RelativeSource={RelativeSource TemplatedParent}}" />
+                            <Setter TargetName="Glyph" Property="Stroke" Value="{Binding MouseOverButtonsForeground, RelativeSource={RelativeSource TemplatedParent}}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Glyph" Property="Opacity" Value=".45" />

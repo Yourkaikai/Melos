@@ -34,7 +34,7 @@
     const gl=canvas.getContext('webgl',{alpha:false,antialias:false,depth:false,
       stencil:false,preserveDrawingBuffer:true,failIfMajorPerformanceCaveat:true,
       powerPreference:tier==='high'?'high-performance':'low-power'});
-    if(!gl)return null;
+    if(!gl){renderCanvas=undefined;return null;}
     const parallelExt=gl.getExtension('KHR_parallel_shader_compile');
     const program=gl.createProgram();
     function attach(type,source) {
@@ -62,6 +62,9 @@
         console.warn('薄雾切换到原版雾场录像',gl.getProgramInfoLog(program));
         gl.deleteProgram(program);
         status='failed';
+        renderCanvas=undefined;
+        canvas.width=canvas.height=0;
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
         return false;
       }
       gl.useProgram(program);
@@ -223,7 +226,7 @@
     if (!poster) {
       poster = new Image();
       poster.onload = () => document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: 'mist' }));
-      poster.src = 'atmosphere/first-frame.jpg?v=20261226-focus';
+      poster.src = 'atmosphere/first-frame.jpg?v=20261227-focus';
     }
     if(!poster.naturalWidth){ctx.fillStyle=settings.colorBase;ctx.fillRect(0,0,frame.w,frame.h);return}
     const sw=poster.naturalWidth,sh=poster.naturalHeight;
@@ -234,7 +237,7 @@
     if (!poster) {
       poster = new Image();
       poster.onload = () => document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: 'mist' }));
-      poster.src = 'atmosphere/first-frame.jpg?v=20261226-focus';
+      poster.src = 'atmosphere/first-frame.jpg?v=20261227-focus';
     }
     if (frame.reduced || frame.paused || document.hidden) {
       if (playRequested) pauseVideo();
@@ -251,7 +254,7 @@
           pauseVideo();
           document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: 'mist' }));
         });
-        video.src = 'atmosphere/mist-loop.mp4?v=20261226-focus';
+        video.src = 'atmosphere/mist-loop.mp4?v=20261227-focus';
       }
       if (!playRequested && !videoFailed && !video.error) {
         playRequested = true;
@@ -274,7 +277,16 @@
     if(renderer===undefined)renderer=initWebGL();
     const light = window.focusAlbum.material(frame.reduced);
     const state=renderer?renderer(ctx,frame,light):'failed';
-    if(state==='ready'){if(playRequested)pauseVideo();return}
+    if(state==='ready'){
+      if(video){
+        pauseVideo();
+        const old=video;
+        video=undefined;
+        old.removeAttribute('src');
+        old.load();
+      }
+      return;
+    }
     if(state==='pending')drawPosterFrame(ctx,frame);
     else drawRecording(ctx,frame);
     // Keep the recorded fallback on the same lighting cue as the shader.

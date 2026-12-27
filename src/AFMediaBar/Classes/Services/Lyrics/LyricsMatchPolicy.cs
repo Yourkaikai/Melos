@@ -11,6 +11,9 @@ namespace AFMediaBar.Classes.Services.Lyrics;
 /// <summary>按歌曲、艺人和录音版本匹配歌词候选。 / Matches lyric candidates by track, artist, and recording version.</summary>
 public static partial class LyricsMatchPolicy
 {
+    // Serialize first dictionary initialization before parallel catalog comparisons.
+    internal static void InitializeConversion() => _ = "體".ToSC(true);
+
     public static CompareHelper.MatchType ToMinimumMatch(LyricsMatchStrictness strictness) => strictness switch
     {
         LyricsMatchStrictness.Exact => CompareHelper.MatchType.Perfect,
@@ -22,18 +25,18 @@ public static partial class LyricsMatchPolicy
     // Other bracketed or trailing text stays in the title, including the venue or remix name.
     [GeneratedRegex(
         @"(?:[\(\[【]\s*(?:(?:feat(?:uring)?|ft)(?:\.\s*|\s+)|with\s+)(?<guest>[^)\]】]+)[)\]】]|\s+(?:-\s*)?(?:feat(?:uring)?|ft)(?:\.\s*|\s+)(?<guest>[^\(\[【]+)(?=$|[\(\[【]))",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex FeaturedCreditRegex();
 
     [GeneratedRegex(
         @"(?:[\(\[（【]\s*(?:动画电影|大电影|电影|电视剧|网剧|网络剧|动漫|动画片|动画|番剧|国漫|剧场版|游戏|手游|纪录片|综艺|广播剧)?《[^》]+》\s*(?:动画电影|大电影|电影|电视剧|网剧|网络剧|动漫|动画片|动画|番剧|国漫|剧场版|游戏|手游|纪录片|综艺|广播剧)?\s*(?:片头主题曲|片尾主题曲|片头曲|片尾曲|片尾插曲|主题曲|插曲|推广曲|宣传曲|概念曲|角色曲|印象曲|人物曲|原声带|原声|OST)\s*[\)\]）】]|\s*[-–—]\s*(?:动画电影|大电影|电影|电视剧|网剧|网络剧|动漫|动画片|动画|番剧|国漫|剧场版|游戏|手游|纪录片|综艺|广播剧)?《[^》]+》\s*(?:动画电影|大电影|电影|电视剧|网剧|网络剧|动漫|动画片|动画|番剧|国漫|剧场版|游戏|手游|纪录片|综艺|广播剧)?\s*(?:片头主题曲|片尾主题曲|片头曲|片尾曲|片尾插曲|主题曲|插曲|推广曲|宣传曲|概念曲|角色曲|印象曲|人物曲|原声带|原声|OST)(?=$|\s*[\(\[（【]))",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex SoundtrackNoteRegex();
 
-    [GeneratedRegex(@"\s*[\(\)\[\]【】「」『』《》〈〉]\s*|\s+[-–—]\s+|\s+")]
+    [GeneratedRegex(@"\s*[\(\)\[\]【】「」『』《》〈〉]\s*|\s+[-–—]\s+|\s+", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex TitleSeparatorsRegex();
 
-    [GeneratedRegex(@"^(.+?)\s*[\(\[【]([^\(\)\[\]【】]+)[\)\]】]$")]
+    [GeneratedRegex(@"^(.+?)\s*[\(\[【]([^\(\)\[\]【】]+)[\)\]】]$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex AliasSuffixRegex();
 
     [GeneratedRegex(
@@ -64,20 +67,23 @@ public static partial class LyricsMatchPolicy
 
     [GeneratedRegex(
         @"(?:\s*[\(\[【]\s*(?<version>live|现场版?|現場版?|伴奏版?|instrumental)\s*[)\]】]|\s+[-–—]\s+(?<version>live|现场版?|現場版?|伴奏版?|instrumental))$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex GenericVersionRegex();
 
-    [GeneratedRegex(@"(?:\s*[\(\[【](?<label>[^\(\)\[\]【】]+)[\)\]】]|\s+[-–—]\s+(?<label>[^\(\)\[\]【】]+))$")]
+    [GeneratedRegex(@"(?:\s*[\(\[【](?<label>[^\(\)\[\]【】]+)[\)\]】]|\s+[-–—]\s+(?<label>[^\(\)\[\]【】]+))$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ReleaseSuffixRegex();
 
-    [GeneratedRegex(@"\s*(?:\((?<rating>explicit|clean)\)|\[(?<rating>explicit|clean)\])$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\s*(?:\((?<rating>explicit|clean)\)|\[(?<rating>explicit|clean)\])$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex AlbumRatingRegex();
 
     /// <summary>Score the original recording, retaining duration, version and all credited performers on every query.</summary>
     internal static CompareHelper.MatchType Evaluate(
         TrackMetadata track, ISearchResult candidate, IReadOnlyList<string>? artistSeparators = null)
     {
-        if (string.IsNullOrWhiteSpace(track.Title) || string.IsNullOrWhiteSpace(candidate.Title) ||
+        if (track.Title is { Length: > 2048 } || candidate.Title is { Length: > 2048 } ||
+            track.Artist is { Length: > 2048 } || track.Album is { Length: > 2048 } ||
+            candidate.Album is { Length: > 2048 } || candidate.Artists?.Any(x => x is { Length: > 2048 }) == true ||
+            string.IsNullOrWhiteSpace(track.Title) || string.IsNullOrWhiteSpace(candidate.Title) ||
             string.IsNullOrWhiteSpace(track.Artist) || candidate.Artists is not { Length: > 0 } ||
             candidate.Artists.Any(string.IsNullOrWhiteSpace))
             return CompareHelper.MatchType.NoMatch;
@@ -112,11 +118,21 @@ public static partial class LyricsMatchPolicy
         }
         var requestedEdition = ReleaseEdition(playerAlbum);
         var foundEdition = ReleaseEdition(catalogAlbum);
-        if (!sameAlbum && (requestedEdition is not null || foundEdition is not null))
+        if (!sameAlbum && (requestedEdition is not null || foundEdition is not null) &&
+            !(playerRating == catalogRating && track.DurationMs is > 0 && candidate.DurationMs is > 0 &&
+              Math.Abs((long)track.DurationMs.Value - candidate.DurationMs.Value) < 1500 &&
+              SameLiveAlbumWithOptionalSuffix(expectedTitle, foundTitle, playerAlbum, catalogAlbum)))
         {
             // Some catalogs list "Yellow" on both Parachutes and Live 2003. With no
             // corroborating album, only an explicit version in both records can agree.
-            if (!string.IsNullOrWhiteSpace(track.Album) && !string.IsNullOrWhiteSpace(candidate.Album) ||
+            bool explicitLive = playerRating == catalogRating && track.DurationMs is > 0 && candidate.DurationMs is > 0 &&
+                Math.Abs((long)track.DurationMs.Value - candidate.DurationMs.Value) < 1500 &&
+                SameText(expectedTitle, foundTitle) && TitleOnRelease(expectedTitle, "live") != expectedTitle &&
+                (requestedEdition is null && SameText(catalogAlbum, foundTitle) &&
+                    !SameText(playerAlbum, TitleOnRelease(expectedTitle, "live")) ||
+                 foundEdition is null && SameText(playerAlbum, expectedTitle) &&
+                    !SameText(catalogAlbum, TitleOnRelease(foundTitle, "live")));
+            if (!explicitLive && !string.IsNullOrWhiteSpace(track.Album) && !string.IsNullOrWhiteSpace(candidate.Album) ||
                 (requestedEdition ?? ReleaseEdition(expectedTitle)) != (foundEdition ?? ReleaseEdition(foundTitle)))
                 return CompareHelper.MatchType.NoMatch;
         }
@@ -342,6 +358,18 @@ public static partial class LyricsMatchPolicy
         return LiveReleaseRegex().IsMatch(text) ? "live" : null;
     }
 
+    // BUG-939: only the album's generic live suffix may be omitted. Keep both title
+    // markers, all credits and the normal mismatched-album score ceiling (High).
+    private static bool SameLiveAlbumWithOptionalSuffix(string title, string otherTitle, string album, string otherAlbum)
+    {
+        var left = TitleOnRelease(album, "live");
+        var right = TitleOnRelease(otherAlbum, "live");
+        return (left != album) != (right != otherAlbum) &&
+            !string.IsNullOrWhiteSpace(left) && SameText(left, right) && ReleaseEdition(left) is null &&
+            SameText(title, otherTitle) && TitleOnRelease(title, "live") != title &&
+            TitleOnRelease(otherTitle, "live") != otherTitle;
+    }
+
     private static string TitleOnRelease(string title, string? edition)
     {
         var marker = GenericVersionRegex().Match(title);
@@ -356,7 +384,7 @@ public static partial class LyricsMatchPolicy
         TitleSeparatorsRegex().Replace(NormalizeText(value), " ").Trim();
 
     internal static string NormalizeText(string text) =>
-        text.Normalize(NormalizationForm.FormKC).Replace('’', '\'').Replace('‘', '\'').Replace('〜', '~')
+        TrackText.Clean(text).Normalize(NormalizationForm.FormKC).Replace('’', '\'').Replace('‘', '\'').Replace('〜', '~')
             .Replace('・', '·').Replace('−', '-').Replace('桜', '樱').Replace('気', '气').Replace('駅', '驿').Trim().ToSC(true);
 
     private static List<HashSet<string>> Credits(

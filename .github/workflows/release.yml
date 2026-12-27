@@ -233,6 +233,7 @@ jobs:
         shell: pwsh
         env:
           MELOS_CNB_TOKEN: ${{ secrets.MELOS_CNB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: node installer/cnb-release.mjs sync $env:GITHUB_REF_NAME $env:MELOS_CNB_REPOSITORY
       - name: Independently verify the public copies and enable links
         shell: pwsh

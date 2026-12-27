@@ -359,7 +359,7 @@ public sealed class NetEase : IDisposable
 
     private static string ReadSharedState(string path)
     {
-        using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var file = PlayerLocalFile.Open(path);
         using var reader = new StreamReader(file);
         return reader.ReadToEnd();
     }

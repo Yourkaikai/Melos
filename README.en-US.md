@@ -137,6 +137,7 @@ Since V2.0 you can enable **Allow web browsers & other players** under **Setting
 | **Bodian Music** | Native desktop adapter (no SMTC) | Works in normal, minimized, and tray-hidden states without stealing focus (keep default media hotkeys enabled); progress bar is view-only. | ✅ | ✅ | View-only | QQ / Online synced |
 | **foobar2000** | Built-in SMTC + DUI bar / `foo_beefweb` | Plugin-free transport + Default UI status-bar timeline & lyric sync; install official `foo_beefweb` (`127.0.0.1:8880`) for full timeline, absolute seek, repeat/shuffle sync, artwork, and tray-minimized support. | ✅ | ✅ | View-only / `foo_beefweb` ✅ | Online matched |
 | **LX Music (`lx-music-desktop`)** | SMTC / Official OpenAPI | Installer supports SMTC; portable builds or native LX lyrics can enable Settings -> Open API (port `23330`) and reconnect. | ✅ | ✅ | ✅ | LX / Online synced |
+| **MyPlayerGO** | Windows media session | Play music with track information. Video sessions are excluded from automatic lyrics. | Session dependent | Session dependent | Session dependent | Online matching |
 | **AIMP** | Official Remote SDK | **No plugin required** (supports official AIMP 5.40 Remote API shared-memory layout). | ✅ | ✅ | ✅ | Online matched |
 | **AnyListen / MusicBee / Salt** | Windows SMTC / plugin SMTC | Keep SMTC / media-key integration enabled (MusicBee uses `mb_MediaControl`); strips filename extensions automatically. | ✅ | ✅ | ✅ | Online matched |
 

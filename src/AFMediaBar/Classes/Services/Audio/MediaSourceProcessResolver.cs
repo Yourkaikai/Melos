@@ -39,7 +39,7 @@ public sealed class MediaSourceProcessResolver
         (MediaSourceKindPolicy.SodaMusicIdFragments, ["SodaMusic"]),
         (["lx-music", "cn.toside.music"], ["lx-music-desktop"]),
         (["any-listen", "anylisten"], ["any-listen", "AnyListen"]),
-        (["aimp"], ["AIMP"]),
+        (MediaSourceKindPolicy.AimpIdFragments, MediaSourceKindPolicy.AimpProcessNames),
         (MediaSourceKindPolicy.MusicPlayer2IdFragments, ["MusicPlayer2"]),
         (MediaSourceKindPolicy.Listen1IdFragments, ["chrome_proxy", "chrome", "msedge_proxy", "msedge"]),
         (["musicbee"], ["MusicBee"]),
@@ -56,7 +56,8 @@ public sealed class MediaSourceProcessResolver
         (MediaSourceKindPolicy.DeezerIdFragments, ["Deezer"]),
         (MediaSourceKindPolicy.SoundCloudIdFragments, ["chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
         (MediaSourceKindPolicy.SpotifyIdFragments, ["Spotify"]),
-        (["360chrome", "360se"], ["360chrome", "360se"]),
+        (["360chrome"], ["360chrome", "360chromeX"]),
+        (["360se"], ["360se", "360se6"]),
         (["chrome"], ["chrome", "chrome_proxy"]),
         (["msedge", "microsoftedge"], ["msedge", "msedge_proxy"]),
         (["chromium"], ["chrome", "chromium"]),
@@ -73,7 +74,7 @@ public sealed class MediaSourceProcessResolver
         (["qqbrowser"], ["QQBrowser"]),
         (["sogouexplorer"], ["SogouExplorer"]),
         (["quark"], ["quark"]),
-        (["ego"], ["ego", "Ego"]),
+        (["ego"], ["ego", "egolite"]),
         (["vlc"], ["vlc"]),
         (["potplayer", "daum"], ["PotPlayerMini64", "PotPlayerMini", "PotPlayer64", "PotPlayer"]),
         (["zunemusic", "media.player", "wmplayer"], ["Microsoft.Media.Player", "Music.UI", "wmplayer"]),
@@ -93,7 +94,7 @@ public sealed class MediaSourceProcessResolver
         ResolveOwner(sourceId) ?? ResolveAliases(sourceId);
 
     // BUG-630: volume, playback detection and window activation must agree about the owner.
-    private static IReadOnlyList<string>? ResolveOwner(string? sourceId)
+    internal static IReadOnlyList<string>? ResolveOwner(string? sourceId)
     {
         if (string.IsNullOrWhiteSpace(sourceId)) return null;
         if (MyPlayerGoAudio.IsSource(sourceId)) return ["MyPlayerGO"];
@@ -106,7 +107,14 @@ public sealed class MediaSourceProcessResolver
         {
             string prefix = sourceId[..sourceId.IndexOf("._", StringComparison.Ordinal)];
             if (MediaSourceKindPolicy.GetBrowserFamily(prefix) is { } browser)
-                return browser switch { "chrome" => Chrome, "msedge" => Edge, _ => [browser + "_proxy", browser] };
+                return browser switch
+                {
+                    "chrome" => Chrome, "msedge" => Edge,
+                    "ego" => ["ego_proxy", "egolite_proxy", "ego", "egolite"],
+                    "360chrome" => ["360chrome_proxy", "360chromeX_proxy", "360chrome", "360chromeX"],
+                    "360se" => ["360se_proxy", "360se6_proxy", "360se", "360se6"],
+                    _ => [browser + "_proxy", browser]
+                };
         }
         if (sourceId.Contains("_crx_", StringComparison.OrdinalIgnoreCase) &&
             MediaSourceKindPolicy.IsSupportedMusicSource(sourceId))

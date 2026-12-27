@@ -30,6 +30,10 @@ public static class StartupRegistrationPolicy
         if (string.IsNullOrWhiteSpace(registeredCommand) || string.IsNullOrWhiteSpace(executablePath))
             return false;
 
+        var expected = executablePath.Trim().Trim('"');
+        var raw = registeredCommand.Trim();
+        if (raw.Equals(expected, StringComparison.OrdinalIgnoreCase) ||
+            raw.Equals(expected + " --startup", StringComparison.OrdinalIgnoreCase)) return true;
         var registered = ExtractExecutable(registeredCommand);
         return registered is not null &&
                string.Equals(registered, executablePath.Trim().Trim('"'), StringComparison.OrdinalIgnoreCase);

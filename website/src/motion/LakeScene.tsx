@@ -1,3 +1,4 @@
+import { watchPixelRatio } from './watchPixelRatio';
 import { memo, useEffect, useRef, useState } from 'react';
 import { lakeSurface, paintHills } from './lake';
 
@@ -105,7 +106,9 @@ export const LakeScene = memo(function LakeScene({ paused = false, wallpaper = f
       draw(elapsed);
     };
     refresh.current = sync;
-    const size = new ResizeObserver(() => { resize(); sync(); });
+    const rescale = () => { resize(); sync(); };
+    const stopWatchingScale = watchPixelRatio(rescale);
+    const size = new ResizeObserver(rescale);
     size.observe(hills);
     const viewport = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
@@ -117,6 +120,7 @@ export const LakeScene = memo(function LakeScene({ paused = false, wallpaper = f
     return () => {
       refresh.current = null;
       cancelAnimationFrame(frame);
+      stopWatchingScale();
       size.disconnect();
       viewport.disconnect();
       document.removeEventListener('visibilitychange', sync);

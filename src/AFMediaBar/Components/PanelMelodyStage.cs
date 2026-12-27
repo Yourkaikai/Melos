@@ -60,6 +60,7 @@ public sealed class PanelMelodyStage : FrameworkElement
     private double _paletteBlend = 1.0;
     private bool _hasPalette;
     private bool _highContrast;
+    private (Color Text, Color Accent) _systemInks;
 
     // Reduced-motion idempotency guard (guarantees 0 Hz redraw when static pose is already displayed)
     private bool _hasReducedPose;
@@ -191,9 +192,11 @@ public sealed class PanelMelodyStage : FrameworkElement
     /// <summary>同步系统高对比度无障碍模式。 / Syncs Windows High Contrast accessibility rendering.</summary>
     public void SetHighContrastMode(bool highContrast)
     {
-        if (_highContrast == highContrast)
+        var inks = (SystemColors.WindowTextColor, SystemColors.HighlightColor);
+        if (_highContrast == highContrast && (!highContrast || _systemInks == inks))
             return;
 
+        _systemInks = inks;
         _highContrast = highContrast;
         _hasReducedPose = false;
         RebuildPaletteBrushes();

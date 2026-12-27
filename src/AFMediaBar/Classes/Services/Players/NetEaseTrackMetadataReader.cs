@@ -55,7 +55,7 @@ public static class NetEaseTrackMetadataReader
             return false;
         }
 
-        var item = playlist?.List?.Find(candidate => string.Equals(candidate.Identity, identity, StringComparison.Ordinal));
+        var item = playlist?.List?.Find(candidate => candidate is not null && string.Equals(candidate.Identity, identity, StringComparison.Ordinal));
         if (item is null)
         {
             return false;
@@ -128,7 +128,7 @@ public static class NetEaseTrackMetadataReader
             return false;
         }
 
-        var track = tracks.Find(candidate => string.Equals(candidate.Identity, identity, StringComparison.Ordinal));
+        var track = tracks.Find(candidate => candidate is not null && string.Equals(candidate.Identity, identity, StringComparison.Ordinal));
         if (track is null)
         {
             // fmPlay 可能是上一次私人FM 会话留下的旧队列（当前曲目是播客、本地文件或云盘曲目，本来就不在里面），
@@ -143,7 +143,7 @@ public static class NetEaseTrackMetadataReader
             }
 
             track = tracks[queue.CurrentIndex];
-            if (!TitlesDescribeTheSameTrack(expectedTitle, track.Name) ||
+            if (track is null || !TitlesDescribeTheSameTrack(expectedTitle, track.Name) ||
                 !string.IsNullOrWhiteSpace(expectedArtist) &&
                 !NetEaseClientFavorite.SameArtist(string.Join(",", (track.Artists ?? []).Select(a => a?.Name)), expectedArtist))
             {

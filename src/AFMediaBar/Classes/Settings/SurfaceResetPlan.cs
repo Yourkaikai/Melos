@@ -113,6 +113,11 @@ internal sealed class SurfaceResetPlan
             a.LayoutOrientationMode = b.LayoutOrientationMode;
             a.TaskbarDock = b.TaskbarDock;
             a.MonitorDocks = b.MonitorDocks;
+            a.DynamicIslandLeft = b.DynamicIslandLeft;
+            a.DynamicIslandTop = b.DynamicIslandTop;
+            a.DynamicIslandEdge = b.DynamicIslandEdge;
+            a.DynamicIslandEdgeDocked = b.DynamicIslandEdgeDocked;
+            a.DynamicIslandBackgroundMode = b.DynamicIslandBackgroundMode;
             a.TaskbarBarCrossAxisOffsetDip = b.TaskbarBarCrossAxisOffsetDip;
             a.TaskbarBarAvoidIcons = b.TaskbarBarAvoidIcons;
             a.TaskbarBarPositionLocked = b.TaskbarBarPositionLocked;

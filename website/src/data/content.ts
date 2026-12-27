@@ -93,7 +93,7 @@ export const DEMO_TRACKS: DemoTrack[] = [
   },
   {
     id: 'ordinary-girl',
-    title: { zh: '普通女孩', en: '普通女孩' },
+    title: { zh: '普通女孩', en: 'Ordinary Girl' },
     artist: '沙一汀EL',
     mood: { zh: '深蓝油画', en: 'Cobalt Oil' },
     duration: 144,
@@ -185,16 +185,18 @@ export const SITE_COPY = {
     arch: {
       players: [
         { name: 'QQ 音乐', note: '开启系统媒体控制后，可同步曲目、进度和逐字歌词。登录后可收藏歌曲。' },
-        { name: '网易云音乐', note: '新版开启系统媒体控制后可切歌、查看进度。关闭后仍能识别歌名和收藏歌曲。' },
+        { name: '网易云音乐', note: '兼容的 64 位桌面版未开启系统媒体控制也可切歌、查看进度和收藏。识别到进度条后可后台跳转。' },
         { name: 'Spotify', note: '在设置 → 显示中开启「使用媒体键时显示桌面叠加层」即可同步；账号授权后支持专用控制与收藏。' },
         { name: 'Apple Music', note: 'Windows 商店版开始播放后，自动同步封面、进度与歌词。' },
         { name: 'iTunes', note: 'Windows 经典版可试用。播放音乐后可看歌词、切歌，部分歌曲还支持拖动进度。若只看到播客和有声书，请用 Apple Music 播放音乐。' },
-        { name: '酷狗音乐', note: 'Windows 20.1+ 支持切歌、5 种播放模式与酷狗词源；进度条仅供查看。' },
+        { name: '酷狗音乐', note: 'Windows 20.1+ 支持切歌、5 种播放模式与酷狗词源。识别到客户端控件后可拖动进度和收藏。' },
         { name: '汽水音乐', note: '桌面端开始播放即可自动同步，优先匹配汽水逐字歌词。' },
         { name: 'YouTube Music / 浏览器', note: '可识别 YouTube Music。普通网页需在「媒体与通知」中开启网页来源，再手动选择浏览器。' },
         { name: '洛雪音乐 (LX Music)', note: '安装版播放后即可同步。使用便携版或需要同步洛雪歌词时，请在洛雪设置中开启「开放 API」。' },
         { name: 'AIMP', note: '5.40 版无需插件，即可查看本地曲目、进度和控制播放。' },
         { name: 'foobar2000 / MusicBee / AnyListen', note: 'foobar2000 可直接查看进度，安装 foo_beefweb 后还能拖动进度、切换播放模式。独占播放时无法单独调节应用音量。MusicBee 需安装 mb_MediaControl。AnyListen、椒盐和 PotPlayer 请开启系统媒体控制。' },
+      { name: '酷我音乐 / 波点音乐', note: '播放歌曲即可查看曲名与同步歌词。' },
+      { name: 'MyPlayerGO', note: '播放音乐时显示歌词，视频不自动匹配。' },
       ],
     },
     community: {
@@ -227,16 +229,18 @@ export const SITE_COPY = {
     arch: {
       players: [
         { name: 'QQ Music', note: 'Enable System Media Controls (SMTC) for track, timeline, and synced lyrics; sign in to save favorites.' },
-        { name: 'NetEase Cloud Music', note: 'Enable SMTC in v3.x for full controls, or fall back to safe title-only mode; supports zero-config desktop heart sync.' },
+        { name: 'NetEase Cloud Music', note: 'Compatible 64-bit builds support skipping tracks, progress and favorites even without SMTC. Background seeking requires a detectable seek bar.' },
         { name: 'Spotify', note: 'Enable "Show desktop overlay when using media keys" in Display settings; optional authorization adds Connect controls.' },
         { name: 'Apple Music', note: 'Microsoft Store edition works out of the box via Windows SMTC.' },
         { name: 'iTunes', note: 'Classic iTunes for Windows (preview). Play a song to see lyrics, skip tracks and seek when available. If you only see podcasts and audiobooks, play music in Apple Music.' },
-        { name: 'Kugou Music', note: 'Windows 20.1+ supports track skipping, 5 repeat modes, and Kugou lyrics; progress bar is view-only.' },
+        { name: 'Kugou Music', note: 'Windows 20.1+ supports skipping, 5 playback modes and Kugou lyrics. Seeking and favorites require detectable player controls.' },
         { name: 'Soda Music', note: 'Works automatically once playing and prioritizes Soda synced lyrics.' },
         { name: 'YouTube Music & Browsers', note: 'Melos recognizes YouTube Music. For regular tabs, enable browsers in Media & alerts and select the browser manually.' },
         { name: 'LX Music', note: 'Installer supports SMTC; portable builds or native LX lyrics connect directly via OpenAPI (port 23330).' },
         { name: 'AIMP', note: 'Plugin-free native integration via the official AIMP 5.40 Remote SDK.' },
         { name: 'foobar2000 / MusicBee / AnyListen', note: 'foobar2000 works plugin-free via built-in SMTC + DUI view-only progress, or with foo_beefweb for seek, repeat/shuffle, and tray support (no universal Favorites; WASAPI Exclusive/ASIO bypasses Windows mixer); MusicBee uses mb_MediaControl, and AnyListen / Salt Player / PotPlayer use SMTC.' },
+      { name: 'Kuwo Music / Bodian Music', note: 'Play a song to see the title and synced lyrics.' },
+      { name: 'MyPlayerGO', note: 'Automatic lyrics for music playback only.' },
       ],
     },
     community: {

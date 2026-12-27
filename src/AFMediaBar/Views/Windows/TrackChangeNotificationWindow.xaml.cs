@@ -33,6 +33,7 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
     {
         WindowHelper.SetNoActivate(this);
         InitializeComponent();
+        FocusLyricsWindow.FollowPresentation(this);
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         ApplyMotionEffects(MotionPolicy.ResolveCurrent());
         Left = -10000;
@@ -55,6 +56,7 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
             return;
         }
 
+        if (FocusLyricsWindow.Covers(request.Monitor.MonitorArea)) return;
         var replacesVisibleNotification = IsVisible && _hasCompletedInitialLayout;
         var presentationVersion = ++_presentationVersion;
         var motion = MotionPolicy.ResolveCurrent();
@@ -207,6 +209,17 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
             Hide();
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (IsVisible && _currentMonitor is { } monitor)
+                PositionOnMonitor(monitor with { DpiX = (uint)Math.Round(newDpi.PixelsPerInchX),
+                    DpiY = (uint)Math.Round(newDpi.PixelsPerInchY) }, _currentPosition);
+        });
+    }
+
     private void PositionOnMonitor(DisplayMonitorInfo monitor, TrackChangeNotificationPosition position)
     {
         var scaleX = Math.Max(1d / 96d, monitor.DpiX / 96d);
@@ -229,9 +242,9 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
             -1,
             (int)Math.Round(point.X),
             (int)Math.Round(point.Y),
-            0,
-            0,
-            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+            (int)Math.Ceiling(pixelSize.Width),
+            (int)Math.Ceiling(pixelSize.Height),
+            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
     }
 
     private void BeginEntryAnimation(
@@ -242,11 +255,11 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
         if (motion.UseDecorativeEffects)
         {
             var version = _presentationVersion;
-            var reveal = new DoubleAnimation(-16, 0, new Duration(motion.StandardDuration))
+            var reveal = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(-16, 0, new Duration(motion.StandardDuration))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop
-            };
+            });
             reveal.Completed += (_, _) =>
             {
                 if (version == _presentationVersion)

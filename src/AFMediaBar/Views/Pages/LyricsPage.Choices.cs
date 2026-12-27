@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Localization;
@@ -23,6 +25,51 @@ public partial class LyricsPage
     private MediaSnapshot? _lastChoiceTrack;
     private string? _lastChoiceSource;
 
+    private void UpdateFolderRow()
+    {
+        string? path = SettingsManager.Current.LyricsFolder;
+        FolderLabel.Text = path is null ? Translations.Get("Lyrics.Folder.Select") :
+            System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path;
+        var choose = Translations.Get("Lyrics.Folder.Select");
+        FolderButton.ToolTip = path ?? choose;
+        var context = path is null ? "" : " · " + Translations.Get("Lyrics.Folder.Title") + " · " + FolderLabel.Text;
+        AutomationProperties.SetName(FolderButton, choose + context);
+        AutomationProperties.SetName(ForgetFolderButton, Translations.Get("Lyrics.Folder.Remove") + context);
+        ForgetFolderButton.Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
+        // FolderError uses a DynamicResource, so translation need not hide a rejected path.
+    }
+
+    private async void OnChooseFolder(object sender, RoutedEventArgs e)
+    {
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = Translations.Get("Lyrics.Folder.Select") };
+        if (picker.ShowDialog(Window.GetWindow(FolderButton)) != true) return;
+        var path = picker.FolderName;
+        var previous = SettingsManager.Current.LyricsFolder;
+        FolderButton.IsEnabled = false;
+        try
+        {
+            var valid = await Task.Run(() => LocalLyricsFolder.CanRead(path));
+            if (_isUnloaded || SettingsManager.Current.LyricsFolder != previous) return;
+            if (valid)
+            {
+                _lyricsService.RefreshLocalFolder();
+                if (previous == path) SettingsManager.Current.RefreshLyricsFolder();
+                else SettingsManager.Current.LyricsFolder = path;
+            }
+            FolderError.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
+            if (!valid && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+                UIElementAutomationPeer.CreatePeerForElement(FolderError)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
+        finally { FolderButton.IsEnabled = true; }
+    }
+
+    private void OnForgetFolder(object sender, RoutedEventArgs e)
+    {
+        _lyricsService.RefreshLocalFolder();
+        SettingsManager.Current.LyricsFolder = null;
+        FolderError.Visibility = Visibility.Collapsed;
+    }
+
     private void OnChoiceSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
         if (e.PropertyName == nameof(AppSettings.SongLyricsChoices) ||
@@ -33,6 +80,10 @@ public partial class LyricsPage
             return;
         }
         if (_isUnloaded) return;
+        if (e.PropertyName == nameof(AppSettings.LyricsFolder) ||
+            e.ResetScope is SettingsResetScope.Lyrics or SettingsResetScope.All)
+            FolderError.Visibility = Visibility.Collapsed;
+        UpdateFolderRow();
         CloseComparison();
         UpdateChoiceRow(_mediaSessionService.CurrentSnapshot, force: true);
     }
@@ -47,12 +98,14 @@ public partial class LyricsPage
             (!_mediaSessionService.IsSharedLyricsContextCurrent(comparison.Generation) || !ready ||
              !SharedLyricsPlayback.SamePlayback(comparison.Track, song!)))
             CloseComparison();
-        if (!force && same && _lastChoiceSource == song!.Lyrics?.Source && _lastChoiceTrack!.LyricsAlbum == song.LyricsAlbum)
+        if (!force && same && _lastChoiceSource == song!.Lyrics?.Source && _lastChoiceTrack!.LyricsAlbum == song.LyricsAlbum &&
+            _lastChoiceTrack.LyricsArtist == song.LyricsArtist)
             return;
         if (!same) CloseComparison();
         ChooseLyricsButton.IsEnabled = ready;
         _lastChoiceTrack = ready ? song! with { Lyrics = null, Artwork = null } : null;
         _lastChoiceSource = song?.Lyrics?.Source;
+        if (_comparison is not null && _alternatives is not null) RenderChoices();
         if (!ready)
         {
             SongChoiceRow.Description = Translations.Get("Lyrics.Choose.Idle");
@@ -153,11 +206,11 @@ public partial class LyricsPage
             string label = LyricsSourceCatalog.GetDisplayName(choice.Provider) + " · " + Translations.Get("Lyrics.Choose." + mode);
             if (document.Lines.Any(line => !string.IsNullOrWhiteSpace(line.Translation)))
                 label += " · " + Translations.Get("Lyrics.Choose.Translated");
+            if (choice.LocalName is { } relative) label += " · " + Limit(relative, 48);
             var lines = document.Lines.Where(l => !l.IsBackground && !string.IsNullOrWhiteSpace(l.Text))
                 .Select(l => l.Text.Trim()).Take(2);
             string preview = Limit(string.Join("  /  ", lines), 74);
-            bool current = ReferenceEquals(playing, lyrics) ||
-                (playing?.TimingKey is { Length: > 0 } key && key == lyrics.TimingKey);
+            bool current = choice.IsPlaying(playing);
             return new ChoiceRow(choice, label, preview,
                 Translations.Get(current ? "Lyrics.Choose.Current" : "Lyrics.Choose.Use"), !current);
         }).ToArray();
@@ -168,13 +221,14 @@ public partial class LyricsPage
         if (_isUnloaded || _comparison is not { } comparison ||
             sender is not FrameworkElement { DataContext: ChoiceRow { CanChoose: true } row } ||
             _alternatives?.Contains(row.Value) != true) return;
+        bool replacingShare = _showingAppliedShare;
         if (!_mediaSessionService.ApplySharedLyrics(comparison.Track, comparison.Generation, row.Value.Lyrics, isChoice: true) ||
             !_mediaSessionService.IsSharedLyricsContextCurrent(comparison.Generation))
         {
             CloseComparison("Changed");
             return;
         }
-        if (_showingAppliedShare) ResetShareLookup();
+        if (replacingShare) ResetShareLookup();
         bool saved = _mediaSessionService.ActiveLyricsChoice is { } chosen &&
                      SongLyricsChoice.Remember(SettingsManager.Current, chosen, row.Value);
         CloseComparison(saved ? "Applied" : "Temporary");

@@ -64,7 +64,7 @@ internal sealed partial class GameCapsuleWindow
 
     private void SelectCorner(double x, double y)
     {
-        if (_closed || !_landed || _returning || _inFlight) return;
+        if (PositionLocked || _closed || !_landed || _returning || _inFlight) return;
         StopMotion();
         RestoreAnchor(new DesktopCapsulePosition(_current.deviceId, x, y));
         SaveDesktop(_goal);

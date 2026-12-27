@@ -20,11 +20,13 @@ public static class OpenSourceLicenseCatalog
     public static IReadOnlyList<LicenseEntry> Packages { get; } =
     [
         new("CommunityToolkit.Mvvm", "8.4.0", "MIT", "https://github.com/CommunityToolkit/dotnet"),
-        new("Dubya.WindowsMediaController", "2.5.6", "MIT", "https://github.com/DubyaDude/WindowsMediaController"),
         new("Lyricify.Lyrics.Helper", "0.2.1", "Apache-2.0", "https://github.com/WXRIW/Lyricify-Lyrics-Helper"),
         new("Microsoft.Extensions.Hosting", "10.0.1", "MIT", "https://github.com/dotnet/runtime"),
         new("Microsoft.Web.WebView2", "1.0.4314.35", "BSD-3-Clause", "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4314.35/License"),
         new("TagLibSharp", "2.3.0", "LGPL-2.1-only", "https://github.com/mono/taglib-sharp"),
+        new("Newtonsoft.Json", "13.0.3", "MIT", "https://github.com/JamesNK/Newtonsoft.Json"),
+        new("SharpZipLib", "1.4.2", "MIT", "https://github.com/icsharpcode/SharpZipLib"),
+        new("WPF-UI.Abstractions", "4.2.0", "MIT", "https://github.com/lepoco/wpfui"),
         new("WPF-UI", "4.2.0", "MIT", "https://github.com/lepoco/wpfui"),
         new("WPF-UI.DependencyInjection", "4.2.0", "MIT", "https://github.com/lepoco/wpfui")
     ];
@@ -39,7 +41,10 @@ public static class OpenSourceLicenseCatalog
             "Copyright (c) 2026 AmorFate"),
         new("GradFlow", "0.4.0 · 756e55df", "MIT", "https://github.com/meerbahadin/gradflow",
             "Copyright (c) Meer Bahadin"),
-        new("FluentFlyout", string.Empty, "GPL-3.0", "https://github.com/unchihugo/FluentFlyout"),
+        new("PixiJS", "7.4.3", "MIT", "https://github.com/pixijs/pixijs"),
+        new("Calm Ocean Water Reflection in Sunlight", string.Empty, "Pexels License",
+            "https://www.pexels.com/video/calm-ocean-water-reflection-in-sunlight-33144669/", "Damir K"),
+        new("FluentFlyout", string.Empty, "GPL-3.0-or-later", "https://github.com/unchihugo/FluentFlyout"),
         new("AMLL Core", "0.7.2 · ccca63ce", "AGPL-3.0-only", "https://github.com/amll-dev/applemusic-like-lyrics"),
         new("Atmosphere", "a94f0f51", "MIT", CreditLinks.RepositoryUrl + "/blob/" + CreditLinks.DefaultBranch +
             "/src/AFMediaBar/Assets/Focus/atmosphere/LICENSE.txt", "Copyright (c) 2026 cadu.design")

@@ -238,6 +238,7 @@ public static class TaskbarRestLayoutPolicy
         if (playOnly) required -= widthOf(TaskbarRestComponent.MediaControls) - playWidth;
         if (connected && required > available)
         {
+            var configured = visible.ToArray();
             if (visible.Remove(TaskbarRestComponent.Spectrum))
                 required -= widthOf(TaskbarRestComponent.Spectrum) + gap;
             for (int i = visible.Count - 1; required > available && i >= 0; i--)
@@ -253,6 +254,26 @@ public static class TaskbarRestLayoutPolicy
             // 最后才让出红心，保留可读的歌名与播放键。 / Yield the heart last to keep a readable title and play button.
             if (required > available && visible.Remove(TaskbarRestComponent.Favorite))
                 required -= widthOf(TaskbarRestComponent.Favorite) + gap;
+
+            if (required > available)
+            {
+                // Icon-only layout pays no text budget. Retry all configured controls.
+                visible.Clear();
+                visible.AddRange(configured.Where(item => item is TaskbarRestComponent.Artwork or TaskbarRestComponent.MediaControls));
+                double requiredIcons = visible.Sum(widthOf) + gap * Math.Max(0, visible.Count - 1);
+                playOnly = visible.Contains(TaskbarRestComponent.MediaControls) && requiredIcons + 12 > available;
+                if (playOnly) requiredIcons -= widthOf(TaskbarRestComponent.MediaControls) - playWidth;
+                // Reserve playback before optional sections even if the user places spectrum first.
+                foreach (var item in configured.OrderBy(item => item == TaskbarRestComponent.Spectrum))
+                {
+                    if (item == TaskbarRestComponent.MediaText || visible.Contains(item)) continue;
+                    double width = widthOf(item) + (visible.Count == 0 ? 0 : gap);
+                    if (requiredIcons + width + (visible.Count == 0 ? 4 : 12) > available) continue;
+                    requiredIcons += width;
+                    visible.Add(item);
+                }
+                visible.Sort((a, b) => Array.IndexOf(configured, a).CompareTo(Array.IndexOf(configured, b)));
+            }
         }
         return (playOnly, required > available || (visible.Count == 1 && visible[0] != TaskbarRestComponent.MediaText));
     }

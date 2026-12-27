@@ -268,6 +268,39 @@ public sealed class Stage4LyricsAndFontTests
     }
 
     [TestMethod]
+    public void Bug994_RefreshKeepsUnavailableSelectionAndLocalizesBothFontNames()
+    {
+        var labels = new InstalledPlayerFonts.Labels("简体", "繁體");
+        Assert.AreEqual("简体", labels.Name("Face", LocalizationLanguage.SimplifiedChinese));
+        Assert.AreEqual("繁體", labels.Name("Face", LocalizationLanguage.TraditionalChinese));
+        Assert.AreEqual("Face", labels.Name("Face", LocalizationLanguage.English));
+
+        const string missing = "Melos_Uninstalled_Font_A2F917";
+        var current = SettingsManager.Current;
+        var original = current.Appearance;
+        var field = typeof(AppSettings).GetField("_appearance",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        try
+        {
+            // Simulate WM_FONTCHANGE after a previously valid family was removed.
+            field.SetValue(current, original with { CustomPlayerFont = missing });
+            using var locale = new LocalizationService();
+            var vm = new AppearanceViewModel(locale);
+            _ = vm.PlayerFontChoices;
+            vm.RefreshInstalledFonts();
+            var choice = vm.PlayerFontChoices.Single(x => x.Key == missing);
+            StringAssert.Contains(choice.Value, missing);
+            vm.FontWeight = vm.FontWeight == 500 ? 600 : 500;
+            Assert.AreEqual(missing, current.Appearance.CustomPlayerFont);
+            Assert.AreEqual("", current.Appearance.ActivePlayerFont);
+            vm.CustomPlayerFont = "";
+            Assert.AreEqual("", current.Appearance.CustomPlayerFont);
+            Assert.IsFalse(vm.PlayerFontChoices.Any(x => x.Key == missing));
+        }
+        finally { current.Appearance = original; }
+    }
+
+    [TestMethod]
     public void CapsuleSizeSupportsThreeHundredPercentAndFitsShorterBars()
     {
         Assert.AreEqual(300, (TaskbarExperienceSettings.Default with { MediaFontSizePercent = 380 }).Normalize().MediaFontSizePercent);

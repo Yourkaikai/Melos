@@ -51,6 +51,15 @@ internal sealed class TrayIconBoundsCache(Func<TrayIconBounds?> read)
 
     // 菜单等待有时限。原生查询无法取消，返回前不再堆积新的后台查询。
     // Only bound the menu wait. A stuck native call must not spawn more background reads.
+    internal void Expire(long version, long deadline)
+    {
+        lock (_gate)
+        {
+            if (_probe is { } probe && probe.Version == version && probe.Until == deadline)
+                Volatile.Write(ref _probe, probe with { Until = 0 });
+        }
+    }
+
     internal Task<TrayIconBounds?> ReadForMenuAsync() =>
         ReadAsync(Volatile.Read(ref _version), Environment.TickCount64 + 120, menu: true);
 
@@ -66,6 +75,7 @@ internal sealed class TrayIconBoundsCache(Func<TrayIconBounds?> read)
             if (_probe is { Work.IsCompleted: false } probe)
             {
                 if (probe.Version != version || Environment.TickCount64 >= probe.Until) return null;
+                deadline = Math.Min(deadline, probe.Until);
                 work = probe.Work;
             }
             else
@@ -101,7 +111,7 @@ internal sealed class TrayIconBoundsCache(Func<TrayIconBounds?> read)
             if (version != _version || Environment.TickCount64 >= deadline || (menu && !result.HasValue)) return null;
             // Discard overlapping reads started before this fresh placement.
             // 新菜单已定位，忽略仍在途的旧位置。
-            if (!ReferenceEquals(_probe?.Work, work)) return null;
+            if (_probe is not { } live || !ReferenceEquals(live.Work, work) || Environment.TickCount64 >= live.Until) return null;
             _expires = Environment.TickCount64 + (result.HasValue ? PositiveTtlMs : NegativeTtlMs);
             return _cached = result;
         }

@@ -69,7 +69,8 @@ public sealed class AppLogService : IDisposable
     internal static TimeSpan RewriteInterval = TimeSpan.FromSeconds(3);
 
     /// <summary>上次把环形窗口写进文件的时间（UTC），供"持续写入也要按期落盘"的判定用。/ UTC time of the last ring-window flush, backing the "sustained writes still flush on schedule" rule.</summary>
-    private DateTimeOffset _lastRewriteAtUtc = DateTimeOffset.UtcNow;
+    private long _lastRewriteTick = Environment.TickCount64;
+    private long _nextAutomaticRetry;
 
     private readonly BlockingCollection<LogEntry> _pending = new(new ConcurrentQueue<LogEntry>(), 4096);
     private readonly Queue<string> _lines = new(MaximumLines + 1);
@@ -143,7 +144,7 @@ public sealed class AppLogService : IDisposable
     /// <param name="message">内容。/ Message.</param>
     [Conditional("DEBUG")]
     public void Verbose(string category, string message) =>
-        Debug.WriteLine(Format(AppLogLevel.Verbose, category, message));
+        Debug.WriteLine(Sanitize(Format(AppLogLevel.Verbose, category, message)));
 
     /// <summary>
     /// 记录一次启动：写会话分隔行与运行环境（版本、构建类型、系统、日志文件），报告里一眼能看到运行条件。
@@ -179,7 +180,7 @@ public sealed class AppLogService : IDisposable
         try
         {
             Directory.CreateDirectory(DirectoryPath);
-            Process.Start(new ProcessStartInfo { FileName = "explorer.exe", UseShellExecute = true, ArgumentList = { DirectoryPath } });
+            using var launched = Process.Start(new ProcessStartInfo { FileName = "explorer.exe", UseShellExecute = true, ArgumentList = { DirectoryPath } });
         }
         catch (Exception ex)
         {
@@ -200,10 +201,12 @@ public sealed class AppLogService : IDisposable
         if (timeout <= TimeSpan.Zero) return;
         var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = Stopwatch.GetTimestamp();
-        lock (_lifecycleGate)
+        // A full queue may block the caller of Flush, never other producers or Dispose.
+        try
         {
             if (_disposed || !_pending.TryAdd(new LogEntry("", true, barrier), timeout)) return;
         }
+        catch (InvalidOperationException) { return; }
         var left = timeout - Stopwatch.GetElapsedTime(started);
         if (left > TimeSpan.Zero) barrier.Task.Wait(left);
     }
@@ -255,20 +258,20 @@ public sealed class AppLogService : IDisposable
             return;
         }
 
-        var line = Format(level, category, message);
+        var line = Sanitize(Format(level, category, message));
         Mirror(line);
         if (exception is not null)
         {
             // 堆栈逐行加缩进：报告里能一眼看出异常落在哪一层，而不是一整段没有缩进的文本。
             // The stack is indented line by line so a report shows the failing frame at a glance instead of one unindented blob.
             var builder = new StringBuilder(line);
-            foreach (var stackLine in exception.ToString().Replace("\r\n", "\n").Split('\n'))
+            foreach (var stackLine in SafeDescription(exception).ReplaceLineEndings("\n").Split('\n'))
             {
                 builder.AppendLine();
                 builder.Append("      ").Append(stackLine);
             }
 
-            line = builder.ToString();
+            line = Sanitize(builder.ToString());
             Mirror(line);
         }
 
@@ -290,16 +293,23 @@ public sealed class AppLogService : IDisposable
             // anyway, so dropping from the head matches the file's semantics. The reverse — dropping new lines when full — loses
             // exactly the "last line before the crash" that is needed most.
             bool immediate = forceRewrite || level == AppLogLevel.Error;
-            if (!_pending.TryAdd(new LogEntry(line, ForceRewrite: immediate)))
-            {
-                _pending.TryTake(out _);
+            // Reserve room for error records and flush markers. Never evict a record
+            // already accepted, since a waiting marker owns its position in the queue.
+            if (immediate || _pending.Count < _pending.BoundedCapacity - 32)
                 _pending.TryAdd(new LogEntry(line, ForceRewrite: immediate));
-            }
         }
     }
 
+    internal static string SafeDescription(Exception e, bool messageOnly = false)
+    {
+        try { return (messageOnly ? e.Message : e.ToString()) ?? e.GetType().Name; }
+        catch { return e.GetType().Name; }
+    }
+
     private static string Format(AppLogLevel level, string category, string message) =>
-        $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{Level(level)}] [{category}] {message}";
+        FormattableString.Invariant($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{Level(level)}] [{SingleLine(category)}] {SingleLine(message)}");
+
+    private static string SingleLine(string text) => (text ?? string.Empty).ReplaceLineEndings(" ");
 
     private static string Level(AppLogLevel level) => level switch
     {
@@ -312,7 +322,7 @@ public sealed class AppLogService : IDisposable
     private static void Mirror(string line)
     {
 #if DEBUG
-        Debug.WriteLine(line);
+        Debug.WriteLine(Sanitize(line));
 #else
         _ = line;
 #endif
@@ -335,14 +345,15 @@ public sealed class AppLogService : IDisposable
                             barrier.TrySetResult();
                             continue;
                         }
-                        AppendLine(Sanitize(entry.Line));
+                        AppendLine(entry.Line);
                         // 持续写入时 TryTake 的超时分支永远轮不到（每次都在几微秒内取到行），
                         // 合并窗口必须按"距上次落盘的时间"判定，否则日志风暴期间文件一次也不落盘，
                         // 崩溃时磁盘上还是几小时前的旧内容。
                         // While writes keep coming, TryTake's timeout branch never fires (each take returns within
                         // microseconds), so the coalescing window must be judged by time-since-last-flush — otherwise a log
                         // storm would leave the file on disk hours stale exactly when a crash needs it current.
-                        if (entry.ForceRewrite || DateTimeOffset.UtcNow - _lastRewriteAtUtc >= RewriteInterval)
+                        if (entry.ForceRewrite || (Environment.TickCount64 >= _nextAutomaticRetry &&
+                            Environment.TickCount64 - _lastRewriteTick >= RewriteInterval.TotalMilliseconds))
                         {
                             RewriteFile();
                         }
@@ -363,7 +374,7 @@ public sealed class AppLogService : IDisposable
 
             lock (_ringGate)
             {
-                if (_dirty)
+                if (_dirty && Environment.TickCount64 >= _nextAutomaticRetry)
                 {
                     RewriteFile();
                 }
@@ -419,12 +430,14 @@ public sealed class AppLogService : IDisposable
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
             _dirty = false;
-            _lastRewriteAtUtc = DateTimeOffset.UtcNow;
+            _lastRewriteTick = Environment.TickCount64;
+            _nextAutomaticRetry = 0;
         }
         catch (Exception ex)
         {
             // 写失败保持 _dirty：下一条日志到达或合并窗口到期时重试，而不是把这次内容静默丢掉。
             // A failed write keeps _dirty: the next line or the next coalescing window retries instead of silently losing this batch.
+            _nextAutomaticRetry = Environment.TickCount64 + 5000;
             Debug.WriteLine($"[Log] 写日志失败 / writing the log failed: {ex.Message}");
         }
     }
@@ -454,13 +467,16 @@ public sealed class AppLogService : IDisposable
     }
 
     private static readonly System.Text.RegularExpressions.Regex PrivateFields = new(
-        @"(?i)\b(?:uin|uid|nick(?:name)?|music_u|token|access_token|cookie)\s*[:=]\s*[^,;\r\n]+|https?://[^\s?]+\?[^\s]+",
+        """(?i)\b(?:uin|uid|nick(?:name)?|music_u|music_a|qqmusic_key|qm_keyst|musickey|p_skey|skey|qqmusic_uin|csrf_token|__csrf|(?:access_|refresh_|id_)?token|authorization|cookie|set-cookie|client_secret|password)["']?\s*[:=]\s*[^,;\r\n]+|\bBearer\s+[^\s,;]+|https?://(?:[^/\s]+@[^\s]+|[^\s?]+\?[^\s]+)""",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
     private static readonly string Profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     internal static string Sanitize(string line)
     {
-        if (Profile.Length != 0) line = line.Replace(Profile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
+        if (Profile.Length != 0)
+            line = line.Replace(Profile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase)
+                .Replace(Profile.Replace('\\', '/'), "%USERPROFILE%", StringComparison.OrdinalIgnoreCase)
+                .Replace(Profile.Replace("\\", "\\\\"), "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
         try { return PrivateFields.Replace(line, "[redacted]"); }
         catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return "[redacted]"; }
     }

@@ -343,11 +343,15 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
     }
 
     /// <summary>Start verified Setup before asking the host to close. On failure the running app can retry.</summary>
-    public void RequestInstallAndExit()
+    public void RequestInstallAndExit() => TryRequestInstallAndExit();
+
+    internal bool TryRequestInstallAndExit(bool chooseDirectory = false)
     {
         var ready = CurrentState;
-        if (!IsIsolated && ready.IsReady && !ready.IsInstallPaused && TryBeginOperation(ready, UpdatePhase.Verifying, out var token))
-            _ = Task.Run(() => LaunchVerifiedInstallerAsync(ready, automatic: false, token));
+        if (IsIsolated || !ready.IsReady || ready.IsInstallPaused || !TryBeginOperation(ready, UpdatePhase.Verifying, out var token))
+            return false;
+        _ = Task.Run(() => LaunchVerifiedInstallerAsync(ready, automatic: false, token, chooseDirectory));
+        return true;
     }
 
     /// <summary>
@@ -395,7 +399,7 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
             : Task.FromResult(false);
     }
 
-    private async Task<bool> LaunchVerifiedInstallerAsync(UpdateState ready, bool automatic, CancellationToken token)
+    private async Task<bool> LaunchVerifiedInstallerAsync(UpdateState ready, bool automatic, CancellationToken token, bool chooseDirectory = false)
     {
         var installation = RefreshInstallInfo();
         var blocked = UpdateInstallPlanPolicy.GetBlockedReason(installation);
@@ -436,6 +440,7 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
         try
         {
             // Deny writes and replacement until CreateProcess has opened this verified executable.
+            using var guard = InstallerPathGuard.PinParents(record.Path);
             using var package = new FileStream(record.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
             var hash = await SHA256.HashDataAsync(package, token).ConfigureAwait(false);
             if (string.Equals(Convert.ToHexString(hash), asset.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -446,7 +451,12 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
                     PublishInstallFailure(ready, "Update.Reason.SettingsNotSaved");
                     return false;
                 }
-                setupExit = StartInstaller(record, installation, ready, automatic, token);
+                try { setupExit = StartInstaller(record, installation, ready, automatic, token, chooseDirectory); }
+                catch (OperationCanceledException)
+                {
+                    if (heldMutex && !_installMutex.IsHeld) _installMutex.Acquire();
+                    throw;
+                }
                 if (setupExit is null)
                 {
                     if (heldMutex) _installMutex.Acquire();
@@ -533,7 +543,7 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
         });
 
     private Task? StartInstaller(UpdatePendingFileRecord record, InstalledApplicationInfo installation,
-        UpdateState ready, bool automatic, CancellationToken token)
+        UpdateState ready, bool automatic, CancellationToken token, bool chooseDirectory)
     {
         try
         {
@@ -545,7 +555,7 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
             // Setup can still be cancelled after its bootstrapper starts (including at UAC).
             _store.WritePendingRecord(record with { InstallAttempted = true });
             ready = ready with { InstallMode = UpdateInstallMode.Manual };
-            var arguments = UpdateInstallPlanPolicy.BuildArguments(installation, _store.ResolveLogPath(record.Version), Environment.ProcessId, automatic);
+            var arguments = UpdateInstallPlanPolicy.BuildArguments(installation, _store.ResolveLogPath(record.Version), Environment.ProcessId, automatic, chooseDirectory);
             var command = new ProcessStartInfo(record.Path, arguments)
             {
                 UseShellExecute = false,
@@ -576,8 +586,30 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
 
     private static Task? StartSetupProcess(ProcessStartInfo command, CancellationToken token)
     {
+        // Let Inno elevate its own child so runasoriginaluser still refers to the desktop user.
+        // Keep the verified package open until that child enters InitializeSetup.
+        var machine = command.Arguments.Contains(" /ALLUSERS ", StringComparison.Ordinal);
+        var id = Guid.NewGuid().ToString("N");
+        using var ready = machine ? new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\MelosSetup-" + id) : null;
+        if (machine) command.Arguments += " /MELOSREADY=" + id;
         var process = Process.Start(command);
-        return process is null ? null : ObserveExitAsync(process, token);
+        if (process is null) return null;
+        if (ready != null)
+        {
+            try
+            {
+                var started = Stopwatch.GetTimestamp();
+                while (!ready.WaitOne(100))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!process.HasExited && Stopwatch.GetElapsedTime(started) < TimeSpan.FromMinutes(2)) continue;
+                    process.Dispose();
+                    return null;
+                }
+            }
+            catch { process.Dispose(); throw; }
+        }
+        return ObserveExitAsync(process, token);
 
         static async Task ObserveExitAsync(Process process, CancellationToken token)
         {
@@ -855,7 +887,7 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
             await ClearPendingReviewAsync().ConfigureAwait(false);
 
         if (SettingsManager.Current.Update.PendingInstallDeferral is { } deferred &&
-            !UpdateVersionPolicy.IsSameVersion(deferred.Version, manifest.Version))
+            deferred.UntilUtc <= DateTimeOffset.UtcNow)
             await WriteUpdateSettingsAsync(settings => settings with { PendingInstallDeferral = null }).ConfigureAwait(false);
 
         RefreshInstallInfo();

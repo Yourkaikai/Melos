@@ -117,6 +117,8 @@ internal static class SettingsSearchLocator
         if (hit.TargetKey == "Media.Diagnostic.Title" &&
             Resolve(group, "Media.Diagnostic.Refresh") is { IsEnabled: true } rescan)
             return new(rescan, rescan, Translations.Get("Media.Diagnostic.Empty"));
+        if (hit.TargetKey == "Lyrics.Choose.Title" && (target is null || !target.IsEnabled || FirstControl(target) is null))
+            return new(target ?? group, null, Translations.Get("Lyrics.Choose.NeedSong"));
         if (target is { IsEnabled: true } && FirstControl(target) is { } control)
         {
             // Keep the player prerequisites above the link in view. On short screens the
@@ -242,7 +244,16 @@ internal static class SettingsSearchLocator
         return null;
     }
 
-    private static string? Prerequisite(SettingsSearchHit hit) => hit.GroupKey switch
+    private static string? Prerequisite(SettingsSearchHit hit) => hit.TargetKey switch
+    {
+        "Media.IdleBrowser.Title" => "Media.AllowOtherSources.Title",
+        "FloatingCapsule.OnDesktop" => "DisplayModes.Host.Title",
+        "DisplayModes.Rest.Row.Favorite.Title" => "Media.QQMusicFavorite.Enabled.Title",
+        "DisplayModes.GameCapsule.Click.Title" => "DisplayModes.GameCapsule.Title",
+        _ => GroupPrerequisite(hit)
+    };
+
+    private static string? GroupPrerequisite(SettingsSearchHit hit) => hit.GroupKey switch
     {
         "Common.Group.ScreenAndPlacement" when hit.TargetKey != "DisplayModes.Host.Title" => "DisplayModes.Host.Title",
         "Common.HoverLayer" => "DisplayModes.Hover.Row.Enable.Title",
@@ -341,7 +352,7 @@ internal static class SettingsSearchLocator
             {
                 if (child is not FrameworkElement element || Match(element) is not { } match)
                     continue;
-                if (node is Expander expander && !expander.IsExpanded)
+                if (node is Expander { IsEnabled: true } expander && !expander.IsExpanded)
                 {
                     expander.SetCurrentValue(Expander.IsExpandedProperty, true);
                     group.UpdateLayout();

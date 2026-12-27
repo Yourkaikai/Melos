@@ -19,6 +19,16 @@ internal partial class FloatingCapsuleSettingsWindow : Window
         Action<double, double>? snap = null)
     {
         InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            Wpf.Ui.Appearance.ApplicationThemeManager.Changed += OnFlyoutThemeChanged;
+            SystemParameters.StaticPropertyChanged += OnFlyoutSystemChanged;
+        };
+        Unloaded += (_, _) =>
+        {
+            Wpf.Ui.Appearance.ApplicationThemeManager.Changed -= OnFlyoutThemeChanged;
+            SystemParameters.StaticPropertyChanged -= OnFlyoutSystemChanged;
+        };
         _preview = preview;
         _dock = dock;
         SettingsGlassPalette.ApplyWorkspace(Resources, dark ? Color.FromRgb(28, 29, 32) : Color.FromRgb(248, 248, 246),
@@ -29,6 +39,9 @@ internal partial class FloatingCapsuleSettingsWindow : Window
         _snap = snap;
         _initialLock = settings.FloatingCapsuleLocked;
         LockSwitch.IsChecked = _initialLock;
+        CornerOptions.IsEnabled = !_initialLock;
+        LockSwitch.Checked += (_, _) => CornerOptions.IsEnabled = false;
+        LockSwitch.Unchecked += (_, _) => CornerOptions.IsEnabled = true;
         var saved = settings.FloatingCapsulePosition;
         TopLeft.IsChecked = saved is { X: 0, Y: 0 };
         TopRight.IsChecked = saved is { X: 1, Y: 0 };
@@ -46,6 +59,10 @@ internal partial class FloatingCapsuleSettingsWindow : Window
     internal void ShowNextTo(TrayIconBounds bounds)
     {
         Opacity = 0;
+        DpiChanged += (_, _) => Dispatcher.InvokeAsync(() =>
+        {
+            if (IsVisible && !_closing) TaskbarPopupPlacement.PositionFlyout(this, Sheet, bounds, Width, double.PositiveInfinity, false, TaskbarEdge.Top);
+        });
         Show();
         TaskbarPopupPlacement.PositionFlyout(this, Sheet, bounds, Width, double.PositiveInfinity, false, TaskbarEdge.Top);
         Opacity = 1;
@@ -55,9 +72,13 @@ internal partial class FloatingCapsuleSettingsWindow : Window
     private void Preview(object sender, RoutedPropertyChangedEventArgs<double> e) =>
         _preview((int)WidthSlider.Value, (int)OpacitySlider.Value);
 
-    private void Snap_Click(object sender, RoutedEventArgs e) =>
+    private void Snap_Click(object sender, RoutedEventArgs e)
+    {
+        if (LockSwitch.IsChecked == true) return;
+        Close();
         _snap?.Invoke(sender == TopLeft || sender == BottomLeft ? 0 : 1,
             sender == TopLeft || sender == TopRight ? 0 : 1);
+    }
 
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
@@ -111,5 +132,22 @@ internal partial class FloatingCapsuleSettingsWindow : Window
             FloatingCapsuleWidth = width,
             FloatingCapsuleOpacityPercent = opacity
         });
+    }
+
+    private void OnFlyoutThemeChanged(Wpf.Ui.Appearance.ApplicationTheme theme, System.Windows.Media.Color accent) =>
+        Dispatcher.InvokeAsync(RefreshFlyoutEffects);
+
+    private void OnFlyoutSystemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SystemParameters.HighContrast) or nameof(SystemParameters.ClientAreaAnimation))
+            Dispatcher.InvokeAsync(RefreshFlyoutEffects);
+    }
+
+    private void RefreshFlyoutEffects()
+    {
+        if (!IsLoaded) return;
+        bool dark = Wpf.Ui.Appearance.ApplicationThemeManager.GetAppTheme() == Wpf.Ui.Appearance.ApplicationTheme.Dark;
+        SettingsGlassPalette.ApplyWorkspace(Resources, dark ? Color.FromRgb(28, 29, 32) : Color.FromRgb(248, 248, 246),
+            dark ? Colors.White : Colors.Black, dark, SystemParameters.HighContrast);
     }
 }

@@ -81,6 +81,13 @@ internal sealed class KugouMusicMediaProvider : IControllableMediaSourceProvider
     public void ForceRefreshNow()
     {
         if (!CanPoll) return;
+        if (!Allowed)
+        {
+            _generation++;
+            _timer.Stop();
+            Clear();
+            return;
+        }
         _timer.Interval = TimeSpan.FromMilliseconds(100);
         _timer.Start();
     }

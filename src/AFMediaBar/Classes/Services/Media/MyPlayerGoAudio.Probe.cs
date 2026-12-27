@@ -111,9 +111,20 @@ internal static partial class MyPlayerGoAudio
                             (SameTitle(expected, title) || SameTitle(expected, tag));
                 }
             }
+            if (start > 0)
+            {
+                buffer.AsSpan(start, end - start).CopyTo(buffer);
+                end -= start;
+                start = 0;
+            }
+            else if (end == buffer.Length && buffer.Length < 256 * 1024)
+                Array.Resize(ref buffer, buffer.Length * 2);
         }
         return false;
     }
+
+    internal static bool IsOwnedAudioProcess(uint processId) =>
+        processId != 0 && FindPlayer(out var children) != 0 && children.Contains(processId);
 
     // A single snapshot binds the named pipe to an mpv.exe child of one same-session MyPlayerGO.
     private static unsafe uint FindPlayer(out HashSet<uint> children)

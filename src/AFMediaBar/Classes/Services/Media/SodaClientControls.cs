@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Accessibility;
 using AFMediaBar.Classes.Abstractions;
@@ -20,6 +19,28 @@ internal static class SodaClientControls
     private const int TextRole = 41;
 
     internal static readonly SemaphoreSlim SharedAccess = new(1, 1);
+    private static long _passiveReadAfter;
+
+    // Releasing the command slot is not evidence that Chromium has repainted.
+    // A queued passive heart scan must not immediately issue PrintWindow.
+    internal static int PassiveReadDelay() =>
+        (int)Math.Clamp(Volatile.Read(ref _passiveReadAfter) - Environment.TickCount64, 0, 500);
+
+    private static void LetRendererSettle() =>
+        Volatile.Write(ref _passiveReadAfter, Environment.TickCount64 + 500);
+
+    // BUG-937: a native session can appear while the standalone reader is still inside
+    // Chromium. Keep the permit until the *actual* WinRT operation completes, even if
+    // the caller timed out. Never enqueue a second write or fall back to a blind click.
+    internal static Task<T> SendSystemAsync<T>(Func<CancellationToken, Task<T>> send, Func<bool> canSend, TimeSpan? budget = null) where T : struct =>
+        PlayerWindowAccess.ReadBoundedAsync<T>(SharedAccess,
+            async deadline =>
+            {
+                if (deadline.IsCancellationRequested || !canSend()) return default;
+                try { return await send(deadline).ConfigureAwait(false); }
+                finally { LetRendererSettle(); }
+            },
+            CancellationToken.None, budget ?? TimeSpan.FromSeconds(5));
 
     internal static SodaClientReading? Read(CancellationToken token) => Access(null, null, token);
 
@@ -47,8 +68,9 @@ internal static class SodaClientControls
         try
         {
             token.ThrowIfCancellationRequested();
-            if (FindPlayer() is not { } player || IsHungAppWindow(player.Host) || IsHungAppWindow(player.Renderer))
+            if (FindPlayer() is not { } player || !PlayerWindowAccess.CanControl(player.Pid) || !Responsive(player))
                 return null;
+            token.ThrowIfCancellationRequested();
             var iid = typeof(IAccessible).GUID;
             if (AccessibleObjectFromWindow(player.Renderer, unchecked((uint)-4), ref iid, out var root) != 0 ||
                 root is null) return null;
@@ -85,13 +107,14 @@ internal static class SodaClientControls
                 var heart = holder?.Children.Where(n => n.HasClass("button"))
                     .Select(n => n.ByClass("collect-root")).FirstOrDefault(n => n is not null);
                 if (heart is null || heart.Accessible.get_accDefaultAction(0) != "click") return null;
-                var liked = ReadHeart(heart, player.Host);
+                var liked = ReadHeart(heart, player.Host, player.Pid, token);
                 if (liked.HasValue && favoriteTarget.HasValue && favoriteTarget != liked)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (!BackgroundPlayerWindow.Owns(player.Host, player.Pid) ||
-                        !BackgroundPlayerWindow.Owns(player.Renderer, player.Pid) ||
-                        HasFavoriteConfirmation(layout, favoriteTarget.Value)) return null;
+                    if (HasFavoriteConfirmation(layout, favoriteTarget.Value) || !Responsive(player)) return null;
+                    token.ThrowIfCancellationRequested();
+                    if (!PlayerWindowAccess.CanControl(player.Pid)) return null;
+                    token.ThrowIfCancellationRequested();
                     heart.Accessible.accDoDefaultAction(0);
                 }
                 return new(track.Title, track.Artist, null, null, null, Liked: liked, Confirmed: confirmed);
@@ -99,10 +122,12 @@ internal static class SodaClientControls
 
             if (button is { } index)
             {
-                if (!BackgroundPlayerWindow.Owns(player.Host, player.Pid) ||
-                    !BackgroundPlayerWindow.Owns(player.Renderer, player.Pid) || canSend?.Invoke() != true) return null;
+                if (!Responsive(player) || canSend?.Invoke() != true) return null;
                 token.ThrowIfCancellationRequested();
-                controls[index].Accessible.accDoDefaultAction(0);
+                if (!PlayerWindowAccess.CanControl(player.Pid) || !canSend()) return null;
+                token.ThrowIfCancellationRequested();
+                try { controls[index].Accessible.accDoDefaultAction(0); }
+                finally { LetRendererSettle(); }
                 return new(track.Title, track.Artist, null, null, null);
             }
 
@@ -124,8 +149,9 @@ internal static class SodaClientControls
         }
     }
 
-    [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern bool IsHungAppWindow(nint window);
+    internal static bool Responsive((nint Host, nint Renderer, int Pid) player) =>
+        BackgroundPlayerWindow.Responsive(player.Host, player.Pid) &&
+        BackgroundPlayerWindow.Responsive(player.Renderer, player.Pid);
 
     private static (nint Host, nint Renderer, int Pid)? FindPlayer()
     {
@@ -136,8 +162,7 @@ internal static class SodaClientControls
             if (NativeMethods.GetWindowThreadProcessId(host, out int pid) == 0 || pid <= 0) continue;
             try
             {
-                using var process = Process.GetProcessById(pid);
-                if (process.HasExited || !string.Equals(process.ProcessName, "SodaMusic", StringComparison.OrdinalIgnoreCase)) continue;
+                if (PlayerWindowAccess.CreationTime(pid) == 0 || !PlayerWindowAccess.MatchesProcess(pid, "SodaMusic")) continue;
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
             {
@@ -191,7 +216,7 @@ internal static class SodaClientControls
             .Any(n => n.ContainsText(message, 3));
     }
 
-    private static bool? ReadHeart(Node heart, nint host)
+    private static bool? ReadHeart(Node heart, nint host, int pid, CancellationToken token)
     {
         // The compact player exposes its solid and outline SVGs in that order.
         if (heart.ByClass("container")?.Children is [var solid, var outline] &&
@@ -199,7 +224,8 @@ internal static class SodaClientControls
             return solid.HasClass("show");
         if (heart.ByClass("collect-container")?.ByClass("collect-heart") is null) return null;
         heart.Accessible.accLocation(out var x, out var y, out var width, out var height, 0);
-        return SodaFavorite.ReadPlayerIcon(host, x, y, width, height);
+        token.ThrowIfCancellationRequested();
+        return SodaFavorite.ReadPlayerIcon(host, x, y, width, height, pid, token);
     }
 
     private static (string Title, string Artist, string[] Credits) ReadCredits(Node? title, Node? artists)
@@ -232,12 +258,15 @@ internal static class SodaClientControls
     {
         private Node[]? children;
         private string[]? classes;
-        internal IAccessible Accessible => accessible;
-        internal int Role => NetEaseClientFavorite.Role(accessible);
-        internal string Name => NetEaseClientFavorite.Name(accessible).Trim();
+        internal IAccessible Accessible
+        {
+            get { token.ThrowIfCancellationRequested(); return accessible; }
+        }
+        internal int Role => NetEaseClientFavorite.Role(Accessible);
+        internal string Name => NetEaseClientFavorite.Name(Accessible).Trim();
         internal Node[] Children => children ??= ReadChildren();
         internal Node? At(int index) => Children.ElementAtOrDefault(index);
-        internal bool HasClass(string name) => (classes ??= ReadClasses(accessible)).Contains(name);
+        internal bool HasClass(string name) => (classes ??= ReadClasses(accessible, token)).Contains(name);
         internal Node? ByClass(string name, string? second = null) =>
             Children.FirstOrDefault(n => n.HasClass(name) && (second is null || n.HasClass(second)));
         internal bool ContainsText(string text, int remainingDepth) =>
@@ -248,6 +277,7 @@ internal static class SodaClientControls
             token.ThrowIfCancellationRequested();
             int count = accessible.accChildCount;
             if (count is <= 0 or > 32) return [];
+            token.ThrowIfCancellationRequested();
             var items = new object[count];
             if (AccessibleChildren(accessible, 0, count, items, out int obtained) < 0) return [];
             var nodes = items.Take(obtained).OfType<IAccessible>().ToArray();
@@ -257,8 +287,9 @@ internal static class SodaClientControls
         }
     }
 
-    private static string[] ReadClasses(IAccessible accessible)
+    private static string[] ReadClasses(IAccessible accessible, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var ia2 = ChromiumAccessibility.AcquireAccessible2(accessible);
         if (ia2 == 0) return [];
         try
@@ -266,6 +297,7 @@ internal static class SodaClientControls
             // IAccessible2 derives from IAccessible (28 slots). get_attributes is its 18th method.
             nint method = Marshal.ReadIntPtr(Marshal.ReadIntPtr(ia2), 45 * IntPtr.Size);
             var getAttributes = Marshal.GetDelegateForFunctionPointer<GetIA2Attributes>(method);
+            token.ThrowIfCancellationRequested();
             var status = getAttributes(ia2, out var value);
             try
             {

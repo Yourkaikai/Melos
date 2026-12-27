@@ -31,6 +31,15 @@ public static class DisplayRefreshRatePolicy
     /// <summary>当前生效的目标动画帧率（30–240 Hz），随显示器设置与硬件性能档位自动刷新。 / Current resolved target animation frame rate (30–240 Hz), refreshed on display and tier changes.</summary>
     public static int CurrentDesiredFrameRate => Volatile.Read(ref _currentDesiredFrameRate);
 
+    internal static bool AcceptAnimationFrame(ref long next, long now)
+    {
+        if (now < next) return false;
+        long period = Math.Max(1, System.Diagnostics.Stopwatch.Frequency /
+            Math.Max(1, Math.Min(CurrentDesiredFrameRate, HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz)));
+        next = (now - next >= period ? now : next) + period;
+        return true;
+    }
+
     /// <summary>当前生效的硬件性能档位帧率上限（30–240 Hz）。 / Current hardware-tier animation frame-rate ceiling (30–240 Hz).</summary>
     public static int CurrentFrameRateCeiling => Volatile.Read(ref _frameRateCeiling);
 
@@ -251,5 +260,11 @@ public static class DisplayRefreshRatePolicy
         public uint dmReserved2;
         public uint dmPanningWidth;
         public uint dmPanningHeight;
+    }
+
+    internal static T AtCurrentRate<T>(T timeline) where T : Timeline
+    {
+        ApplyDesiredFrameRate(timeline);
+        return timeline;
     }
 }

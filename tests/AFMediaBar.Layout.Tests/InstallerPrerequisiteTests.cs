@@ -113,7 +113,7 @@ public sealed class InstallerPrerequisiteTests
         StringAssert.Contains(probe, "CloseHandle(Target)");
         StringAssert.Contains(probe, "if (Reason = 2) or (Reason = 3) then Exit;");
         StringAssert.Contains(probe, "Result := CustomMessage('UpdateTargetBusy')");
-        StringAssert.Contains(registration, "if not WizardSilent then");
+        StringAssert.Contains(registration, "if (not WizardSilent) or ExplicitCloseRequested then");
         StringAssert.Contains(registration, "RegisterExtraCloseApplicationsResource(");
         StringAssert.Contains(registration, target);
         foreach (var language in new[] { "chinesesimplified", "english" })
@@ -251,4 +251,20 @@ public sealed class InstallerPrerequisiteTests
         StringAssert.Contains(cleanup, "RegGetSubkeyNames(HKU, '', Profiles)");
         Assert.IsFalse(setup.Contains("RegLoadKey", StringComparison.OrdinalIgnoreCase));
     }
+
+    [TestMethod]
+    public void Bug1364_ChangeDriveChecksTheSameScopeBeforeWritingOrClosingApps()
+    {
+        var script = Read("installer/AFMediaBar.iss");
+        var check = Between(script, "function CheckInstallDirectory", "function NextButtonClick");
+        StringAssert.Contains(check, "RegQueryStringValue(HKA, Key, 'InstallLocation'");
+        StringAssert.Contains(check, "ExpandConstant('{#MyAppId}') + '_is1'");
+        StringAssert.Contains(check, "ms-settings:appsfeatures");
+        Assert.IsFalse(check.Contains("UninstallString") || check.Contains("DirExists"));
+        StringAssert.Contains(script, "CheckInstallDirectory(WizardDirValue, True)");
+        var prepare = Between(script, "function PrepareToInstall", "procedure RegisterExtraCloseApplicationsResources");
+        int verify = prepare.IndexOf("CheckInstallDirectory(", StringComparison.Ordinal);
+        Assert.IsTrue(verify >= 0 && verify < prepare.IndexOf("if not WizardSilent", StringComparison.Ordinal));
+    }
+
 }

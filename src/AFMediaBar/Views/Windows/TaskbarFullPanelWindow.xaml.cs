@@ -71,6 +71,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private ConnectionPanelResolution? _pendingReconnect;
     private bool _sourceFollowDismissed;
     private bool _quickLaunchMenuOpen;
+    private ContextMenu? _quickLaunchMenu;
     private PanelOnboardingBannerMode _onboardingBannerMode;
     private bool _firstRunRescanned;
     private readonly FirstRunPlayerScan _firstRunScan = new();
@@ -98,6 +99,14 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _pruneCoordinator = pruneCoordinator;
         _displaySuspended = pruneCoordinator.CurrentLevel >= MemoryPruneLevel.DisplayOff;
         using (new UiFreezeWatchdog.Operation("Panel.Template")) InitializeComponent();
+        FocusLyricsWindow.FollowPresentation(this);
+        SourceInitialized += (_, _) =>
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            Classes.Utils.WindowHelper.MarkCardAsToolWindow(handle);
+            if (HwndSource.FromHwnd(handle) is { } source)
+                source.DpiChanged += Classes.Utils.WindowHelper.OnPassiveWindowDpiChanged;
+        };
         InitializePanelVisuals();
         _mediaSessionService = mediaSessionService;
         _buttonPress = new PlaybackButtonPress(this, mediaSessionService, audioMonitor, lyrics: selected =>
@@ -322,7 +331,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// <summary>幂等关闭完整层，避免失活事件重入窗口关闭。 / Closes the full panel idempotently without deactivation reentrancy.</summary>
     internal void RequestClose()
     {
-        if (_isClosing)
+        if (_isClosing || (_panelPreferencesWindow is { MaterialDialogActive: true } settings && ReferenceEquals(settings.Owner, this)))
             return;
 
         using var operation = new UiFreezeWatchdog.Operation("Panel.Closing");
@@ -343,6 +352,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         CleanupPanelResizeForClose();
         if (AudioFlyoutPopup is not null) SetAudioDock(false, false);
         CloseOwnedPanelPreferences();
+        if (_quickLaunchMenu is { } quick) quick.IsOpen = false;
         if (MelodyHoverHintButton?.ContextMenu?.IsOpen == true) MelodyHoverHintButton.ContextMenu.IsOpen = false;
         PanelRoot.IsHitTestVisible = false;
         ConfigureProgressTimer();
@@ -390,14 +400,14 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             GlassControlMotion.Animate(PanelRoot, OpacityProperty, 0, TimeSpan.FromMilliseconds(exitDuration.TotalMilliseconds * .72), true, delay: TimeSpan.FromMilliseconds(exitDuration.TotalMilliseconds * .28));
             double endScale = 1 - .075 * Math.Clamp(PanelMotionStrength, 0, 1);
             GlassControlMotion.Animate(PanelScale, ScaleTransform.ScaleXProperty, endScale, exitDuration, true);
-            var closeAnimation = new DoubleAnimation
+            var closeAnimation = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
             {
                 From = PanelScale.ScaleY,
                 To = endScale,
                 Duration = exitDuration,
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop
-            };
+            });
             TrackPanelOutline(closeAnimation);
             closeAnimation.Completed += (_, _) => QueueClose();
             PanelScale.BeginAnimation(ScaleTransform.ScaleYProperty, closeAnimation, HandoffBehavior.SnapshotAndReplace);
@@ -533,7 +543,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             if (element.Visibility != Visibility.Visible) return;
             double rest = (double)element.GetAnimationBaseValue(OpacityProperty);
             double start = reversing || !opening ? element.Opacity : rest * (1 - strength);
-            var fade = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+            var fade = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop });
             fade.KeyFrames.Add(new LinearDoubleKeyFrame(start, TimeSpan.Zero));
             if (opening && !reversing)
                 fade.KeyFrames.Add(new LinearDoubleKeyFrame(start, TimeSpan.FromMilliseconds(delay)));
@@ -557,11 +567,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         FadeContent(PanelMoreButton, 202);
         var clip = new RectangleGeometry(from, 18, 18);
         PanelStack.Clip = clip;
-        var reveal = new RectAnimation(from, opening ? whole : seed, duration)
+        var reveal = DisplayRefreshRatePolicy.AtCurrentRate(new RectAnimation(from, opening ? whole : seed, duration)
         {
             EasingFunction = opening ? new QuarticEase { EasingMode = EasingMode.EaseOut }
                 : new CubicEase { EasingMode = EasingMode.EaseInOut }
-        };
+        });
         if (opening) reveal.Completed += (_, _) =>
         {
             if (ReferenceEquals(PanelStack.Clip, clip)) PanelStack.Clip = null;
@@ -649,9 +659,17 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         var work = monitor?.WorkArea ?? Rect.Empty;
         if (work.Width <= 0 || work.Height <= 0)
             return;
-        if (_workAreaAnchor)
+        if (_workAreaAnchor || _anchorTaskbar is { CanAnchorPanel: false })
         {
-            anchor = new Rect(work.Left + work.Width / 2, work.Bottom, 1, 1);
+            double x = _workAreaAnchor ? work.Left + work.Width / 2 : Math.Clamp(anchor.Left, work.Left, work.Right);
+            double y = Math.Clamp(anchor.Top, work.Top, work.Bottom);
+            anchor = _anchorEdge switch
+            {
+                TaskbarEdge.Top => new Rect(x, work.Top, 1, 1),
+                TaskbarEdge.Left => new Rect(work.Left, y, 1, 1),
+                TaskbarEdge.Right => new Rect(work.Right, y, 1, 1),
+                _ => new Rect(x, work.Bottom, 1, 1)
+            };
             _anchor = anchor;
         }
         var available = new Size(work.Width / scaleX, work.Height / scaleY);
@@ -725,7 +743,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     }
 
     internal static bool IsTimelineOnlyUpdate(MediaSnapshot previous, MediaSnapshot next) =>
-        PlaybackIdentity.From(previous) == PlaybackIdentity.From(next) &&
+        PlaybackIdentity.Matches(previous, next) &&
         previous.IsPlaying == next.IsPlaying &&
         previous.IsPlaybackChanging == next.IsPlaybackChanging &&
         string.Equals(previous.SourceId, next.SourceId, StringComparison.Ordinal) &&
@@ -751,13 +769,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         if (_pointerSeekIntent?.IsCurrent == false)
             EndPointerSeek();
         var previous = _snapshot;
-        var sameRecording = PlaybackIdentity.From(previous) == PlaybackIdentity.From(snapshot);
+        var sameRecording = PlaybackIdentity.Matches(previous, snapshot);
         if (!sameRecording)
             _pendingApplePlayback = null;
         var toggleLatchCleared = false;
         if (_toggleLatched && (!snapshot.IsConnected || !sameRecording ||
                                snapshot.IsPlaying == _latchedPlaying ||
-                               DateTimeOffset.UtcNow - _lastToggleSentUtc > PanelToggleLatchTimeout))
+                               Stopwatch.GetElapsedTime(_lastToggleSent) > PanelToggleLatchTimeout))
         {
             _toggleLatched = false;
             toggleLatchCleared = true;
@@ -779,7 +797,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         BeginTrackPresentationTransition(snapshot);
         var hadTitle = ConnectionPanelStatePolicy.HasTitledTrack(previous);
         var sourceChanged = snapshot.SourceId != previous.SourceId;
-        var trackChanged = sourceChanged || !string.Equals(snapshot.Title, previous.Title, StringComparison.Ordinal);
+        var trackChanged = !sameRecording;
         _snapshot = snapshot;
         var hasTitleNow = ConnectionPanelStatePolicy.HasTitledTrack(snapshot);
         if (hasTitleNow && GuidePlayerId is null &&
@@ -957,6 +975,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ArtistText.Text = ResolvePanelTrackSubtitle();
             ArtistText.Visibility = string.IsNullOrWhiteSpace(ArtistText.Text) ? Visibility.Collapsed : Visibility.Visible;
             ApplyLyricsSourceLine(_snapshot);
+            ApplyVolumeToUi();
+            SyncQQMusicLegacyNotice();
             UpdatePanelPreferenceButtons();
             if (_updateService != null) ApplyUpdateBadge(_updateService.CurrentState);
             UpdatePlaybackModeLabelAndGlyph(_snapshot.RepeatMode);
@@ -991,15 +1011,24 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _ => "Panel.Repeat.Unavailable"
     };
 
-    private void UpdatePlaybackModeLabelAndGlyph(MediaRepeatMode mode)
+    internal static string PlaybackModeLabel(MediaSnapshot snapshot)
     {
-        var unavailableKey = NetEaseTransport.IsSource(_snapshot.SourceId)
+        var mode = snapshot.RepeatMode;
+        var unavailableKey = NetEaseTransport.IsSource(snapshot.SourceId)
             ? "Panel.Repeat.NetEaseUnavailable"
             : "Panel.Repeat.Unavailable";
         var label = Translations.Get(mode == MediaRepeatMode.Unavailable ? unavailableKey : PlaybackModeTextKey(mode));
         var hint = mode == MediaRepeatMode.Radar ? "Panel.Repeat.RadarToOne" : "Panel.Repeat.ClickToChange";
-        RepeatButton.ToolTip = _snapshot.CanChangeRepeat ? Translations.Format(hint, label) : label;
-        RepeatIcon.Glyph = mode switch
+        return snapshot.CanChangeRepeat ? Translations.Format(hint, label) : label;
+    }
+
+    private void UpdatePlaybackModeLabelAndGlyph(MediaRepeatMode mode)
+    {
+        RepeatButton.ToolTip = PlaybackModeLabel(_snapshot);
+        RepeatIcon.Glyph = PlaybackModeGlyph(mode);
+    }
+
+    internal static HiFiTransportGlyph PlaybackModeGlyph(MediaRepeatMode mode) => mode switch
         {
             MediaRepeatMode.Shuffle => HiFiTransportGlyph.Shuffle,
             MediaRepeatMode.ShuffleAll => HiFiTransportGlyph.ShuffleAll,
@@ -1009,7 +1038,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             MediaRepeatMode.Once => HiFiTransportGlyph.Once,
             _ => HiFiTransportGlyph.Repeat
         };
-    }
 
     private void UpdateRepeatButtonVisual(MediaRepeatMode mode, bool animate = false, TimeSpan? duration = null)
     {
@@ -1070,10 +1098,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         {
             LyricsSourceText.Opacity = 0;
             LyricsSourceText.BeginAnimation(OpacityProperty,
-                new DoubleAnimation(0.55, TimeSpan.FromMilliseconds(250))
+                DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(0.55, TimeSpan.FromMilliseconds(250))
                 {
                     EasingFunction = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut }
-                });
+                }));
         }
     }
 
@@ -1147,7 +1175,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void Timer_Tick(object? sender, EventArgs e)
     {
-        if (_toggleLatched && DateTimeOffset.UtcNow - _lastToggleSentUtc >= PanelToggleLatchTimeout)
+        if (_toggleLatched && Stopwatch.GetElapsedTime(_lastToggleSent) >= PanelToggleLatchTimeout)
         {
             _toggleLatched = false;
             ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected);
@@ -1235,7 +1263,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// the snapshot catches up — or at the 15 s backstop.
     /// </summary>
     private static readonly TimeSpan PanelToggleLatchTimeout = MediaPlaybackExpectation.ConfirmationTimeout;
-    private DateTimeOffset _lastToggleSentUtc = DateTimeOffset.MinValue;
+    private long _lastToggleSent;
     private bool _toggleLatched;
     private bool _latchedPlaying;
     private bool? _pendingApplePlayback;
@@ -1280,7 +1308,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             _toggleLatched = true;
             ShowPlaybackAction(target);
         }
-        _lastToggleSentUtc = DateTimeOffset.UtcNow;
+        _lastToggleSent = Stopwatch.GetTimestamp();
         var sent = _mediaSessionService.SetPlaybackAsync(target);
         if (!apple) LatchPanelLyricPlayback(target);
         SyncStandbyVisualState();
@@ -1367,6 +1395,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void DeviceCombo_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if (DeviceCombo.IsDropDownOpen || e.Delta == 0) return;
         var devices = DeviceCombo.Items.OfType<AudioDeviceOption>().ToList();
         var signedSteps = TrayWheelPolicy.GetDeviceSteps(e.Delta);
         if (devices.Count == 0 || signedSteps == 0)
@@ -2705,7 +2734,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
         var entries = plan.Menu;
 
-        var menu = new ContextMenu
+        if (_quickLaunchMenu is { } previous) previous.IsOpen = false;
+        var menu = _quickLaunchMenu = new ContextMenu
         {
             PlacementTarget = ConnectionOpenMusicAppButton,
             Placement = System.Windows.Controls.Primitives.PlacementMode.Top,
@@ -2720,7 +2750,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
 
         menu.Opened += (_, _) => _quickLaunchMenuOpen = true;
-        menu.Closed += (_, _) => { _quickLaunchMenuOpen = false; ReviewPanelFocusAfterPopup(); };
+        menu.Closed += (_, _) =>
+        {
+            if (!ReferenceEquals(menu, _quickLaunchMenu)) return;
+            _quickLaunchMenu = null;
+            _quickLaunchMenuOpen = false;
+            ReviewPanelFocusAfterPopup();
+        };
         menu.IsOpen = true;
     }
 
@@ -2807,6 +2843,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         SetOccluded(PanoramicCaption, stageOccluded);
         SetOccluded(TimelineRow, dockOccluded);
         SetOccluded(CantileverDockHost, dockOccluded);
+        UpdatePlaybackMotion();
         SetOccluded(ConnectionGuideOverlay, bannerVisible);
         SetOccluded(SourceFollowStrip, bannerVisible);
 

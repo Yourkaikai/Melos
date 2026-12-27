@@ -14,11 +14,27 @@ internal static class SodaFavorite
     internal static async Task<bool?> ApplyAsync(MediaSnapshot track, bool? target, CancellationToken token)
     {
         if (!Supports(track)) return null;
+        int defer = 0;
         Task<SodaClientReading?> Read(bool? desired, bool? confirmation = null) =>
             PlayerWindowAccess.ReadBoundedAsync<SodaClientReading>(SodaClientControls.SharedAccess,
-                current => Task.FromResult(SodaClientControls.Favorite(track, desired, current, confirmation)),
+                current =>
+                {
+                    // Check after entering the shared reader slot, including a hover
+                    // queued while the command was still in flight. Do not hold the
+                    // slot asleep if a later command is waiting.
+                    return Task.FromResult(!target.HasValue && (defer = SodaClientControls.PassiveReadDelay()) > 0 ? null :
+                        SodaClientControls.Favorite(track, desired, current, confirmation));
+                },
                 token, TimeSpan.FromSeconds(2));
+        if (!target.HasValue && SodaClientControls.PassiveReadDelay() is > 0 and var delay)
+            await Task.Delay(delay, token).ConfigureAwait(false);
         var before = (await Read(target).ConfigureAwait(false))?.Liked;
+        for (int pass = 0; !target.HasValue && defer > 0 && pass < 2; ++pass)
+        {
+            await Task.Delay(defer, token).ConfigureAwait(false);
+            defer = 0;
+            before = (await Read(null).ConfigureAwait(false))?.Liked;
+        }
         if (!before.HasValue || !target.HasValue || before == target) return before;
         // Soda starts the heart animation optimistically. Its own success message appears
         // only after the request finishes; a sign-in prompt or network error cannot confirm it.
@@ -36,7 +52,7 @@ internal static class SodaFavorite
 
     // The expanded 3.9 player draws this particular button from a sprite. Read only
     // the named current-song button in the player's own window, even when it is covered.
-    internal static bool? ReadPlayerIcon(nint host, int x, int y, int width, int height)
+    internal static bool? ReadPlayerIcon(nint host, int x, int y, int width, int height, int pid, CancellationToken token)
     {
         if (width < 12 || height < 12 || !NativeMethods.IsWindowVisible(host) || NativeMethods.IsIconic(host) ||
             !NativeMethods.GetWindowRect(host, out var bounds)) return null;
@@ -52,7 +68,8 @@ internal static class SodaFavorite
                 var dc = graphics.GetHdc();
                 try
                 {
-                    if (!PrintWindow(host, dc, 2)) return null;
+                    if (!BackgroundPlayerWindow.Responsive(host, pid) || token.IsCancellationRequested ||
+                        !PrintWindow(host, dc, 2)) return null;
                 }
                 finally { graphics.ReleaseHdc(dc); }
             }

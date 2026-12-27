@@ -62,7 +62,8 @@ internal static class NetEasePlaybackMode
         try
         {
             using var player = Process.GetProcessById(pid);
-            return player.ProcessName.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase);
+            return player.ProcessName.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase) &&
+                   PlayerWindowAccess.CanControl(pid) && BackgroundPlayerWindow.Responsive(host, pid);
         }
         catch (Exception ex) when (IsUnavailable(ex)) { return false; }
     }
@@ -87,7 +88,7 @@ internal static class NetEasePlaybackMode
     private static ModeButton? FindButton(nint renderer, int pid, bool keepButton, out bool cold)
     {
         cold = false;
-        if (!BackgroundPlayerWindow.Owns(renderer, pid)) return null;
+        if (!BackgroundPlayerWindow.Responsive(renderer, pid)) return null;
         var acquired = new List<IAccessible>();
         IAccessible? preserved = null;
         try

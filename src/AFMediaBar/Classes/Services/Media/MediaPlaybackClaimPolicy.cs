@@ -43,7 +43,7 @@ public static class MediaPlaybackClaimPolicy
     /// Whether the timeline is fresh (updated at all and within the window); a session that never updated its timeline (default zero or WinRT epoch) is never fresh.</summary>
     public static bool IsTimelineFresh(DateTimeOffset timelineLastUpdated, DateTimeOffset now) =>
         !IsUnsetTimelineTimestamp(timelineLastUpdated) &&
-        now - timelineLastUpdated <= FreshClaimWindow;
+        timelineLastUpdated - now <= TimeSpan.FromSeconds(2) && now - timelineLastUpdated <= FreshClaimWindow;
 
     /// <summary>"正在播放"宣称是否可信：宣称本身为 Playing 且时间轴新鲜。
     /// Whether a playing claim is trusted: the claim says Playing and the timeline is fresh.</summary>
@@ -78,9 +78,12 @@ public static class MediaPlaybackClaimPolicy
             return true;
         }
 
-        return !isBrowser &&
-               IsUnsetTimelineTimestamp(timelineLastUpdated) &&
-               durationSeconds <= 0 &&
-               hasActiveAudioSession;
+        return hasActiveAudioSession && CanVerifyByAudio(timelineLastUpdated, durationSeconds, isBrowser, null);
     }
+
+    // BUG-938: a positive length without a timestamp is not a running clock.
+    // Only the native Store session can use Apple's audio owners to bridge that gap.
+    internal static bool CanVerifyByAudio(DateTimeOffset lastUpdated, double duration, bool isBrowser, string? sourceId) =>
+        !isBrowser && IsUnsetTimelineTimestamp(lastUpdated) &&
+        (duration <= 0 || NativeMediaTransport.IsStoreAppleMusic(sourceId));
 }

@@ -47,3 +47,19 @@ test('Azure previews use the mirror and preserve the GitHub canonical and packag
   assert.match(azure, /property="og:url" content="https:\/\/blue-mushroom-0c83d8000\.5\.azurestaticapps\.net\/"/);
   assert.equal(azure.replaceAll('https://blue-mushroom-0c83d8000.5.azurestaticapps.net/', 'https://yourkaikai.github.io/Melos/'), source);
 });
+
+test('BUG-996 limits website writes to a dedicated deployment and keeps release metadata', async () => {
+  const yaml = await readFile(new URL('../../.github/workflows/publish-sites.yml', import.meta.url), 'utf8');
+  const [build, pages, azure, verify] = yaml.split(/^  (?:pages|azure|verify):\r?$/m);
+  assert.match(build, /contents: read/);
+  assert.doesNotMatch(build, /: write|secrets\.|environment: melos-azure/);
+  assert.match(pages, /contents: write/);
+  assert.match(pages, /rsync -a --delete /);
+  assert.ok(pages.includes("--filter='P /*.txt'") && !pages.includes("--exclude='/*.txt'"));
+  assert.ok(azure.includes('needs.pages.outputs.superseded'));
+  for (const path of ['.git', 'latest.json', '.nojekyll', 'CNAME', 'BingSiteAuth.xml'])
+    assert.ok(pages.includes('--exclude=/' + path));
+  assert.doesNotMatch(pages + azure, /pnpm |npm |checkout@|publish-sites\.mjs/);
+  assert.match(azure, /environment: melos-azure/);
+  assert.match(verify, /publish-sites\.mjs verify/);
+});

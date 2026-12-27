@@ -8,8 +8,24 @@ namespace AFMediaBar.Classes.Services;
 
 internal static class NativeMediaTransport
 {
-    internal static bool IsAppleMusic(string? sourceId) =>
-        string.Equals(sourceId, AppleMusicTimeline.SourceId, StringComparison.OrdinalIgnoreCase);
+    internal static bool IsStoreAppleMusic(string? sourceId)
+    {
+        const string prefix = "AppleInc.AppleMusicWin_";
+        if (sourceId is null || !sourceId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        var bang = sourceId.IndexOf('!');
+        return bang > prefix.Length && sourceId[bang..].Equals("!App", StringComparison.OrdinalIgnoreCase) &&
+            !sourceId.AsSpan(prefix.Length, bang - prefix.Length).ContainsAnyExcept(
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+    }
+
+    internal static bool IsAppleMusic(string? sourceId)
+    {
+        if (IsStoreAppleMusic(sourceId)) return true;
+        if (string.IsNullOrEmpty(sourceId)) return false;
+        var id = System.IO.Path.IsPathFullyQualified(sourceId) ? System.IO.Path.GetFileName(sourceId) : sourceId;
+        if (id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) id = id[..^4];
+        return MediaSourceKindPolicy.AppleDesktopIds.Contains(id, StringComparer.OrdinalIgnoreCase);
+    }
 
     internal static Task<Session[]> FindCurrentAsync(string sourceId, CancellationToken cancellationToken = default) =>
         FindCurrentAsync(sourceId, SettingsManager.Current.SmtcSourceFilter, cancellationToken);
@@ -20,12 +36,60 @@ internal static class NativeMediaTransport
         CancellationToken cancellationToken = default)
     {
         if (!MediaSourceFilterPolicy.IsAllowed(sourceId, filterSettings)) return [];
-        var request = GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-        var manager = cancellationToken.CanBeCanceled
-            ? await request.AsTask(cancellationToken).WaitAsync(cancellationToken)
-            : await request;
-        return manager.GetSessions().Where(s => string.Equals(sourceId, MediaSessionGuard.SourceId(s),
-            StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(3));
+        var token = limit.Token;
+        return await MediaSessionGuard.ObserveUntilAsync(Task.Run(async () =>
+        {
+            var manager = await MediaSessionGuard.WaitForReadAsync(
+                GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), token).ConfigureAwait(false);
+            return Matches(manager, sourceId);
+        }, token), token).ConfigureAwait(false);
+    }
+
+    private static Session[] Matches(GlobalSystemMediaTransportControlsSessionManager manager, string source)
+    {
+        var found = manager.GetSessions().Where(s => string.Equals(source, MediaSessionGuard.SourceId(s),
+            StringComparison.OrdinalIgnoreCase));
+        return IsAppleMusic(source) ? found.ToArray() : found.Take(2).ToArray();
+    }
+
+    // The app can leave a paused session behind on restart. Only one playing handle,
+    // or a uniquely most recent paused handle, may authorize a command. Never guess
+    // when the player is still changing tracks or two timelines tie.
+    internal static T? SelectAppleTarget<T>(IEnumerable<T> sessions, Func<T, NativeSessionSignal> read)
+        where T : class
+    {
+        T? active = null, paused = null;
+        DateTimeOffset latest = default;
+        bool tie = false;
+        foreach (var row in sessions)
+        {
+            var signal = read(row);
+            switch (signal.Playback)
+            {
+                case Status.Playing:
+                    if (active is not null) return null;
+                    active = row;
+                    break;
+                case Status.Paused:
+                    var stamp = MediaPlaybackClaimPolicy.IsUnsetTimelineTimestamp(signal.Updated)
+                        ? default : signal.Updated;
+                    if (paused is null || stamp > latest)
+                    {
+                        paused = row;
+                        latest = stamp;
+                        tie = false;
+                    }
+                    else if (stamp == latest) tie = true;
+                    break;
+                case Status.Closed or Status.Stopped or Status.Opened:
+                    break;
+                default:
+                    return null;
+            }
+        }
+        return active ?? (tie ? null : paused);
     }
 
     // Multiple browser tabs can share an AUMID. Only the original selected handle still identifies the tab.
@@ -42,50 +106,103 @@ internal static class NativeMediaTransport
             _ => requested
         };
 
-    internal static async Task<bool> SendAsync(string name, Session selected, Func<Session, Task<bool>> send,
-        Func<bool> stillSelected, Func<Session, Task> publish)
-    {
-        var source = selected.SourceAppUserModelId;
-        if (!MediaSourceFilterPolicy.IsAllowed(source, SettingsManager.Current.SmtcSourceFilter)) return false;
-        var apple = IsAppleMusic(source);
-        using var discovery = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        var matches = await FindCurrentAsync(source, discovery.Token);
-        var session = SelectTarget(matches, apple ? null : selected);
-        if (session is null || !stillSelected()) return false;
-        if (matches.Length > 1)
+    private static readonly PlayerOperationGate Commands = new();
+
+    internal sealed record DisplayReadback(string SourceId,
+        GlobalSystemMediaTransportControlsSessionMediaProperties Properties,
+        GlobalSystemMediaTransportControlsSessionPlaybackInfo? Playback,
+        GlobalSystemMediaTransportControlsSessionTimelineProperties? Timeline);
+
+    internal static Task<DisplayReadback?> ReadDisplayAsync(string source, Session fresh) =>
+        Commands.RunAsync<DisplayReadback?>(source, token => Task.Run(async () =>
         {
-            // Its cached flags can be stale, so do not infer a second action or pick another tab for readback.
-            return await MediaSessionGuard.WaitForCommandAsync(send(session));
+            if (!string.Equals(source, MediaSessionGuard.SourceId(fresh), StringComparison.OrdinalIgnoreCase)) return null;
+            var properties = await MediaSessionGuard.WaitForReadAsync(fresh.TryGetMediaPropertiesAsync(), token).ConfigureAwait(false);
+            if (properties is null || token.IsCancellationRequested) return null;
+            return new DisplayReadback(source, properties, fresh.GetPlaybackInfo(), fresh.GetTimelineProperties());
+        }, token), TimeSpan.FromSeconds(3));
+
+    internal static Task<bool> SendDirectAsync(string source, string name, Session session, bool? expectedPlaying,
+        Func<Session, Task<bool>> send, Func<bool> canSend) =>
+        Commands.RunAsync(source, token => Task.Run(async () =>
+        {
+            bool Current() => !token.IsCancellationRequested && canSend();
+            if (!Current() || !string.Equals(source, MediaSessionGuard.SourceId(session), StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (name is "play" or "pause" or "toggle" && session.GetPlaybackInfo() is { Controls: { } controls } playback)
+            {
+                if (!Current()) return false;
+                bool playing = playback.PlaybackStatus == Status.Playing;
+                bool target = expectedPlaying ?? !playing;
+                if (name == "toggle" && !controls.IsPlayPauseToggleEnabled)
+                    return await (target ? session.TryPlayAsync() : session.TryPauseAsync());
+                if (name != "toggle" && !(target ? controls.IsPlayEnabled : controls.IsPauseEnabled) && controls.IsPlayPauseToggleEnabled)
+                    return target == playing || await session.TryTogglePlayPauseAsync();
+            }
+            return Current() && await send(session).ConfigureAwait(false);
+        }, token), TimeSpan.FromSeconds(3));
+
+    internal static async Task<bool> SendAsync(string name, string source, Session selected, Func<Session, Task<bool>> send,
+        Func<bool> stillSelected, Func<Session, Task> publish, Func<bool> canSend)
+    {
+        if (!MediaSourceFilterPolicy.IsAllowed(source, SettingsManager.Current.SmtcSourceFilter) || !stillSelected()) return false;
+        var apple = IsAppleMusic(source);
+        var soda = MediaSourceKindPolicy.MatchesSourceId(source, MediaSourceKindPolicy.SodaMusicIdFragments);
+        // The full selection check and publication belong to WPF. The worker reads
+        // only version flags and uses one manager for both discovery and readback.
+        var result = soda
+            ? await SodaClientControls.SendSystemAsync(SendOnWorkerAsync, canSend)
+            : await Commands.RunAsync(source, token => Task.Run(() => SendOnWorkerAsync(token), token),
+                TimeSpan.FromSeconds(5));
+        if (!stillSelected()) return false;
+        if (result.Observed is { } observed) await publish(observed);
+        return result.Confirmed;
+
+        async Task<(bool Confirmed, Session? Observed)> SendOnWorkerAsync(CancellationToken token)
+        {
+            bool Current() => !token.IsCancellationRequested && canSend();
+            if (!Current() || !string.Equals(source, MediaSessionGuard.SourceId(selected), StringComparison.OrdinalIgnoreCase))
+                return (false, null);
+            var manager = await MediaSessionGuard.WaitForReadAsync(
+                GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), token).ConfigureAwait(false);
+            var matches = Matches(manager, source);
+            var session = apple && matches.Length > 1
+                ? SelectAppleTarget(matches, NativeSessionSignal.Read)
+                : SelectTarget(matches, apple || soda ? null : selected);
+            if (session is null || !Current()) return (false, null);
+            if (!apple && matches.Length > 1)
+                return (await send(session).ConfigureAwait(false), null);
+            var sent = await SendAndReadBackWithStatusAsync(name, session,
+                current => SendCurrent(current, token), Current, manager).ConfigureAwait(false);
+            return (sent.Confirmed, sent.Observed);
         }
-        var result = await SendAndReadBackAsync(name, session, current =>
+
+        Task<bool> SendCurrent(Session current, CancellationToken deadline)
         {
             var playback = current.GetPlaybackInfo();
             var action = !apple && playback?.Controls is { } controls
                 ? ResolveAction(name, playback.PlaybackStatus, controls.IsPlayEnabled, controls.IsPauseEnabled, controls.IsPlayPauseToggleEnabled)
                 : name;
+            // The player may have woken, or the user switched songs, during GetPlaybackInfo.
+            if (deadline.IsCancellationRequested || !canSend()) return Task.FromResult(false);
+            if (name == "play" && playback?.PlaybackStatus == Status.Playing ||
+                         name == "pause" && playback?.PlaybackStatus is Status.Paused or Status.Stopped)
+                return Task.FromResult(true);
             return action == name ? send(current) : action switch
             {
                 "toggle" => current.TryTogglePlayPauseAsync().AsTask(),
                 "play" => current.TryPlayAsync().AsTask(),
                 _ => current.TryPauseAsync().AsTask()
             };
-        }, stillSelected);
-        if (result.Observed is { } observed && stillSelected()) await publish(observed);
-        return result.Confirmed;
-    }
-
-    internal static async Task<(bool Confirmed, Session? Observed)> SendAndReadBackAsync(string name, Session session,
-        Func<Session, Task<bool>> send, Func<bool> stillSelected)
-    {
-        var result = await SendAndReadBackWithStatusAsync(name, session, send, stillSelected).ConfigureAwait(false);
-        return (result.Confirmed, result.Observed);
+        }
     }
 
     internal static async Task<(bool Accepted, bool Confirmed, Session? Observed)> SendAndReadBackWithStatusAsync(
         string name,
         Session session,
         Func<Session, Task<bool>> send,
-        Func<bool> stillSelected)
+        Func<bool> stillSelected,
+        GlobalSystemMediaTransportControlsSessionManager manager)
     {
         var source = session.SourceAppUserModelId;
         if (!MediaSourceFilterPolicy.IsAllowed(source, SettingsManager.Current.SmtcSourceFilter)) return (false, false, null);
@@ -94,26 +211,25 @@ internal static class NativeMediaTransport
         // must not strand every later button press. Never time out and replay a write.
         var before = skip ? await MediaSessionGuard.ReadNativePropertiesAsync(session) : null;
         var position = skip ? session.GetTimelineProperties()?.Position : null;
-        var playback = session.GetPlaybackInfo();
         var target = name switch
         {
             "play" => true,
             "pause" => false,
-            "toggle" => playback?.PlaybackStatus != Status.Playing,
+            "toggle" => session.GetPlaybackInfo()?.PlaybackStatus != Status.Playing,
             _ => (bool?)null
         };
         if (!stillSelected()) return (false, false, null);
-        bool accepted = await MediaSessionGuard.WaitForCommandAsync(send(session));
-        using var readback = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        var manager = await MediaSessionGuard.WaitForReadAsync(
-            GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), readback.Token);
+        // The outer player lane bounds the caller. Keep the lane until the real write completes.
+        bool accepted = await send(session).ConfigureAwait(false);
+        if (!stillSelected()) return (accepted, false, null);
         var deadline = Stopwatch.StartNew();
         do
         {
-            if (accepted) await Task.Delay(50);
-            readback.Token.ThrowIfCancellationRequested();
-            var fresh = SelectTarget(manager.GetSessions().Where(s =>
-                string.Equals(source, MediaSessionGuard.SourceId(s), StringComparison.OrdinalIgnoreCase)).Take(2).ToArray(), null);
+            if (accepted) await Task.Delay(120).ConfigureAwait(false);
+            if (!stillSelected()) return (accepted, false, null);
+            var matches = Matches(manager, source);
+            var fresh = SelectTarget(matches, IsAppleMusic(source) && Array.Exists(matches, s => ReferenceEquals(s, session))
+                ? session : null);
             if (fresh is null || !stillSelected()) return (accepted, false, null);
             var status = fresh.GetPlaybackInfo()?.PlaybackStatus;
             var confirmed = target switch
@@ -131,7 +247,7 @@ internal static class NativeMediaTransport
                     before.TrackNumber != after.TrackNumber || position - fresh.GetTimelineProperties()?.Position > TimeSpan.FromSeconds(1));
             }
             if (!stillSelected()) return (accepted, false, null);
-            if (!accepted || confirmed || deadline.Elapsed >= TimeSpan.FromSeconds(1.5))
+            if (!accepted || confirmed || deadline.Elapsed >= TimeSpan.FromSeconds(target == true ? 2.5 : 1.5))
             {
                 AppLogService.Current?.Info("Transport", $"{source} {name} accepted={accepted} confirmed={confirmed} status={status}");
                 return (accepted, confirmed && (accepted || target.HasValue), fresh);

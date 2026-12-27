@@ -84,7 +84,7 @@
                     <ImageBrush ImageSource="{Binding TitleBarIconSource}" Stretch="Uniform" />
                 </Rectangle.OpacityMask>
             </Rectangle>
-            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" FontSize="21" FontWeight="Medium"
+            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" FontSize="21" FontWeight="{DynamicResource AppTextMediumFontWeight}"
                        Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" Text="{DynamicResource Loc.Common.Settings}" />
         </StackPanel>
 
@@ -229,9 +229,9 @@
                                                    Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
                                                    AutomationProperties.LiveSetting="Polite" Text="{DynamicResource Loc.Settings.Search.NoResults}" />
                                         <Button x:Name="SearchRecovery" Content="{DynamicResource Loc.Settings.Search.Sections}"
-                                                AutomationProperties.Name="{DynamicResource Loc.Settings.Search.Clear}" Click="SearchRecovery_Click" Focusable="False" Cursor="Hand"
+                                                AutomationProperties.Name="{DynamicResource Loc.Settings.Search.Sections}" Click="SearchRecovery_Click" Focusable="False" Cursor="Hand"
                                                 AutomationProperties.AcceleratorKey="Alt+Down" HorizontalAlignment="Stretch" MinHeight="34"
-                                                Foreground="{DynamicResource AfSettingsPopupTextBrush}">
+                                                >
                                             <Button.Template>
                                                 <ControlTemplate TargetType="Button">
                                                     <Border x:Name="Surface" Padding="10,6" Background="Transparent" CornerRadius="8">
@@ -240,16 +240,17 @@
                                                                 <ColumnDefinition Width="*" />
                                                                 <ColumnDefinition Width="Auto" />
                                                             </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" TextWrapping="Wrap"
-                                                                       VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" />
-                                                            <TextBlock Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" Text="Alt + ↓"
+                                                            <TextBlock x:Name="RecoveryLabel" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" TextWrapping="Wrap"
+                                                                       VerticalAlignment="Center" Foreground="{DynamicResource AfSettingsPopupTextBrush}" />
+                                                            <TextBlock x:Name="RecoveryHint" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" Text="Alt + ↓"
                                                                        FontSize="12" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
                                                         </Grid>
                                                     </Border>
                                                     <ControlTemplate.Triggers>
                                                         <Trigger Property="IsMouseOver" Value="True">
                                                             <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
-                                                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                                            <Setter TargetName="RecoveryLabel" Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                        <Setter TargetName="RecoveryHint" Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
                                                         </Trigger>
                                                         <Trigger Property="IsPressed" Value="True">
                                                             <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedBrush}" />
@@ -321,7 +322,7 @@
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
                                             <StackPanel>
-                                                <TextBlock FontWeight="Medium" Text="{Binding Title}" TextWrapping="Wrap" />
+                                                <TextBlock FontWeight="{DynamicResource AppTextMediumFontWeight}" Text="{Binding Title}" TextWrapping="Wrap" />
                                                 <TextBlock x:Name="ResultSubtitle" Margin="0,2,0,0" FontSize="12" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
                                                            Text="{Binding Subtitle}" Visibility="{Binding SubtitleVisibility}" TextWrapping="Wrap" />
                                             </StackPanel>
@@ -423,7 +424,6 @@
                         </MultiTrigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
-                                <Condition Property="IsActive" Value="False" />
                                 <Condition Property="IsKeyboardFocused" Value="True" />
                             </MultiTrigger.Conditions>
                             <Setter TargetName="Tab" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />

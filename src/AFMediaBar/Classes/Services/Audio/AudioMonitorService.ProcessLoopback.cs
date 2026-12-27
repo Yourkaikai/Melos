@@ -25,8 +25,7 @@ public sealed partial class AudioMonitorService
     internal static bool ShouldProbeProcess(MediaSnapshot? current, long quietMs, bool supported, long now, long retryAt) =>
         supported && now >= retryAt && quietMs >= SilentWindowMs &&
         current is { IsConnected: true, IsPlaying: true, SourceId.Length: > 0 } &&
-        MediaSourceKindPolicy.IsSupportedMusicSource(current.SourceId) &&
-        !MediaSourceKindPolicy.IsBrowser(current.SourceId);
+        CanFollowPlayer(current.SourceId);
 
     private void CheckSilentLoopback()
     {
@@ -56,7 +55,12 @@ public sealed partial class AudioMonitorService
             _processProbe = null;
             try
             {
-                if (_volumes.FindPlayingProcess(probe.Source) != probe.ProcessId ||
+                if (!_volumes.TryFindPlayingProcess(probe.Source, out var currentPid))
+                {
+                    _nextProcessProbe = now + 125;
+                    return;
+                }
+                if (currentPid != probe.ProcessId ||
                     _disposed || _displaySuspended || !IsCurrentPlayer(probe.Source)) return;
                 var result = AdoptProcessLoopback(probe);
                 AppLogService.Current?.Info("Spectrum", result == 0
@@ -78,7 +82,11 @@ public sealed partial class AudioMonitorService
         try
         {
             string source = snapshot!.SourceId;
-            uint pid = _volumes.FindPlayingProcess(source);
+            if (!_volumes.TryFindPlayingProcess(source, out uint pid))
+            {
+                _nextProcessProbe = now + 125;
+                return;
+            }
             if (pid != 0 && IsCurrentPlayer(source))
                 _processProbe = ProcessActivation.Begin(source, pid);
         }

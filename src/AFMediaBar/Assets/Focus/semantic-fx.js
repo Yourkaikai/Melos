@@ -1100,6 +1100,12 @@
 
   window.focusSemanticFX = {
     analyze,
+    release(plan) {
+      for (const motif of motifsByLayout.get(plan) || []) {
+        if (motif.plate) motif.plate.width = motif.plate.height = 0;
+      }
+      motifsByLayout.delete(plan);
+    },
     detectLabels: catalog.select,
     computeGlyphMods,
     drawBack,

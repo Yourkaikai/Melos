@@ -174,7 +174,7 @@ Restore the shipped file with: git checkout -- installer/languages/ChineseSimpli
     foreach ($source in $sources) {
         try {
             Write-Host "> downloading Chinese messages file from $source"
-            $temporary = "$cachePath.tmp"
+            $temporary = "$cachePath.$([Guid]::NewGuid().ToString('N')).tmp"
             Invoke-WebRequest -Uri $source -OutFile $temporary -UseBasicParsing
             if (-not (Test-Path -LiteralPath $temporary) -or (Get-Item -LiteralPath $temporary).Length -lt 1024) {
                 throw 'the downloaded file is missing or implausibly small.'
@@ -190,6 +190,8 @@ Restore the shipped file with: git checkout -- installer/languages/ChineseSimpli
         }
         catch {
             Write-Warning "Could not fetch the Chinese messages file from $source : $($_.Exception.Message)"
+        } finally {
+            if ($temporary -and [IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
         }
     }
 
@@ -226,7 +228,9 @@ if ($numericVersion.Revision -gt 0) {
 if ($numericVersion.Build -lt 0 -or $displayVersion -cne $expectedDisplayVersion) {
     throw "ReleaseDisplayVersion '$displayVersion' does not match Version '$appVersion'."
 }
-if ($Version -and [version]$Version -ne $numericVersion) {
+$requestedVersion = if ($Version) { [version]$Version } else { $numericVersion }
+if ($requestedVersion.ToString(3) -ne $numericVersion.ToString(3) -or
+    [Math]::Max(0, $requestedVersion.Revision) -ne [Math]::Max(0, $numericVersion.Revision)) {
     throw "Requested version '$Version' does not match project version '$appVersion'."
 }
 $expectedFileVersion = [version]::new($numericVersion.Major, $numericVersion.Minor, $numericVersion.Build, [Math]::Max(0, $numericVersion.Revision))
@@ -261,19 +265,29 @@ if (-not $SkipPublish) {
 if (-not (Test-Path -LiteralPath $publishPath)) {
     throw "Publish directory '$publishPath' does not exist. Run without -SkipPublish first."
 }
-$publishedFiles = @(Get-ChildItem -LiteralPath $publishPath -File)
+$publishedFiles = @(Get-ChildItem -LiteralPath $publishPath -Force -File)
 $expectedFiles = @($exeName, 'COPYING', 'LICENSE', 'THIRD-PARTY-NOTICES-GradFlow.txt')
 $nonDllFiles = @($publishedFiles | Where-Object { $_.Extension -ine '.dll' } | ForEach-Object Name)
 if ($nonDllFiles.Count -eq 0 -or (Compare-Object -ReferenceObject $expectedFiles -DifferenceObject $nonDllFiles)) {
     throw "Unexpected non-DLL files in '$publishPath'. Expected: $($expectedFiles -join ', '). Found: $($nonDllFiles -join ', ')."
 }
 & (Join-Path $PSScriptRoot 'verify-native-runtime.ps1') -PublishDir $publishPath
-$publishedFolders = @(Get-ChildItem -LiteralPath $publishPath -Directory | ForEach-Object Name)
+$publishedFolders = @(Get-ChildItem -LiteralPath $publishPath -Force -Directory | ForEach-Object Name)
 if (Compare-Object -ReferenceObject @('Assets', 'Licenses') -DifferenceObject $publishedFolders) {
     throw "Expected only the Assets and Licenses directories in '$publishPath'. Found: $($publishedFolders -join ', ')."
 }
 & (Join-Path $PSScriptRoot 'verify-focus-assets.ps1') -PublishDir $publishPath
-foreach ($requiredFile in @('Assets\Focus\focus.html', 'Assets\Melos-Shortcut.ico', 'Licenses\WebView2-LICENSE.txt', 'Licenses\WebView2-NOTICE.txt',
+foreach ($item in Get-ChildItem -LiteralPath $publishPath -Force -Recurse) {
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($item.Attributes -band [IO.FileAttributes]::Hidden)) {
+        throw "Unexpected linked or hidden file in publish output: $($item.Name)"
+    }
+    $relative = $item.FullName.Substring($publishPath.TrimEnd('\').Length + 1)
+    if ($relative -like 'Assets\*' -and $relative -notlike 'Assets\Focus\*' -and
+        $relative -notin @('Assets\Focus', 'Assets\Melos-Shortcut.ico')) { throw "Unexpected asset: $relative" }
+    if ($relative -like 'Licenses\*' -and $item.Name -notin @('Dependency-LICENSES.txt', 'Lyricify-LICENSE.txt',
+        'OFL-Inter.txt', 'OFL-NotoSansSC.txt', 'WebView2-LICENSE.txt', 'WebView2-NOTICE.txt')) { throw "Unexpected notice: $relative" }
+}
+foreach ($requiredFile in @('Assets\Focus\focus.html', 'Assets\Melos-Shortcut.ico', 'Licenses\Dependency-LICENSES.txt', 'Licenses\Lyricify-LICENSE.txt', 'Licenses\WebView2-LICENSE.txt', 'Licenses\WebView2-NOTICE.txt',
         'Assets\Focus\amll\AMLL-LICENSE.txt', 'Assets\Focus\atmosphere\LICENSE.txt', 'Assets\Focus\lyric-flags-LICENSE.txt',
         'Licenses\OFL-Inter.txt', 'Licenses\OFL-NotoSansSC.txt')) {
     if (-not (Test-Path -LiteralPath (Join-Path $publishPath $requiredFile) -PathType Leaf)) {

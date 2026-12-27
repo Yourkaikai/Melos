@@ -39,10 +39,12 @@ internal static class QQMusicTransport
                 var client = clients.Where(p => p.SessionId == self.SessionId).Take(2).ToArray();
                 if (client.Length != 1 || !PlayerWindowAccess.CanControl(client[0].Id) || PlayerWindowAccess.Executable(client[0].Id) is not { } path)
                     return null;
+                var created = PlayerWindowAccess.CreationTime(client[0].Id);
+                if (created == 0) return null;
                 var info = FileVersionInfo.GetVersionInfo(path);
                 if (!string.Equals(info.OriginalFilename, "QQMusic.exe", StringComparison.OrdinalIgnoreCase) ||
                     info.CompanyName?.Contains("Tencent", StringComparison.OrdinalIgnoreCase) != true ||
-                    info.FileMajorPart < QQMusicProgress.MinimumSupportedMajorVersion || client[0].HasExited)
+                    info.FileMajorPart < QQMusicProgress.MinimumSupportedMajorVersion)
                     return null;
                 var start = new ProcessStartInfo(path)
                 {
@@ -53,6 +55,7 @@ internal static class QQMusicTransport
                 start.ArgumentList.Add(option);
                 if (argument is not null) start.ArgumentList.Add(argument);
                 if (canDispatch is not null && !canDispatch(client[0])) return null;
+                if (PlayerWindowAccess.CreationTime(client[0].Id) != created) return null;
                 launcher = Process.Start(start);
             }
             finally

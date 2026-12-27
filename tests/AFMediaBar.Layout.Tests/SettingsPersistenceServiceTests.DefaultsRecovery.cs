@@ -102,7 +102,7 @@ public sealed partial class SettingsPersistenceServiceTests
     {
         var main = SeedPreferences("settings.json", """
             {"taskbarBarEnabled":false,"taskbarExperience":{"componentSpacingDip":7},
-             "quickLaunch":{"entries":[{"id":"A","displayName":"Old","kind":"Executable","target":"Old.exe"}]}}
+             "quickLaunch":{"entries":[{"id":"A","displayName":"Old","kind":"Executable","target":"C:/Test/Old.exe"}]}}
             """);
         using var store = new SettingsPersistenceService(_directory, TimeSpan.FromMinutes(1));
         using (File.Open(main, FileMode.Open, FileAccess.Read, FileShare.None))
@@ -116,7 +116,7 @@ public sealed partial class SettingsPersistenceServiceTests
             edits.Undo(SettingsResetScope.DisplayModes);
             Assert.IsTrue(SettingsManager.Current.TaskbarBarEnabled);
             var previous = SettingsManager.Current.QuickLaunch;
-            SettingsManager.Current.QuickLaunch = new([new("B", "New", QuickLaunchTargetKind.Executable, "New.exe")]);
+            SettingsManager.Current.QuickLaunch = new([new("B", "New", QuickLaunchTargetKind.Executable, "C:/Test/New.exe")]);
             SettingsManager.Current.QuickLaunch = previous;
         }
         store.Flush();

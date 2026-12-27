@@ -80,6 +80,26 @@ public sealed class CapsuleLyricCuesTests
     }
 
     [STATestMethod]
+    public void Bug960_CapsulePreviewUsesDisplayedPrefixForProviderTimings()
+    {
+        var source = new TextBlock { FontSize = 20, FontFamily = new FontFamily("Segoe UI") };
+        var layer = new CapsuleLyricGlyphLayer();
+        foreach (var text in new[] { "   Hello   ", "\u00a0\u3000Hello\u3000", " Hello  " })
+        {
+            var line = new LyricLine(1, 6, text) { Words = [new(1, 5, "Hello")] };
+            var primary = text.Trim();
+            var display = primary + "\u2002–\u2002Hi";
+            var cues = CapsuleLyricCues.ForDisplay(line, primary);
+            Assert.IsTrue(cues.Timed);
+            Assert.AreEqual(0, cues.Groups[0].Start);
+            Assert.AreEqual(primary.Length, cues.Groups[^1].Start + cues.Groups[^1].Length);
+            layer.Shape(display, primary.Length, source, 1, CultureInfo.InvariantCulture, 16, cues.Groups);
+            // Even a stale provider range cannot touch a preview or exceed the formatted string.
+            layer.Shape(display, primary.Length, source, 1, CultureInfo.InvariantCulture, 16, CapsuleLyricCues.From(line).Groups);
+        }
+    }
+
+    [STATestMethod]
     public void PanelFollowsMeasuredWordBoundsAndHoldsItsPlaceBetweenWords()
     {
         var panel = new KineticLyricPresenter { LyricFontFamily = new FontFamily("Segoe UI") };
@@ -131,5 +151,37 @@ public sealed class CapsuleLyricCuesTests
         var coverage = Coverage(0.45).Zip(Coverage(1), (dim, full) => dim / (double)full).ToArray();
         Assert.IsTrue(coverage[0] > 0.99 && coverage[1] is > 0.58 and < 0.95 && coverage[2] is > 0.43 and < 0.47,
             $"Unexpected ink coverage of sung, held and upcoming glyphs: {string.Join(", ", coverage)}.");
+    }
+
+    [STATestMethod]
+    public void Bug1269_MixedDirectionTrailingSpacesCannotReverseTheWordBrush()
+    {
+        foreach (var (before, word, after, rtl) in new[] {
+            ("שלום ", "Love", " עולם", true), ("שלום ", "1999", " עולם", true),
+            ("Hello ", "שלום", " world", false), ("Hello ", "مرحبا", " world", false) })
+        {
+            var text = before + word + after;
+            var layer = new CapsuleLyricGlyphLayer();
+            var source = new TextBlock { FontFamily = new FontFamily("Segoe UI"), FontSize = 22,
+                FlowDirection = rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight };
+            layer.Shape(text, text.Length, source, 1, CultureInfo.InvariantCulture, 15,
+                [new(before.Length, word.Length + 1, 0, 1, 0, 0, 1, 1)]);
+            var drawing = (DrawingGroup)typeof(CapsuleLyricGlyphLayer)
+                .GetField("_drawing", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .GetValue(layer)!;
+            var brush = WordBrush(drawing);
+            Assert.IsNotNull(brush, text);
+            Assert.AreEqual(!rtl, brush.StartPoint.X > brush.EndPoint.X, text);
+        }
+
+        static LinearGradientBrush? WordBrush(DrawingGroup group)
+        {
+            foreach (Drawing item in group.Children)
+            {
+                if (item is GlyphRunDrawing { ForegroundBrush: LinearGradientBrush brush }) return brush;
+                if (item is DrawingGroup child && WordBrush(child) is { } found) return found;
+            }
+            return null;
+        }
     }
 }

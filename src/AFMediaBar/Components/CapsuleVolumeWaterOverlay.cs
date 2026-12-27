@@ -12,6 +12,7 @@ namespace AFMediaBar.Components;
 /// </summary>
 public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
 {
+    internal double HostCornerRadius { get; set; } = double.PositiveInfinity;
     private const double ShellInset = 0.5;
     private const int SurfaceSamples = 96;
     private const int MaxCachedFormattedTexts = 64;
@@ -138,7 +139,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
     /// <summary>触发或续期全胶囊自下而上注水音量动画。 / Triggers or refreshes the bottom-to-top liquid volume animation.</summary>
     public void ShowVolume(int volumePercent, int deltaSteps, int? previousPercent = null, bool reducedMotion = false)
     {
-        StopRendering(dismiss: false);
+        if (reducedMotion || _staticHold.IsEnabled) StopRendering(dismiss: false);
         _physics.TriggerVolume(volumePercent, deltaSteps, previousPercent, reducedMotion);
         if (reducedMotion && IsLoaded) _staticHold.Start();
         Visibility = Visibility.Visible;
@@ -295,9 +296,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         double innerH = Math.Max(1.0, height - 2.0 * ShellInset);
         // 与竖向任务栏胶囊几何同步：窄纯封面/正方形与横向胶囊保持半圆端帽，宽竖向长胶囊使用柔和圆角以消除水囊角部裁切差。
         // Match vertical capsule geometry: compact square/circular totems and horizontal pills keep full end-cap radii, while tall vertical capsules use the same soft rounded radius so water corners never clip.
-        double radius = innerH > innerW * 1.15
-            ? Math.Clamp(Math.Min(innerW, innerH) * 0.32, 10.0, 16.0)
-            : Math.Min(innerW, innerH) * 0.5;
+        double radius = Math.Min(Math.Max(0, HostCornerRadius - ShellInset), Math.Min(innerW, innerH) * 0.5);
         var shellRect = new Rect(ShellInset, ShellInset, innerW, innerH);
         EnsurePaletteResources();
         EnsureShellGeometryCache(shellRect, radius);
@@ -305,6 +304,17 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         double fill = Math.Clamp(_physics.DisplayFill, 0.0, 1.0);
 
         // Whisper-clean exterior glass halo anchored softly along the submerged lower rim, phased with shell crystallization.
+        if (SystemParameters.HighContrast)
+        {
+            dc.PushOpacity(shellAlpha);
+            dc.DrawRoundedRectangle(SystemColors.WindowBrush, new Pen(SystemColors.WindowTextBrush, 1.5), shellRect, radius, radius);
+            var readout = CreateReadoutText(_physics.VolumePercent.ToString(CultureInfo.CurrentCulture) + "%",
+                Math.Clamp(Math.Min(innerH * .55, innerW * .35), 9, 19), FontWeights.Medium,
+                SystemColors.WindowTextBrush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            dc.DrawText(readout, new Point((width - readout.Width) / 2, (height - readout.Height) / 2));
+            dc.Pop();
+            return;
+        }
         if (_palette.OuterWaterHalo.A > 0 && shellAlpha > 0.005)
         {
             dc.PushOpacity(shellAlpha);
@@ -411,7 +421,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             if (fill > 0.0001)
             {
                 double exposure = ComputeWaveEnvelope(fill);
-                SampleWaterSurface(rect, surfaceBaseY, exposure);
+                SampleWaterSurface(rect, surfaceBaseY, exposure, radius);
                 frontPts = _front;
                 frontWaterGeometry = BuildWaterAreaGeometry(rect, _front);
                 DrawRecedingFilm(dc, rect, fill);
@@ -1409,6 +1419,28 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         }
 
         double rArc = radius - 2.4;
+        if (shellRect.Height > shellRect.Width)
+        {
+            StreamGeometry EndCap(bool top)
+            {
+                double y = top ? shellRect.Top + radius : shellRect.Bottom - radius;
+                double dy = top ? -rArc : rArc;
+                var cap = new StreamGeometry();
+                using (var ctx = cap.Open())
+                {
+                    var direction = top ? SweepDirection.Clockwise : SweepDirection.Counterclockwise;
+                    ctx.BeginFigure(new Point(shellRect.Left + 2.4, y), false, false);
+                    ctx.ArcTo(new Point(shellRect.Left + radius, y + dy), new Size(rArc, rArc), 0, false, direction, true, true);
+                    ctx.LineTo(new Point(shellRect.Right - radius, y + dy), true, true);
+                    ctx.ArcTo(new Point(shellRect.Right - 2.4, y), new Size(rArc, rArc), 0, false, direction, true, true);
+                }
+                cap.Freeze();
+                return cap;
+            }
+            _cachedLeftCapArc = EndCap(true);
+            _cachedRightCapArc = EndCap(false);
+            return;
+        }
         double cy = shellRect.Top + shellRect.Height * 0.5;
         double leftCx = shellRect.Left + radius;
         double rightCx = shellRect.Right - radius;

@@ -14,6 +14,37 @@ public sealed class DesktopCardPlacementPolicyTests
     private static readonly DesktopCardWorkArea HighDpiRight = new(new Rectangle(1920, 0, 2560, 1400), 168, 168);
 
     [TestMethod]
+    public void Bug1141_ShadowAcrossASeamDoesNotChangeTheBodyDpi()
+    {
+        DesktopCardWorkArea main = new(new Rectangle(0, 0, 3840, 2110), 216, 216);
+        DesktopCardWorkArea above = new(new Rectangle(0, -1080, 1920, 1080));
+        DesktopCardWorkArea left = new(new Rectangle(-1920, 0, 1920, 1080));
+        foreach (var point in new[] { new Point(-40, 250), new Point(200, -32) })
+        {
+            var bounds = DesktopCardPlacementPolicy.WindowAt(point, 96, 672, 272, [above, left, main]);
+            Assert.AreEqual(new Rectangle(point.X, point.Y, 1512, 612), bounds);
+        }
+    }
+
+    [TestMethod]
+    public void Bug964_RestoreAcrossNegativeSeamUsesTargetDpiForTheEntireRectangle()
+    {
+        DesktopCardWorkArea left = new(new Rectangle(-1920, 0, 1920, 1040));
+        DesktopCardWorkArea right = new(new Rectangle(0, 0, 3840, 2110), 216, 216);
+        foreach (int width in new[] { 308, 382, 672 })
+        {
+            var saved = DesktopCardPlacementPolicy.Capture(new Point(-width, 250), 216);
+            var origin = DesktopCardPlacementPolicy.Restore(saved.Left, saved.Top, 216, [right, left]);
+            Assert.IsNotNull(origin);
+            var restored = DesktopCardPlacementPolicy.WindowAt(origin.Value, 216, width, 200, [right, left]);
+            Assert.AreEqual(new Rectangle(-width, 250, width, 200), restored);
+            Assert.AreEqual(0, restored.Right);
+            var main = DesktopCardPlacementPolicy.WindowAt(new Point(120, 250), 216, width, 200, [right, left]);
+            Assert.AreEqual((int)Math.Round(width * 2.25), main.Width);
+        }
+    }
+
+    [TestMethod]
     public void WindowInsideVirtualDesktopButBetweenDisplaysRecoversToNearestWorkArea()
     {
         var window = new Rectangle(-550, 80, 370, 250);

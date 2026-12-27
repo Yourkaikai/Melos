@@ -82,7 +82,7 @@ public partial class TaskBarMediaControl
         if (CapsuleVolumeWaterLayer is null)
             return;
 
-        bool darkSurface = _capsuleField is { } field ? !field.IsLightSurface : _isDarkAppearance;
+        bool darkSurface = _isDarkAppearance;
         Color? albumAccent = ResolveWaterAlbumSeed();
         var palette = CapsuleWaterPalettePolicy.Resolve(
             albumAccent,
@@ -95,7 +95,7 @@ public partial class TaskBarMediaControl
     private Color? ResolveWaterAlbumSeed()
     {
         var preferences = SettingsManager.Current.FullPanelPresentation;
-        if (preferences.VisualTheme != PlayerVisualTheme.Default && !preferences.GetMaterial().FollowArtwork)
+        if (preferences.HasShaderMaterial && !preferences.GetMaterial().FollowArtwork)
             return GradFlowMaterialSettings.ParseColor(preferences.GetMaterial().Color1);
 
         if (BitmapHelper.UseAlbumArtAsAccentColor && _snapshot.Artwork is not null)

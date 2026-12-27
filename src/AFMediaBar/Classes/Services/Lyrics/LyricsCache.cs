@@ -15,6 +15,20 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
     private LruCache<string, Entry>? _entries;
     private Entry? _activeMiss;
     private TimeSpan _retryDelay = MissRetryDelay;
+    private IReadOnlyList<SongLyricsChoice> _observedChoices = SettingsManager.Current.SongLyricsChoices;
+
+    // The displayed lyrics can come from a temporary choice even when the
+    // original automatic entry remains valid. Waking and eviction are separate.
+    internal bool ConsumeChoiceChange(LyricsRequest? request)
+    {
+        var current = SettingsManager.Current.SongLyricsChoices;
+        var previous = Interlocked.Exchange(ref _observedChoices, current);
+        return request is not null && !ReferenceEquals(previous, current) &&
+            SongLyricsChoice.Changed(SongLyricsChoice.Match(previous, request), SongLyricsChoice.Match(current, request));
+    }
+
+    internal bool ConsumeChoiceChangeFor(MediaSnapshot? track) => ConsumeChoiceChange(
+        track is { IsConnected: true } ? SongLyricsChoice.Request(track) : null);
 
     // Capture preferences at lookup start, not completion. A user can pick another
     // row while an earlier automatic lookup is still in flight.
@@ -40,7 +54,7 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
             replacement = request.DurationSeconds is > 0 and < 86400 ||
                 request.ChoiceDurationSeconds is > 0 and < 86400 || !string.IsNullOrEmpty(request.NetEaseSongId)
                 ? _selected : null;
-            return _original != _selected;
+            return SongLyricsChoice.Changed(_original, _selected);
         }
     }
 

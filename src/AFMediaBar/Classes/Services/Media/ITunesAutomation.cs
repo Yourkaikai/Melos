@@ -42,8 +42,14 @@ internal static class ITunesAutomation
         var processes = Process.GetProcessesByName("iTunes");
         try
         {
-            var process = processes.SingleOrDefault(p => p.SessionId == current.SessionId && !p.HasExited);
-            return process is not null && WithPlayer(process, ApplicationClass, valid, action);
+            var candidates = processes.Where(p => p.SessionId == current.SessionId &&
+                PlayerWindowAccess.CreationTime(p.Id) > 0).Take(2).ToArray();
+            return candidates is [var process] && WithPlayer(process, ApplicationClass, valid, action);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or
+            UnauthorizedAccessException)
+        {
+            return false;
         }
         finally
         {
@@ -58,20 +64,37 @@ internal static class ITunesAutomation
     private static extern bool IsHungAppWindow(nint window);
 
     internal static bool CanActivate(string className, bool enabled, bool hung) =>
-        enabled && !hung && !string.IsNullOrWhiteSpace(className) &&
-        className is not ("#32770" or "Ghost" or "tooltips_class32");
+        enabled && !hung && string.Equals(className, "iTunes", StringComparison.OrdinalIgnoreCase);
 
     private static nint ActiveApplicationWindow(Process process)
     {
-        // WaitForInputIdle stays true while the application saves its library.
-        // Do not try the local class factory once the main window is gone or
-        // disabled by a modal shutdown dialog. ROT reads need no activation.
-        process.Refresh();
-        var window = process.MainWindowHandle;
-        if (process.HasExited || !BackgroundPlayerWindow.Owns(window, process.Id)) return 0;
+        // MainWindowHandle ignores hidden tray windows and may return a modal
+        // dialog during library shutdown. Require one enabled iTunes main HWND.
+        var pid = process.Id;
+        nint main = 0;
+        bool ambiguous = false;
         var name = new StringBuilder(256);
-        return NativeMethods.GetClassName(window, name, name.Capacity) > 0 &&
-            CanActivate(name.ToString(), IsWindowEnabled(window), IsHungAppWindow(window)) ? window : 0;
+        NativeMethods.EnumWindows((window, _) =>
+        {
+            if (!BackgroundPlayerWindow.Owns(window, pid) ||
+                NativeMethods.GetClassName(window, name, name.Capacity) <= 0) return true;
+            var cls = name.ToString();
+            if (cls == "#32770" && NativeMethods.IsWindowVisible(window))
+            {
+                ambiguous = true;
+                return false;
+            }
+            if (!CanActivate(cls, IsWindowEnabled(window), IsHungAppWindow(window))) return true;
+            if (main != 0)
+            {
+                ambiguous = true;
+                return false;
+            }
+            main = window;
+            return true;
+        }, 0);
+        return !ambiguous && main != 0 && BackgroundPlayerWindow.Responsive(main, pid) && IsWindowEnabled(main)
+            ? main : 0;
     }
 
     // A ROT lookup can outlive the request. Never start a fresh activation for a retired poll.
@@ -84,22 +107,25 @@ internal static class ITunesAutomation
 
     internal static bool WithPlayer(Process process, Guid clsid, Func<bool> valid, Func<object, string, bool> action)
     {
-        if (process.HasExited || !valid()) return false;
+        var created = PlayerWindowAccess.CreationTime(process.Id);
+        if (created == 0 || !valid()) return false;
         object? app = null;
         try
         {
-            var instance = $"{process.Id}/{process.StartTime.ToFileTimeUtc()}";
+            var instance = $"{process.Id}/{created}";
             int hr = GetActiveObject(in clsid, IntPtr.Zero, out app);
             if (hr == ObjectUnavailable)
             {
                 // Some editions only expose a class factory. Do not start a player during discovery.
                 // Refuse a replacement dialog even when the original process still owns it.
-                if (!CanUseLocalServer(valid, () => ActiveApplicationWindow(process), () => process.WaitForInputIdle(0)))
+                if (!PlayerWindowAccess.CanControl(process.Id) ||
+                    !CanUseLocalServer(() => valid() && PlayerWindowAccess.CreationTime(process.Id) == created,
+                        () => ActiveApplicationWindow(process), () => process.WaitForInputIdle(0)))
                     return false;
                 hr = CoCreateInstance(in clsid, IntPtr.Zero, LocalServer, in DispatchInterface, out app);
             }
             Marshal.ThrowExceptionForHR(hr);
-            return app is not null && !process.HasExited && valid() && action(app, instance);
+            return app is not null && PlayerWindowAccess.CreationTime(process.Id) == created && valid() && action(app, instance);
         }
         finally { Release(app); }
     }

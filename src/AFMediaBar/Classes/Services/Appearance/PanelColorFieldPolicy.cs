@@ -51,6 +51,7 @@ public static partial class PanelColorFieldPolicy
     {
         /// <summary>次要色彩在封面中的归一化质心位置。 / Normalized focal position of the secondary pigment within the cover.</summary>
         public Point? AccentCenter { get; init; }
+        internal bool ProjectedLight { get; init; }
         /// <summary>反射/暗部色彩在封面中的归一化质心位置。 / Normalized focal position of the reflected or shadow pigment within the cover.</summary>
         public Point? ReflectionCenter { get; init; }
         /// <summary>从封面提取的真实次要高亮色，用于多色素冷暖光晕层次。 / Genuine secondary artwork highlight color for nuanced multi-pigment atmospheric lighting.</summary>
@@ -99,7 +100,7 @@ public static partial class PanelColorFieldPolicy
             return ProjectStandbyStage() with { UsesNeutralSolidInk = true };
         if (artwork is BitmapSource art && ProjectEdition(art, album) is { } edition) return edition;
         if (!TryAnalyzeCover(artwork, true, out var sample))
-            return BuildFromColor(accent, secondary, isLightCover: false, isChromatic: true);
+            return ProjectStandbyStage() with { UsesNeutralSolidInk = true };
         if (sample.PrintInk is null)
         {
             var dominant = OklchColor.FromColor(sample.Dominant);
@@ -1585,4 +1586,23 @@ public static partial class PanelColorFieldPolicy
             (byte)Math.Clamp(Math.Round((g + m) * 255.0), 0, 255),
             (byte)Math.Clamp(Math.Round((b + m) * 255.0), 0, 255));
     }
+
+    internal static ColorFieldPalette ForProjectedLight(ColorFieldPalette field, Color ground)
+    {
+        // PlayerExposure limits the uncovered portion of the shader to 0.46.
+        // This protects text on either side when no sleeve occludes the left.
+        var limit = Color.FromRgb(118, 118, 118);
+        Color Ink(Color ink, double minimum = 3) => AccentColorPolicy.Against(ink, limit, minimum);
+        return field with
+        {
+            ProjectedLight = true, FieldMid = ground,
+            LyricSung = Ink(field.LyricSung, 4.5), LyricPeak = Ink(field.LyricPeak, 4.5),
+            LyricUnsung = Ink(field.LyricUnsung), LyricContext = Ink(field.LyricContext),
+            DockInk = Ink(field.DockInk), DockInkStrong = Ink(field.DockInkStrong),
+            HeartActive = Ink(field.HeartActive)
+        };
+    }
+
+    internal static ColorFieldPalette EnsureActiveHeart(ColorFieldPalette field) =>
+        field.ProjectedLight ? field : field with { HeartActive = AccentColorPolicy.Against(field.HeartActive, field.FieldMid) };
 }

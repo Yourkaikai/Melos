@@ -24,6 +24,16 @@ internal readonly record struct TaskbarRestMetrics(double ArtworkWidth, double S
         ? Math.Max(0, Math.Round((barHeight - ResolveTaskbarDiscSize(barHeight)) / 2) + TaskbarLeadingExtraInset)
         : TaskbarTrailingMargin;
 
+    // Measure the *target* footprint even before switching surface. Otherwise the
+    // 125% corner can reject a slot that the thinner normal surface just accepted.
+    internal static double CornerMinimum(double minimum, double artworkFootprint, double availableHeightDip)
+    {
+        if (artworkFootprint <= 0) return minimum;
+        var height = Math.Clamp(availableHeightDip, TaskbarHorizontalLayout.HeightDip * .70,
+            TaskbarHorizontalLayout.HeightDip * 1.25);
+        return minimum - artworkFootprint + HorizontalLeadingInset(height, true) + ResolveTaskbarDiscSize(height);
+    }
+
     internal double WidthOf(TaskbarRestComponent component) => component switch
     {
         TaskbarRestComponent.Artwork => Math.Max(0, ArtworkWidth),

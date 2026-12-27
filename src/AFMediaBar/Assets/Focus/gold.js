@@ -40,7 +40,8 @@ window.focusGold = (() => {
     [.374, .647, .076, .113,  .26,  .6, '#ac764330'],
     [.487, .501, .182, .237,  .03, 2.1, '#ac7b6333'],
   ];
-  let sky, inks = new WeakMap();
+  let sky;
+  const inks = new Map();
 
   // The album renderer already interpolates colours, including interrupted
   // fades. Use its accent at different exposures for the same grain at depth,
@@ -144,6 +145,7 @@ window.focusGold = (() => {
       ctx.globalCompositeOperation = 'destination-out';
       ctx.drawImage(dusk, 0, 0, w, h);
     }
+    dusk.width = dusk.height = 0;
     // The two arms are denser than the travelling foreground. Their fine
     // grains stay below one pixel in the distance and resolve as we pass.
     const current = Array.from({ length: low ? 590 : 2100 }, (_, i) => ({
@@ -353,8 +355,10 @@ window.focusGold = (() => {
     const scale = Math.min((low ? 920 : 1760) / Math.max(w, h), (ctx.canvas?.width || w) / w);
     const pw = Math.max(1, Math.round(w * scale)), ph = Math.max(1, Math.round(h * scale));
     // Reuse the same grains through small changes during a window drag.
-    if (!sky || Math.abs(pw - sky.w) > sky.w * .1 || Math.abs(ph - sky.h) > sky.h * .1 || sky.low !== low)
+    if (!sky || Math.abs(pw - sky.w) > sky.w * .1 || Math.abs(ph - sky.h) > sky.h * .1 || sky.low !== low) {
+      releaseSky();
       sky = buildSky(pw, ph, low);
+    }
     const t = frame.reduced ? 0 : frame.t;
     const light = window.focusAlbum?.material(frame.reduced);
     lightSky(light);
@@ -444,6 +448,7 @@ window.focusGold = (() => {
       ? smooth(1 - (duration - age) / .56) : 0;
     let ink = inks.get(plan);
     if (!ink || ink.low !== low) {
+      if (ink) release(plan, freeGlyph);
       ink = { low, glyphs: [] };
       inks.set(plan, ink);
     }
@@ -542,10 +547,21 @@ window.focusGold = (() => {
     inks.delete(plan);
   }
 
+  function releaseSky() {
+    if (!sky) return;
+    for (const layer of [sky.clouds, sky.ember, sky.front, sky.back, sky.tint])
+      if (layer) layer.width = layer.height = 0;
+    sky = null;
+  }
+
+  function freeGlyph(glyph) {
+    for (const layer of [glyph.paper, glyph.plate]) if (layer?.getContext) layer.width = layer.height = 0;
+  }
+
   function deactivate() {
     window.focusGoldMorph?.clear();
-    sky = null;
-    inks = new WeakMap();
+    releaseSky();
+    for (const plan of inks.keys()) release(plan, freeGlyph);
   }
 
   return { drawBackground, drawInk, leafTexture, deactivate, release,

@@ -144,14 +144,20 @@ public partial class PanelLyricTimingControl : UserControl
         RefreshTarget();
     }
 
+    internal static bool TryParseSeconds(string text, CultureInfo culture, out decimal seconds)
+    {
+        const NumberStyles style = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+        string cleaned = text.Trim().Replace(culture.NumberFormat.NegativeSign, "-")
+            .Replace("\u061c", "").Replace("\u200e", "").Replace("\u200f", "")
+            .Replace('−', '-').Replace(culture.NumberFormat.NumberDecimalSeparator, ".");
+        return decimal.TryParse(cleaned, style, CultureInfo.InvariantCulture, out seconds);
+    }
+
     private void ApplyInput()
     {
         if (GetActiveTarget() is not { } target) return;
 
-        const NumberStyles numberStyles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
-        var input = LyricTimingInput.Text.Trim().Replace('−', '-');
-        if ((!decimal.TryParse(input, numberStyles, CultureInfo.CurrentCulture, out decimal seconds) &&
-             !decimal.TryParse(input, numberStyles, CultureInfo.InvariantCulture, out seconds)) ||
+        if (!TryParseSeconds(LyricTimingInput.Text, CultureInfo.CurrentCulture, out decimal seconds) ||
             seconds < LyricTimingAdjustment.MinimumTenths / 10m || seconds > LyricTimingAdjustment.MaximumTenths / 10m ||
             decimal.Truncate(seconds * 10m) != seconds * 10m)
         {
@@ -271,7 +277,7 @@ public partial class PanelLyricTimingControl : UserControl
     private static string ResolvePlayerDisplayName(PanelLyricTimingTarget target)
     {
         if (!string.IsNullOrWhiteSpace(target.SourceName))
-            return target.SourceName.Trim();
+            return MediaSourceNameFormatter.Localize(target.SourceId, target.SourceName.Trim());
         if (!string.IsNullOrWhiteSpace(target.SourceId))
             return MediaSourceNameFormatter.GetDisplayName(target.SourceId, string.Empty);
         return string.Empty;

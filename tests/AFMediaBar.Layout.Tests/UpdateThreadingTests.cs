@@ -105,7 +105,6 @@ public sealed class UpdateThreadingTests
         }
 
         var previousUpdate = SettingsManager.Current.Update;
-        var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         SettingsManager.SettingsChanged += OnSettingsChanged;
         UpdateService? service = null;
         var storeDirectory = Path.Combine(Path.GetTempPath(), "AFMediaBarTests", Guid.NewGuid().ToString("N"));
@@ -114,13 +113,9 @@ public sealed class UpdateThreadingTests
         {
             // 清单读取指向一个不存在的本地文件：不需要网络就能走到"写设置"那一步。
             // The manifest read points at a missing local file, so the settings write is reached without any network.
-            Environment.SetEnvironmentVariable(
-                UpdateManifestClient.ManifestUrlOverrideVariable,
-                Path.Combine(storeDirectory, "no-such-manifest.json"));
-
             var store = new UpdatePackageStore(storeDirectory);
             service = new UpdateService(
-                new UpdateManifestClient(),
+                new UpdateManifestClient(() => Path.Combine(storeDirectory, "no-such-manifest.json")),
                 new UpdatePackageDownloader(store),
                 store,
                 new InstalledApplicationProbe(),
@@ -158,7 +153,6 @@ public sealed class UpdateThreadingTests
             service?.Dispose();
             SettingsManager.SettingsChanged -= OnSettingsChanged;
             SettingsManager.Current.Update = previousUpdate;
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousOverride);
         }
     }
 

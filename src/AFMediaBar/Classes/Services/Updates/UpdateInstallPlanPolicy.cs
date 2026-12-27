@@ -60,17 +60,24 @@ public static class UpdateInstallPlanPolicy
         return false;
     }
 
-    internal static string BuildArguments(InstalledApplicationInfo installation, string logPath, int processId, bool automatic)
+    internal static string BuildArguments(InstalledApplicationInfo installation, string logPath, int processId, bool automatic, bool chooseDirectory = false)
     {
         var common = $"/WAITFORPID={processId} /LOG=\"{logPath}\"";
         if (!installation.IsInstalled)
             return common; // The portable user explicitly opens the normal interactive wizard.
 
+        var language = InterfaceLanguagePolicy.Resolve(AFMediaBar.Classes.Settings.SettingsManager.Current.InterfaceLanguage,
+            System.Globalization.CultureInfo.CurrentUICulture);
+        common += language == LocalizationLanguage.English ? " /LANG=english" : " /LANG=chinesesimplified";
         var scope = installation.IsMachineWide ? "/ALLUSERS" : "/CURRENTUSER";
         var directory = Path.TrimEndingDirectorySeparator(installation.InstallLocation!);
         // Quote a root directory correctly too (e.g. /DIR="D:\\").
         if (directory.EndsWith(Path.DirectorySeparatorChar))
             directory += Path.DirectorySeparatorChar;
+        // A user choosing another drive needs the directory page, not a silent install.
+        // The interactive wizard already offers to launch Melos on its last page.
+        if (chooseDirectory && !automatic)
+            return $"/NORESTART {scope} /DIR=\"{directory}\" {common}";
         // Explicit requests allow Setup to close applications using this file and to show Retry/Cancel on failure.
         // Startup handoffs leave other processes alone, including ones started after the application checked.
         var closeApplications = automatic ? "/SUPPRESSMSGBOXES /NOCLOSEAPPLICATIONS" : "/CLOSEAPPLICATIONS";

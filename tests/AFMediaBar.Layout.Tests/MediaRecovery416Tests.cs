@@ -185,7 +185,7 @@ public sealed class MediaRecovery416Tests
     public void Bug868_OutputDeviceCommandsStaySerializedUntilWriteCompletes()
     {
         var code = Code("Classes/Services/Audio/AudioInteractionService.cs");
-        StringAssert.Contains(code, "await OutputSwitch.WaitAsync()");
+        StringAssert.Contains(code, "await OutputSwitch.WaitAsync(TimeSpan.FromSeconds(4), cancellation)");
         StringAssert.Contains(code, "return await SwitchSerializedAsync");
         StringAssert.Contains(code, "finally { OutputSwitch.Release(); }");
         StringAssert.Contains(code, "await owner.InvokeAsync(stillCurrent)");
@@ -290,7 +290,7 @@ public sealed class MediaRecovery416Tests
         Assert.IsTrue(QQMusicFavoriteService.SupportsNetEaseCloud(ne));
         Assert.IsFalse(NetEaseTransport.IsSource(ne));
         Assert.IsFalse(QQMusicFavoriteResolveKey.SupportsCloud("Chrome"));
-        foreach (string browser in new[] { "brave", "opera", "vivaldi", "ego" })
+        foreach (string browser in new[] { "brave", "opera", "vivaldi", "egolite", "360chromeX" })
             CollectionAssert.AreEqual(new[] { browser }, YouTubeMusicFavorite.BrowserProcesses(browser + "._crx_cinhimbnkkaeohfgghhklpknlkffjgod"));
     }
 
@@ -327,7 +327,7 @@ public sealed class MediaRecovery416Tests
     {
         using var catalog = new MediaSessionCatalog();
         catalog.Dispose();
-        using var modeGate = new SemaphoreSlim(1, 1);
+        var modeGate = new PlayerOperationGate();
         var service = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         void Set(string name, object value) => typeof(MediaSessionService).GetField(name, flags)!.SetValue(service, value);

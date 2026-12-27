@@ -52,6 +52,15 @@ public sealed class PanelSeekConfirmation
         _pending = null;
     }
 
+    internal bool AcceptVerified(long version, MediaSnapshot readback)
+    {
+        if (_pending is not { } pending || pending.Version != version ||
+            pending.Request?.IsCurrent == false || !SameTrack(pending.Snapshot, readback) ||
+            readback.TimelineUpdatedAt < pending.RequestedAt) return false;
+        Cancel();
+        return true;
+    }
+
     public bool Fail(long version)
     {
         if (_pending?.Version != version)
@@ -75,7 +84,7 @@ public sealed class PanelSeekConfirmation
         if (pending.Request?.IsCurrent == false || !snapshot.CanSeek || !SameTrack(pending.Snapshot, snapshot))
             return mutate ? Finish(actual, PanelSeekOutcome.ContextChanged) : new(actual, false, PanelSeekOutcome.ContextChanged);
 
-        if (now - pending.RequestedAt >= ConfirmationTimeout)
+        if (now < pending.RequestedAt || now < pending.ProjectedAt || now - pending.RequestedAt >= ConfirmationTimeout)
             return mutate ? Finish(actual, PanelSeekOutcome.TimedOut) : new(actual, false, PanelSeekOutcome.TimedOut);
 
         // Advance only while playing. Re-anchor on each read so pausing while confirmation is in flight does

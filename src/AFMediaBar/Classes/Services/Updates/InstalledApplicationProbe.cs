@@ -70,7 +70,7 @@ public class InstalledApplicationProbe
 
     internal static InstalledApplicationInfo SelectRunningInstallation(
         string? processPath, params InstalledApplicationInfo[] records) =>
-        records.FirstOrDefault(record => MatchesRunningProcess(record, processPath)) ?? InstalledApplicationInfo.NotInstalled;
+        records.OrderByDescending(r => r.IsMachineWide).FirstOrDefault(record => MatchesRunningProcess(record, processPath)) ?? InstalledApplicationInfo.NotInstalled;
 
     /// <summary>
     /// 当前进程是否来自安装记录里的目录。
@@ -117,7 +117,8 @@ public class InstalledApplicationProbe
                     catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
                     {
                         // An exited or inaccessible process does not establish that it uses this executable.
-                        ServiceFailureLog.Report("InstalledApplicationProbe", exception);
+                        if (exception is Win32Exception { NativeErrorCode: 5 }) found = true;
+                    ServiceFailureLog.Report("InstalledApplicationProbe", exception);
                     }
                 }
             }

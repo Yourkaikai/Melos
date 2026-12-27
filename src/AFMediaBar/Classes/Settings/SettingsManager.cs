@@ -97,6 +97,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private int _lyricsUnsungOpacityPercent = LyricsUnsungOpacity.DefaultPercent;
     private bool _lyricsInfoLineFilterEnabled = true;
     private LyricsMatchStrictness _lyricsMatchStrictness = LyricsMatchStrictness.Balanced;
+    private string? _lyricsFolder;
     private LyricsSourceSettings _lyricsSource = LyricsSourceSettings.Default;
     private ImmutableList<SongLyricsChoice> _songLyricsChoices = [];
     private ImmutableDictionary<string, int> _lyricTimingOffsets = ImmutableDictionary<string, int>.Empty;
@@ -116,7 +117,20 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _useSoftwareRendering;
     private bool _useIndependentTaskbar;
 
-    public AppearanceSettings Appearance { get => _appearance; set => Set(ref _appearance, value.Normalize()); }
+    public AppearanceSettings Appearance
+    {
+        get => _appearance;
+        set
+        {
+            var next = value.Normalize();
+            // Keep an already accepted selection if the family was uninstalled while
+            // Melos was running. ActivePlayerFont still filters it out of WPF and CSS.
+            if (next.CustomPlayerFont.Length == 0 && !string.IsNullOrEmpty(_appearance.CustomPlayerFont) &&
+                value.CustomPlayerFont == _appearance.CustomPlayerFont)
+                next = next with { CustomPlayerFont = value.CustomPlayerFont };
+            Set(ref _appearance, next);
+        }
+    }
     public TrayWheelBehavior TrayWheelBehavior { get => _trayWheelBehavior; set => Set(ref _trayWheelBehavior, value); }
     public bool LyricsEnabled { get => _lyricsEnabled; set => Set(ref _lyricsEnabled, value); }
     public bool TwoLineLyricsEnabled { get => _twoLineLyricsEnabled; set => Set(ref _twoLineLyricsEnabled, value); }
@@ -240,6 +254,9 @@ public sealed class AppSettings : INotifyPropertyChanged
     public LyricsMatchStrictness LyricsMatchStrictness { get => _lyricsMatchStrictness; set => Set(ref _lyricsMatchStrictness, value); }
 
     /// <summary>启用的歌词来源与它们的优先级顺序。/ The enabled lyric sources and their priority order.</summary>
+    internal void RefreshLyricsFolder() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LyricsFolder)));
+    public string? LyricsFolder { get => _lyricsFolder; set => Set(ref _lyricsFolder, string.IsNullOrWhiteSpace(value) ? null : value.Trim()); }
+
     public LyricsSourceSettings LyricsSource { get => _lyricsSource; set => Set(ref _lyricsSource, value.Normalize()); }
 
     /// <summary>按最近选择排序的单曲歌词。 / Per-recording selections, most recent first.</summary>
@@ -252,7 +269,9 @@ public sealed class AppSettings : INotifyPropertyChanged
             if (ReferenceEquals(value, _songLyricsChoices)) return;
             var next = (value ?? []).Where(x => x is { Valid: true }).DistinctBy(x => x.Track)
                 .Take(SongLyricsChoice.Capacity).ToImmutableList();
-            if (!_songLyricsChoices.SequenceEqual(next)) Set(ref _songLyricsChoices, next);
+            if (_songLyricsChoices.Count != next.Count ||
+                next.Where((choice, index) => SongLyricsChoice.Changed(_songLyricsChoices[index], choice)).Any())
+                Set(ref _songLyricsChoices, next);
         }
     }
 
@@ -383,7 +402,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     {
         var defaults = new AppSettings();
         var result = Clone();
-        result.Appearance = result.Appearance.Normalize();
+        result.Appearance = result.Appearance;
         if (!Enum.IsDefined(result.TrayWheelBehavior)) result.TrayWheelBehavior = defaults.TrayWheelBehavior;
         result.LyricsSecondaryLine = result.LyricsSecondaryLine.Normalize();
         if (!Enum.IsDefined(result.LyricsLanguageMode)) result.LyricsLanguageMode = defaults.LyricsLanguageMode;
@@ -437,9 +456,16 @@ public sealed class AppSettings : INotifyPropertyChanged
         return result;
     }
 
+    internal void RestoreSavedFont(string? font)
+    {
+        if (_appearance.CustomPlayerFont.Length == 0 && font is { Length: > 0 and <= 128 } &&
+            !string.IsNullOrWhiteSpace(font) && font.All(c => char.IsLetterOrDigit(c) || " ._-()".Contains(c)))
+            _appearance = _appearance with { CustomPlayerFont = font };
+    }
+
     public AppSettings Clone() => new()
     {
-        Appearance = Appearance,
+        _appearance = _appearance,
         TrayWheelBehavior = TrayWheelBehavior,
         LyricsEnabled = LyricsEnabled,
         TwoLineLyricsEnabled = TwoLineLyricsEnabled,
@@ -478,6 +504,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         LyricsUnsungOpacityPercent = LyricsUnsungOpacityPercent,
         LyricsInfoLineFilterEnabled = LyricsInfoLineFilterEnabled,
         LyricsMatchStrictness = LyricsMatchStrictness,
+        LyricsFolder = LyricsFolder,
         LyricsSource = LyricsSource,
         _songLyricsChoices = _songLyricsChoices,
         _lyricTimingOffsets = _lyricTimingOffsets,
@@ -745,6 +772,7 @@ public static class SettingsManager
         next.TaskbarTargetMonitorDeviceIds = defaults.TaskbarTargetMonitorDeviceIds;
         next.TaskbarTargetMonitorDeviceId = defaults.TaskbarTargetMonitorDeviceId;
         next.TaskbarDock = defaults.TaskbarDock;
+        next.MonitorDocks = defaults.MonitorDocks;
         next.TaskbarBarBackgroundBlur = defaults.TaskbarBarBackgroundBlur;
         next.WindowMode = defaults.WindowMode; next.LayoutOrientationMode = defaults.LayoutOrientationMode; next.LayoutLengthScalePercent = defaults.LayoutLengthScalePercent;
         next.LayoutThicknessScalePercent = defaults.LayoutThicknessScalePercent; next.DynamicIslandBackgroundMode = defaults.DynamicIslandBackgroundMode;
@@ -781,6 +809,7 @@ public static class SettingsManager
             case nameof(AppSettings.LyricsInfoLineFilterEnabled):
             case nameof(AppSettings.LyricsMatchStrictness):
             case nameof(AppSettings.SongLyricsChoices):
+            case nameof(AppSettings.LyricsFolder):
             case nameof(AppSettings.LyricsSource): LyricsSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.LyricsTextAlignment): LyricsSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.TaskbarExperience): TaskbarExperienceSettingsChanged?.Invoke(null, EventArgs.Empty); break;

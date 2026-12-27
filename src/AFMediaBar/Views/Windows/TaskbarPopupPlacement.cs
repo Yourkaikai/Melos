@@ -22,6 +22,17 @@ internal static class TaskbarPopupPlacement
         if (anchor.Bottom <= work.Top + 4)
             return TaskbarEdge.Top;
 
+        if (anchor.Top >= work.Bottom - 4) return TaskbarEdge.Bottom;
+        // With auto-hide the work area includes the tray icon itself.
+        if (anchor.Width > 0 && anchor.Height > 0 && anchor.Width <= anchor.Height * 1.5)
+        {
+            double dx = Math.Min(anchor.Left - work.Left, work.Right - anchor.Right);
+            double dy = Math.Min(anchor.Top - work.Top, work.Bottom - anchor.Bottom);
+            if (Math.Min(dx, dy) <= Math.Max(16, anchor.Height))
+                return dx < dy ? (anchor.Left - work.Left < work.Right - anchor.Right ? TaskbarEdge.Left : TaskbarEdge.Right)
+                               : (anchor.Top - work.Top < work.Bottom - anchor.Bottom ? TaskbarEdge.Top : TaskbarEdge.Bottom);
+        }
+
         if (anchor.Height > anchor.Width)
         {
             if (anchor.Left <= work.Left + 16)
@@ -138,22 +149,26 @@ internal static class TaskbarPopupPlacement
             origin = new Point(work.Left + Math.Max(0, (work.Width - size.Width) / 2),
                                work.Top + Math.Max(0, (work.Height - size.Height) / 2));
         }
-        NativeMethods.SetWindowPos(handle, -1, (int)Math.Round(origin.X), (int)Math.Round(origin.Y), 0, 0,
-            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+        if (size.Width <= 0 || size.Height <= 0) return;
+        NativeMethods.SetWindowPos(handle, -1, (int)Math.Round(origin.X), (int)Math.Round(origin.Y),
+            (int)size.Width, (int)size.Height, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
         if (window.IsVisible && System.Windows.Media.VisualTreeHelper.GetDpi(window).DpiScaleX != before.DpiScaleX)
         {
             window.UpdateLayout();
             var actual = System.Windows.Media.VisualTreeHelper.GetDpi(window);
-            if (bounds is { } current && actual.DpiScaleX == sx && actual.DpiScaleY == sy)
+            if (actual.DpiScaleX != sx || actual.DpiScaleY != sy) return;
+            size = new Size(Math.Ceiling(window.ActualWidth * sx), Math.Ceiling(window.ActualHeight * sy));
+            if (bounds is { } current)
             {
                 var anchor = current.ToRect();
                 var resolved = ResolveAnchorEdge(work, anchor, edge);
                 var gap = Math.Round(8 * (resolved is TaskbarEdge.Left or TaskbarEdge.Right ? sx : sy));
-                origin = CalculateOrigin(work, anchor, new Size(Math.Ceiling(window.ActualWidth * sx),
-                    Math.Ceiling(window.ActualHeight * sy)), gap, alignRight, resolved);
-                NativeMethods.SetWindowPos(handle, 0, (int)Math.Round(origin.X), (int)Math.Round(origin.Y), 0, 0,
-                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
+                origin = CalculateOrigin(work, anchor, size, gap, alignRight, resolved);
             }
+            else origin = new Point(work.Left + Math.Max(0, (work.Width - size.Width) / 2),
+                                    work.Top + Math.Max(0, (work.Height - size.Height) / 2));
+            NativeMethods.SetWindowPos(handle, 0, (int)Math.Round(origin.X), (int)Math.Round(origin.Y),
+                (int)size.Width, (int)size.Height, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
         }
     }
 }

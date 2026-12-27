@@ -15,22 +15,26 @@ internal readonly record struct RecordingAlbum(string? Name, string? Rating)
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Decoration = new(
         @"(?:\s+[-–—]\s+(?:Single|EP)|[\[(【]\s*(?<rating>Explicit|Clean)\s*[\])】])$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     internal static RecordingAlbum From(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return default;
-        var album = text.Trim().Normalize(NormalizationForm.FormKC);
+        var album = TrackText.Clean(text).Normalize(NormalizationForm.FormKC);
         if (LocalTag.IsMatch(album)) return default;
-        var suffix = Decoration.Match(album);
-        if (suffix.Success) album = album[..suffix.Index].Trim();
+        string? rating = null;
+        while (Decoration.Match(album) is { Success: true } suffix)
+        {
+            if (suffix.Groups["rating"].Success) rating ??= suffix.Groups["rating"].Value.ToUpperInvariant();
+            album = album[..suffix.Index].Trim();
+        }
         if (album is ['《', .., '》']) album = album[1..^1];
         var name = Regex.Replace(album, @"\s+", "").ToUpperInvariant();
         if (name is "" or "?" or "UNKNOWNALBUM" or "未知专辑" or "未知專輯" or
             "QQ音乐" or "QQMUSIC" or "网易云音乐" or "酷狗音乐" or "酷我音乐" or
             "APPLEMUSIC" or "YOUTUBEMUSIC" or "SPOTIFY")
             return default;
-        return new(name, suffix.Groups["rating"].Success ? suffix.Groups["rating"].Value.ToUpperInvariant() : null);
+        return new(name, rating);
     }
 
     internal static bool Conflicts(string? previous, string? current)

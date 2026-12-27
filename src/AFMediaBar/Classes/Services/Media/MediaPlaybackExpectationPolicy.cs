@@ -59,6 +59,12 @@ internal readonly record struct PlaybackIdentity(
     string Source, string Title, string Artist, bool Connected, int? QQRecordingVersion, string? NetEaseRecordingId,
     string? ITunesRecordingId)
 {
+    internal static bool Matches(MediaSnapshot left, MediaSnapshot right) =>
+        From(left) == From(right) &&
+        !(left.Duration > 0 && right.Duration > 0 && Math.Abs(left.Duration - right.Duration) > 2) &&
+        !RecordingAlbum.Conflicts(left.LyricsAlbum, right.LyricsAlbum) &&
+        (!MediaRepeatAvailability.IsQQMusic(left.SourceId) || !RecordingAlbum.Conflicts(left.QQAlbumTitle, right.QQAlbumTitle));
+
     internal static PlaybackIdentity From(MediaSnapshot snapshot) => new(
         snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.IsConnected,
         string.Equals(snapshot.SourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase)
@@ -79,7 +85,8 @@ internal sealed class MediaPlaybackExpectation
     public void Clear() => _target = null;
 
     public bool HasExpired(DateTimeOffset now) =>
-        _target is { } target && now - target.TimelineUpdatedAt >= ConfirmationTimeout;
+        _target is { } target && (now - target.TimelineUpdatedAt >= ConfirmationTimeout ||
+            target.TimelineUpdatedAt - now > TimeSpan.FromSeconds(2));
 
     // A report without a timeline has no timestamp to compare, so its playback state can still confirm.
     public bool CanConfirm(DateTimeOffset timelineUpdatedAt) =>
@@ -102,7 +109,7 @@ internal sealed class MediaPlaybackExpectation
         if (_target is not { } target)
             return reported;
 
-        if (!reported.IsConnected || PlaybackIdentity.From(target) != PlaybackIdentity.From(reported) ||
+        if (!reported.IsConnected || !PlaybackIdentity.Matches(target, reported) ||
             HasExpired(now) ||
             (canConfirm && reported.IsPlaying == target.IsPlaying) || HasSeeked(target, reported))
         {
@@ -117,7 +124,7 @@ internal sealed class MediaPlaybackExpectation
     public MediaSnapshot Present(MediaSnapshot reported)
     {
         if (_target is not { } target || NativeMediaTransport.IsAppleMusic(target.SourceId) ||
-            PlaybackIdentity.From(target) != PlaybackIdentity.From(reported))
+            !PlaybackIdentity.Matches(target, reported))
             return reported;
 
         // A command during a track handover can predate its first usable timeline.

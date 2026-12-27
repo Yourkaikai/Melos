@@ -14,6 +14,86 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass, DoNotParallelize]
 public sealed class SodaMusicContentionTests
 {
+    [TestMethod]
+    public async Task Bug937_NativeCommandCannotOverlapTheStandaloneFooterOrSendAfterReselection()
+    {
+        var gate = SodaClientControls.SharedAccess;
+        Assert.IsTrue(await gate.WaitAsync(0));
+        var selected = true;
+        int calls = 0;
+        Task<bool> request;
+        try
+        {
+            request = SodaClientControls.SendSystemAsync(_ =>
+            {
+                Interlocked.Increment(ref calls);
+                return Task.FromResult(true);
+            }, () => Volatile.Read(ref selected));
+            Assert.IsFalse(request.IsCompleted);
+            Volatile.Write(ref selected, false);
+        }
+        finally { gate.Release(); }
+        Assert.IsFalse(await request);
+        Assert.AreEqual(0, calls);
+        Assert.IsTrue(await SodaClientControls.SendSystemAsync(_ => Task.FromResult(true), () => true));
+    }
+
+    [TestMethod]
+    public async Task Bug937_WinRtTimeoutDoesNotReleaseTheNativeWritersSlotOrBlockOtherPlayers()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queue = new PanelAudioCommandQueue();
+        var gate = SodaClientControls.SharedAccess;
+        var first = queue.RunAsync(() => SodaClientControls.SendSystemAsync(_ =>
+        {
+            entered.TrySetResult();
+            return finish.Task;
+        }, () => true, TimeSpan.FromSeconds(1)), () => true, CancellationToken.None);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var other = queue.RunAsync(() => Task.FromResult(true), () => true, CancellationToken.None);
+            Assert.IsTrue(await other.WaitAsync(TimeSpan.FromSeconds(4)));
+            Assert.IsFalse(await first);
+            Assert.AreEqual(0, gate.CurrentCount, "The actual WinRT write has not returned yet.");
+        }
+        finally { finish.TrySetResult(true); }
+        Assert.IsTrue(await gate.WaitAsync(TimeSpan.FromSeconds(2)));
+        gate.Release();
+    }
+
+    [STATestMethod]
+    public void Bug937_NativeWorkLeavesTheDispatcherButReturnsToItForPublication() =>
+        RunWithDispatcher(async () =>
+        {
+            var ui = Dispatcher.CurrentDispatcher;
+            bool result = await SodaClientControls.SendSystemAsync(
+                _ => Task.FromResult(!ui.CheckAccess()), () => true);
+            Assert.IsTrue(result);
+            Assert.IsTrue(ui.CheckAccess());
+        });
+
+    [STATestMethod]
+    public void Bug937_ResumeWaitsForTheClientToSettleBeforeScanningTheFooter() =>
+        RunWithDispatcher(async () =>
+        {
+            var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var paused = new SodaClientReading("A", "Artist", 20, 200, false);
+            using var provider = new SodaMusicMediaProvider(_ =>
+            {
+                firstRead.TrySetResult();
+                return paused with { Position = 21, IsPlaying = true };
+            }, (_, _, _, current) => current());
+            provider.Observe(paused, DateTimeOffset.UtcNow.AddMinutes(-30));
+            provider.Start();
+            Assert.IsTrue(await provider.TryExecuteCommandAsync(MediaTransportCommand.Play));
+            provider.ForceRefreshNow();
+            await Task.Delay(250);
+            Assert.IsFalse(firstRead.Task.IsCompleted, "An immediate forced refresh must not enter a waking player.");
+            await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        });
+
     private static SodaMusicMediaProvider Playing()
     {
         var provider = new SodaMusicMediaProvider(_ => null, (_, _, _, _) =>
@@ -164,9 +244,11 @@ public sealed class SodaMusicContentionTests
             var titles = new List<string>();
             using var release = new ManualResetEventSlim();
             int reads = 0;
+            var elapsed = new Stopwatch();
             using var provider = new SodaMusicMediaProvider(token =>
             {
                 if (Interlocked.Increment(ref reads) != 1) return new("C", "Artist", 2, 160, true);
+                elapsed.Start();
                 entered.TrySetResult(token);
                 release.Wait(TimeSpan.FromSeconds(5));
                 return new("A", "Artist", 11, 120, true);
@@ -202,6 +284,8 @@ public sealed class SodaMusicContentionTests
             }
             finally { release.Set(); }
             await recovered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            if (mode == "timeout")
+                Assert.IsTrue(elapsed.ElapsedMilliseconds >= 3300, "A late MSAA return must not trigger a second immediate scan.");
             CollectionAssert.AreEqual(mode == "steady" ? new[] { "A", "C" } : new[] { "C" }, titles);
         });
 
@@ -422,4 +506,14 @@ public sealed class SodaMusicContentionTests
             }
             finally { continueClient.Set(); timer.Stop(); }
         });
+
+    [TestMethod]
+    public async Task Bug980_NativeCommandLeavesAnIntervalBeforePassiveRendererProbes()
+    {
+        Assert.IsTrue(await SodaClientControls.SendSystemAsync(_ => Task.FromResult(true), () => true));
+        Assert.IsTrue(SodaClientControls.PassiveReadDelay() is > 0 and <= 500);
+        Assert.AreEqual(1, SodaClientControls.SharedAccess.CurrentCount);
+        await Task.Delay(520);
+        Assert.AreEqual(0, SodaClientControls.PassiveReadDelay());
+    }
 }

@@ -12,7 +12,7 @@
 .\installer\build-installer.ps1 -PublishDir artifacts\publish-V1.1.1 -OutputDir artifacts\V1.1.1
 ```
 
-构建需要 .NET 10 SDK 和 Inno Setup 6.3 或更高版本。可用 `-IsccPath` 指定 `ISCC.exe`。CI 可用 `-EnsureIscc` 在缺少编译器时通过 Chocolatey 安装。简体中文向导文件随源码分发。
+构建需要 .NET 10 SDK 和 Inno Setup 6.3 或更高版本。可用 `-IsccPath` 指定 `ISCC.exe`。CI 可用 `-EnsureIscc` 在缺少编译器时通过 winget 安装。简体中文向导文件随源码分发。
 
 复用现有发布目录时使用 `-SkipPublish`。使用 `-NoRestore` 前需用同一 RID 还原依赖。脚本核对 `AFMediaBar.exe` 及安装器的数字文件版本和产品版本，并检查 `Assets\Focus` 和许可文件。`-Version` 可选，用来断言项目的数字版本。
 
@@ -20,6 +20,13 @@
 - 便携包为 `Melos-V1.1.1-win-x64.zip`。将发布目录的顶层条目压入 ZIP，保留 `AFMediaBar.exe`、`Assets`、`COPYING`、`LICENSE`、`THIRD-PARTY-NOTICES-GradFlow.txt` 和 `Licenses`。解压后运行 `AFMediaBar.exe`。
 - 源码包为 `Melos-V1.1.1-source.zip`。从仓库根目录运行 `.\installer\build-source.ps1 -OutputFile artifacts\V1.1.1\Melos-V1.1.1-source.zip`。
 - Release 工作流使用与项目一致的版本标签，在 Melos 仓库中生成以上产物及 `SHA256SUMS.txt`。
+
+### 更新时换盘
+
+安装版默认在原目录更新。从 V2.0.23 开始，新版本下载完成后，可以在更新卡片或「设置 → 关于与更新」点「更改安装位置」。向导会预选当前目录，并保留原来的安装范围。选好新目录后，按提示打开 Windows 应用列表，卸载原版 Melos，再回到向导点「下一步」。如果不想换盘，返回原目录即可继续更新。
+
+从更旧的版本换盘，请手动运行新安装包，选择与原来相同的安装范围。程序文件和个人设置分开保存，换盘不会移动用户目录中的设置与缓存。便携版解压到所需目录即可。
+
 
 ## 安装行为
 
@@ -55,7 +62,7 @@ Release 工作流处理新构建和已有的公开稳定 Release。它从 GitHub
 
 Release 工作流默认使用 `GITHUB_TOKEN`。若仓库的分支部署没有接受 Pages 构建请求，可在仓库配置 `MELOS_PUBLISH_TOKEN`，使用仅授权给 Melos 的细粒度令牌，赋予 Contents 和 Pages 的写权限，然后重跑工作流。已登录的维护者也可以在本机重跑带 `-Publish` 的命令完成 Pages 发布。
 
-使用 `AFMEDIABAR_UPDATE_MANIFEST_URL` 可向客户端提供本地清单路径、HTTPS 地址或本机回环 HTTP 地址以供验收。使用最终地址，清单请求不跟随重定向，清单大小上限为 256 KiB。Melos 的待装记录存放在 `%LOCALAPPDATA%\AFMediaBar\updates\melos`。
+客户端仅使用项目内置更新清单，不读取环境变量覆盖。自动化验收通过测试程序集显式注入本地固定磁盘清单、HTTPS 地址或本机回环 HTTP 地址。使用最终地址，清单请求不跟随重定向，清单大小上限为 256 KiB。Melos 的待装记录存放在 `%LOCALAPPDATA%\AFMediaBar\updates\melos`。
 
 在已安装版中点击“立即重启并安装”会使用现有安装范围与目录。以下为当前用户安装的调用示例。
 

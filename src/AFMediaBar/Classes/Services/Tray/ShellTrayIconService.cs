@@ -73,8 +73,8 @@ public sealed class ShellTrayIconService : IDisposable
         {
             Width = 0,
             Height = 0,
-            PositionX = -32000,
-            PositionY = -32000,
+            PositionX = 0,
+            PositionY = 0,
             WindowStyle = NativeMethods.WS_POPUP,
             ExtendedWindowStyle = NativeMethods.WS_EX_NOACTIVATE
         });
@@ -298,6 +298,11 @@ public sealed class ShellTrayIconService : IDisposable
         _ = NativeMethods.ShellNotifyIcon(NativeMethods.NIM_MODIFY, ref data);
     }
 
+    private long? _rightPressAt;
+
+    internal static bool ContextFromKeyboard(nint packedPoint, long? rightPressAt, long now) =>
+        unchecked((int)packedPoint.ToInt64()) == -1 || !rightPressAt.HasValue || now - rightPressAt.Value is < 0 or > 5000;
+
     private IntPtr WindowHook(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (!_disposed && _taskbarCreatedMessage != 0 && unchecked((uint)message) == _taskbarCreatedMessage)
@@ -311,7 +316,7 @@ public sealed class ShellTrayIconService : IDisposable
             return IntPtr.Zero;
         }
 
-        if (TaskbarHostMessagePolicy.IsEnvironmentChange(message))
+        if (TaskbarHostMessagePolicy.IsEnvironmentChange(message) || message == TaskbarHostMessagePolicy.WmSettingChange)
         {
             TooltipClosing?.Invoke();
             _bounds.Invalidate();
@@ -335,14 +340,19 @@ public sealed class ShellTrayIconService : IDisposable
             _bounds.Invalidate();
         }
 
+        if (notification == NativeMethods.WM_RBUTTONDOWN) _rightPressAt = Environment.TickCount64;
         if (notification is NativeMethods.NIN_SELECT or NativeMethods.NIN_KEYSELECT)
         {
+            MemoryPruneCoordinator.Current?.RecoverMissedDisplayOn();
+            _rightPressAt = null;
             LeftClicked?.Invoke(notification == NativeMethods.NIN_KEYSELECT);
             handled = true;
         }
         else if (notification == NativeMethods.WM_CONTEXTMENU)
         {
-            ContextMenuRequested?.Invoke(unchecked((int)wParam.ToInt64()) == -1);
+            bool keyboard = ContextFromKeyboard(wParam, _rightPressAt, Environment.TickCount64);
+            _rightPressAt = null;
+            ContextMenuRequested?.Invoke(keyboard);
             handled = true;
         }
         else if (notification == NativeMethods.NIN_POPUPOPEN)
@@ -418,7 +428,9 @@ public sealed class ShellTrayIconService : IDisposable
     private void RetryRegistration(object? sender, EventArgs e)
     {
         _registrationRetry.Stop();
-        if (!_disposed && !_isAdded) AddIcon();
+        if (_disposed || _isAdded) return;
+        if (_trayIcon?.PixelSize != AppIconService.GetTrayIconPixelSize()) OnApplicationIconChanged();
+        AddIcon();
     }
 
     private void AddIcon()

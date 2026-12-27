@@ -361,7 +361,10 @@ public sealed class VerifiedYouTubeMusicFallbackTests
         {
             var track = VerifiedTab with { Title = "Song", Artist = "Artist", Position = 10, Duration = 279 };
             var page = new YouTubeMusicPage(0, null!, null!, track, ["Artist"], "id1", null, null, null, "Album");
-            Assert.IsNotNull(YouTubeMusicWebProvider.EnrichPageLyrics(builder, page).Lyrics);
+            var enriched = YouTubeMusicWebProvider.EnrichPageLyrics(builder, page);
+            Assert.IsNotNull(enriched.Lyrics);
+            Assert.AreEqual("Album", SongLyricsChoice.Request(enriched).Album);
+            Assert.IsTrue(enriched.NormalizeLyricsMetadata);
             Assert.IsNotNull(YouTubeMusicWebProvider.EnrichPageLyrics(builder, page with
             {
                 Track = track with { Position = 20 }
@@ -569,8 +572,8 @@ public sealed class VerifiedYouTubeMusicFallbackTests
         Assert.IsFalse(YouTubeMusicWebPollPolicy.IsSuppressedStalledSample(nextSongSameTitle, suppressedSignature));
 
         // 9. BrowserProcesses includes ego browser consistently with WebBrowsers.
-        CollectionAssert.AreEqual(new[] { "ego" }, YouTubeMusicFavorite.BrowserProcesses("ego.exe"));
-        CollectionAssert.AreEqual(new[] { "ego" }, YouTubeMusicFavorite.BrowserProcesses("YouTubeMusic.Web:ego"));
+        CollectionAssert.AreEqual(new[] { "ego", "egolite" }, YouTubeMusicFavorite.BrowserProcesses("ego.exe"));
+        CollectionAssert.AreEqual(new[] { "ego", "egolite" }, YouTubeMusicFavorite.BrowserProcesses("YouTubeMusic.Web:ego"));
     }
 
     [STATestMethod]

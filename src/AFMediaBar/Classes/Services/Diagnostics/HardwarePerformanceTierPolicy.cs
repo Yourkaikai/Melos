@@ -168,6 +168,7 @@ public static class HardwarePerformanceTierPolicy
 
     /// <summary>性能档位或资源预算发生变化时触发（由用户切换设置或供电/节电/RDP 状态改变驱动）。/ Raised when the resolved tier or budget changes due to user preference or power/RDP transitions.</summary>
     public static event EventHandler<HardwarePerformanceTierChangedEventArgs>? TierChanged;
+    internal static event EventHandler? PowerProfileChanged;
 
     /// <summary>
     /// 纯策略：根据硬件能力、供电状态与用户偏好解析最终生效的 <see cref="HardwarePerformanceTier"/>（无副作用，100% 可单测）。
@@ -603,6 +604,7 @@ public static class HardwarePerformanceTierPolicy
     {
         var previous = CurrentPowerProfile;
         Reevaluate();
+        if (previous != CurrentPowerProfile) PowerProfileChanged?.Invoke(null, EventArgs.Empty);
         if (previous.IsOnBattery != CurrentPowerProfile.IsOnBattery)
             RequestGraphicsRefresh();
     }

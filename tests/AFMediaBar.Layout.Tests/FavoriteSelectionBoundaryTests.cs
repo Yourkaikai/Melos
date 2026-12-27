@@ -28,6 +28,36 @@ public sealed class FavoriteSelectionBoundaryTests
     };
 
     [STATestMethod]
+    public async Task Bug937_HoverDoesNotWakePausedSodaOrScanThePreviousSong()
+    {
+        var session = Session();
+        using var service = new QQMusicFavoriteService(session, Dispatcher.CurrentDispatcher);
+        var track = First with { SourceId = "SodaMusic.exe", IsPlaying = true };
+        var shown = new QQMusicFavoriteState(QQMusicFavoritePhase.Ready, Liked: true);
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Field("_state").SetValue(service, shown);
+        Field("_resolveCts").SetValue(service, new CancellationTokenSource());
+        Field("_clientTrack").SetValue(service, track);
+        Field("_resolvedTrackKey").SetValue(service, QQMusicFavoriteService.BuildClientFavoriteResolveKey(track, false, false));
+        Field("_applyPlayerFavorite").SetValue(service, new ApplyPlayerFavorite((_, _, _) =>
+        {
+            read.TrySetResult();
+            return Task.FromResult<bool?>(true);
+        }));
+        var snapshot = typeof(MediaSessionService).GetProperty(nameof(session.CurrentSnapshot))!;
+        foreach (var other in new[] { track with { IsPlaying = false }, track with { Title = "New" } })
+        {
+            snapshot.SetValue(session, other);
+            service.RefreshClientFavorite();
+            Assert.AreEqual(0L, Field("_clientOperation").GetValue(service));
+        }
+        snapshot.SetValue(session, track);
+        service.RefreshClientFavorite();
+        await read.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.AreEqual(1L, Field("_clientOperation").GetValue(service));
+    }
+
+    [STATestMethod]
     [DataRow(false, "title")]
     [DataRow(false, "artist")]
     [DataRow(false, "disconnect")]
@@ -81,7 +111,8 @@ public sealed class FavoriteSelectionBoundaryTests
         internal int Calls;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            var json = ++Calls == 1
+            var json = ++Calls == 3 ? """{"code":200,"playlist":[{"userId":123,"specialType":5,"id":347}]}"""
+                : Calls == 1
                 ? """{"code":200,"account":{"id":123},"profile":{"nickname":"Synthetic"}}"""
                 : """{"code":200,"ids":[101,202]}""";
             if (Calls == 2) duringRequest();
@@ -110,12 +141,13 @@ public sealed class FavoriteSelectionBoundaryTests
             });
             using var service = new QQMusicFavoriteService(Session(), Dispatcher.CurrentDispatcher, handler);
             var status = await service.VerifyNetEaseCredentialsAsync();
-            Assert.AreEqual(2, handler.Calls);
+            Assert.AreEqual(action == "same" ? 3 : 2, handler.Calls);
             var cache = (HashSet<long>)Field("_netEaseLikedIds").GetValue(service)!;
             if (action == "same")
             {
                 Assert.AreEqual(QQMusicFavoriteOutcome.Success, status.Outcome);
                 Assert.AreEqual("123", NetEaseCookieVault.Load(SettingsManager.Current.NetEaseFavorite.CookieCipher)?.Uid);
+                Assert.AreEqual("347", NetEaseCookieVault.Load(SettingsManager.Current.NetEaseFavorite.CookieCipher)?.StarPlaylistId);
                 Assert.IsTrue(cache.SetEquals([101, 202]));
             }
             else
@@ -127,5 +159,73 @@ public sealed class FavoriteSelectionBoundaryTests
             }
         }
         finally { SettingsManager.Replace(original); }
+    }
+
+    private sealed class CloudWriter(Action duringWrite) : HttpMessageHandler
+    {
+        internal int Writes, Reads;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("musics.fcg", StringComparison.Ordinal))
+            {
+                ++Writes;
+                duringWrite();
+            }
+            else ++Reads;
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(
+                """{"code":0,"req":{"code":0,"data":{"m_fan":{"MID":true}}}}""") });
+        }
+    }
+
+    [STATestMethod]
+    public async Task Bug1042_TrackChangedDuringWriteStillVerifiesAndUpdatesOriginalSong()
+    {
+        QQMusicFavoriteService? service = null;
+        using var handler = new CloudWriter(() =>
+        {
+            lock (Field("_gate").GetValue(service)!)
+                typeof(QQMusicFavoriteService).GetMethod("InvalidateResolutionUnlocked",
+                    BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(service, null);
+        });
+        using var owner = service = new QQMusicFavoriteService(Session(), Dispatcher.CurrentDispatcher, handler);
+        Field("_sessionCredentials").SetValue(service, QQMusicCookiePolicy.Parse("uin=123; qm_keyst=test"));
+        Field("_lastMusickeyRefreshUtc").SetValue(service, DateTime.UtcNow);
+        Field("_state").SetValue(service, new QQMusicFavoriteState(QQMusicFavoritePhase.Ready, Liked: false));
+        Field("_resolvedMid").SetValue(service, "MID");
+        Field("_resolvedId").SetValue(service, "42");
+        Field("_resolveCts").SetValue(service, new CancellationTokenSource());
+        await service.ToggleLikeAsync();
+        Assert.IsTrue(SpinWait.SpinUntil(() =>
+        {
+            lock (Field("_gate").GetValue(service)!)
+                return ((HashSet<long>)Field("_likedIds").GetValue(service)!).Contains(42);
+        }, TimeSpan.FromSeconds(3)));
+        Assert.AreEqual(1, handler.Writes);
+        Assert.AreEqual(1, handler.Reads);
+    }
+
+    [STATestMethod]
+    public void Bug978_WritesSurviveTrackChangesButNotAccountChangeOrServiceExit()
+    {
+        using var service = new QQMusicFavoriteService(Session(), Dispatcher.CurrentDispatcher);
+        var type = typeof(QQMusicFavoriteService);
+        const BindingFlags members = BindingFlags.NonPublic | BindingFlags.Instance;
+        CancellationToken Cloud() => (CancellationToken)type.GetMethod("CloudWriteTokenUnlocked", members)!.Invoke(service, null)!;
+        var read = new CancellationTokenSource();
+        var readToken = read.Token;
+        Field("_resolveCts").SetValue(service, read);
+        var write = Cloud();
+        type.GetMethod("InvalidateResolutionUnlocked", members)!.Invoke(service, null);
+        Assert.IsTrue(readToken.IsCancellationRequested);
+        Assert.IsFalse(write.IsCancellationRequested);
+        Assert.AreEqual(write, Cloud());
+        type.GetMethod("RetireCloudWritesUnlocked", members)!.Invoke(service, null);
+        Assert.IsTrue(write.IsCancellationRequested);
+        var renewed = Cloud();
+        Assert.IsFalse(renewed.IsCancellationRequested);
+        service.Dispose();
+        Assert.IsTrue(renewed.IsCancellationRequested);
+        Assert.IsTrue(Cloud().IsCancellationRequested);
     }
 }

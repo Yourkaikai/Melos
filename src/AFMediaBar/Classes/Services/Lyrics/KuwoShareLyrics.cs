@@ -65,7 +65,7 @@ internal static class KuwoShareLyrics
             deadline.Token.ThrowIfCancellationRequested();
             return Parse(bytes.ToArray(), snapshot, id, options);
         }
-        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return null;
@@ -88,17 +88,17 @@ internal static class KuwoShareLyrics
         if ((returnedId is null && recordingId is null) || (returnedId is not null && returnedId != id) ||
             (recordingId is not null && recordingId != id && recordingId != "MUSIC_" + id) ||
             !Same(Scalar(song, "songName"), snapshot.Title) || !SameArtists(Scalar(song, "artist"), snapshot.Artist, options?.ArtistSeparators) ||
-            !Number(song, "duration", out var duration) || duration <= 0 || Math.Abs(duration - snapshot.Duration) > 2)
+            !Number(song, "duration", out var duration) || duration <= 0 || duration > 86400 || KuwoClientControls.ResolveLyricsDurationHint(snapshot.Duration) is { } hint && Math.Abs(duration - hint) > 2)
             return null;
 
         var lrc = new StringBuilder();
         var translation = new StringBuilder();
         long last = -1;
         bool hasTranslation = false;
-        foreach (var row in lines.EnumerateArray())
+        foreach (var row in lines.EnumerateArray().OrderBy(row => Number(row, "time", out var time) ? time : -1))
         {
             if (!Number(row, "time", out var seconds) || seconds < 0 ||
-                seconds > Math.Min(snapshot.Duration, 86400) ||
+                seconds > duration ||
                 Scalar(row, "lineLyric")?.Trim() is not { Length: > 0 and <= 1024 } line ||
                 line.Any(char.IsControl) || line.StartsWith('['))
                 continue;
@@ -116,8 +116,8 @@ internal static class KuwoShareLyrics
         }
         var request = options ?? new LyricsRequest(snapshot.Title, snapshot.Artist, "", snapshot.Duration, null);
         var doc = LyricsTextParser.Parse(lrc.ToString(), translation.Length == 0 ? null : translation.ToString(),
-            request: request, durationSeconds: snapshot.Duration, filterInfoLines: request.FilterInfoLines);
-        return doc.Lines.Count >= 2 && doc.SyncType == LyricsSyncType.LineSynced
+            request: request, durationSeconds: duration, filterInfoLines: request.FilterInfoLines);
+        return doc.Lines.Count >= 2 && doc.SyncType >= LyricsSyncType.LineSynced
             ? new LyricsResult(SourceName, doc) { TimingKey = $"{SourceName}:{id}" }
             : null;
     }

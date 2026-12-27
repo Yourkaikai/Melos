@@ -168,6 +168,7 @@ public sealed class AudioDeviceService
     /// </summary>
     public void SetDefaultRenderDevice(string policyDeviceId)
     {
+        if (string.IsNullOrWhiteSpace(policyDeviceId)) return;
         object? client = null;
         try
         {

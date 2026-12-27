@@ -12,8 +12,10 @@ internal static class QQMusicPlaybackModeMenu
     // menu distinguishes the radar queue from the ordinary four-mode queue.
     internal static async Task<MediaRepeatMode> NextAfterSingleAsync(nint player, int pid)
     {
-        if (!Owns(player, pid)) return MediaRepeatMode.Unavailable;
+        if (!Owns(player, pid) || !PlayerWindowAccess.CanControl(pid)) return MediaRepeatMode.Unavailable;
         nint opened = 0;
+        bool addedLayer = false, clicked = false;
+        const int layered = 0x80000;
         BackgroundPlayerWindow? background = null;
         try
         {
@@ -22,7 +24,11 @@ internal static class QQMusicPlaybackModeMenu
 
             background = TryOpen(player, pid);
             if (background == null) return MediaRepeatMode.Unavailable;
-            if (background.NeedsLayout) await Task.Delay(150).ConfigureAwait(false);
+            if (background.NeedsLayout)
+            {
+                if (!background.NotifyLayoutVisible()) return MediaRepeatMode.Unavailable;
+                await Task.Delay(150).ConfigureAwait(false);
+            }
             // QQ's song-detail view slides its transport buttons outside the window
             // when idle. A local mouse move reveals them without moving the cursor.
             if (!RevealControls(player, pid)) return MediaRepeatMode.Unavailable;
@@ -30,11 +36,22 @@ internal static class QQMusicPlaybackModeMenu
             existing = FindMenu(player, pid);
             if (existing != 0) return ReadChoices(existing);
             if (!OpenFromSingleButton(player, pid)) return MediaRepeatMode.Unavailable;
-            for (int attempt = 0; attempt < 6; attempt++)
+            clicked = true;
+            for (int attempt = 0; attempt < 30; attempt++)
             {
                 opened = FindMenu(player, pid);
-                if (opened != 0) return ReadChoices(opened);
-                await Task.Delay(50).ConfigureAwait(false);
+                if (opened != 0)
+                {
+                    var style = NativeMethods.GetWindowLong(opened, -20);
+                    if ((style & layered) == 0)
+                    {
+                        NativeMethods.SetWindowLong(opened, -20, style | layered);
+                        addedLayer = true;
+                        SetLayeredWindowAttributes(opened, 0, 0, 2);
+                    }
+                    return ReadChoices(opened);
+                }
+                await Task.Delay(15).ConfigureAwait(false);
             }
             return MediaRepeatMode.Unavailable;
         }
@@ -47,8 +64,13 @@ internal static class QQMusicPlaybackModeMenu
         {
             try
             {
+                if (clicked && opened == 0) opened = FindMenu(player, pid);
                 if (opened != 0 && IsPlayerMenu(opened, player, pid))
-                    NativeMethods.ShowWindow(opened, 0); // close only the popup opened for this read
+                {
+                    NativeMethods.ShowWindow(opened, 0);
+                    if (addedLayer && IsPlayerMenu(opened, player, pid))
+                        NativeMethods.SetWindowLong(opened, -20, NativeMethods.GetWindowLong(opened, -20) & ~layered);
+                }
             }
             finally { background?.Dispose(); }
         }
@@ -93,6 +115,9 @@ internal static class QQMusicPlaybackModeMenu
         }
         finally { if (dpi != 0) SetThreadDpiAwarenessContext(dpi); }
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetLayeredWindowAttributes(nint window, uint key, byte alpha, int flags);
 
     private static nint FindMenu(nint player, int pid)
     {

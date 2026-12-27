@@ -66,9 +66,10 @@ public sealed partial class ApplicationVolumeService
 
     // The spectrum fallback must not guess between unrelated processes or capture a browser.
     // Use the existing output-session walk without icons, and never queue behind a volume operation.
-    internal uint FindPlayingProcess(string sourceId)
+    internal bool TryFindPlayingProcess(string sourceId, out uint processId)
     {
-        if (!Monitor.TryEnter(_gate)) return 0;
+        processId = 0;
+        if (!Monitor.TryEnter(_gate)) return false;
         try
         {
             var names = _processResolver.ResolveProcessNames(sourceId);
@@ -78,7 +79,8 @@ public sealed partial class ApplicationVolumeService
                 if (state == AudioSessionState.Active && !muted && volume > 0)
                     match = MergePlayerProcess(match, pid, name, names);
             });
-            return match ?? 0;
+            processId = match ?? 0;
+            return true;
         }
         finally { Monitor.Exit(_gate); }
     }
@@ -92,16 +94,22 @@ public sealed partial class ApplicationVolumeService
         return match is null || match == pid ? pid : 0;
     }
 
-    internal IReadOnlyCollection<string> GetActiveAudioProcessNames(Dictionary<uint, string>? activeById)
+    internal static bool CanConfirmBrowserAudio(string name, float level, bool muted) =>
+        (!name.Equals("Spotify", StringComparison.OrdinalIgnoreCase) && !MediaSourceKindPolicy.IsBrowser(name)) ||
+        (!muted && level > 0);
+
+    internal IReadOnlyCollection<string> GetActiveAudioProcessNames(Dictionary<uint, string>? activeById,
+        bool verifyBrowserOutput = false)
     {
         if (!Monitor.TryEnter(_gate, TimeSpan.FromMilliseconds(750))) return [];
         try
         {
             var activeProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            ForEachSession((processId, processName, _, _, _, state, _, _, _) =>
+            ForEachSession((processId, processName, _, _, _, state, level, muted, _) =>
             {
                 if (processId != 0 &&
                     state == AudioSessionState.Active &&
+                    (!verifyBrowserOutput || CanConfirmBrowserAudio(processName, level, muted)) &&
                     !string.Equals(processName, SystemSoundsProcessName, StringComparison.OrdinalIgnoreCase))
                 {
                     activeProcesses.Add(processName);
@@ -123,6 +131,8 @@ public sealed partial class ApplicationVolumeService
         // A timeout at the UI cannot interrupt a native call. Bound subsequent waiters
         // and abandon the expired scan as soon as its current COM call returns.
         cancellation.ThrowIfCancellationRequested();
+        var icons = new Dictionary<string, (uint Id, string? Path)>(StringComparer.OrdinalIgnoreCase);
+        ApplicationVolumeSnapshot[] snapshots;
         if (!Monitor.TryEnter(_gate, TimeSpan.FromMilliseconds(750))) throw new TimeoutException();
         try
         {
@@ -136,13 +146,14 @@ public sealed partial class ApplicationVolumeService
                     aggregates.Add(processName, aggregate);
                 }
 
+                if (includeIcons) icons.TryAdd(processName, (processId, iconPath));
                 aggregate.Add(
                     displayName,
                     executablePath,
                     state,
                     level,
                     muted,
-                    includeIcons ? _iconService.GetIconData(processId, iconPath) : null,
+                    null,
                     SessionId(control));
             }, cancellation);
             cancellation.ThrowIfCancellationRequested();
@@ -154,7 +165,7 @@ public sealed partial class ApplicationVolumeService
                 .ThenBy(value => value.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 .FirstOrDefault();
 
-            var snapshots = aggregates.Values
+            snapshots = aggregates.Values
                 .Select(value => value.Create(ReferenceEquals(value, currentAggregate)))
                 .OrderByDescending(value => value.IsCurrentMedia)
                 .ThenBy(value => value.DisplayName, StringComparer.CurrentCultureIgnoreCase)
@@ -165,9 +176,15 @@ public sealed partial class ApplicationVolumeService
                 _processResolver.Remember(sourceId, sourceName, currentAggregate.ProcessName);
             }
 
-            return snapshots;
         }
         finally { Monitor.Exit(_gate); }
+        for (int i = 0; includeIcons && i < snapshots.Length; ++i)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (icons.TryGetValue(snapshots[i].ProcessName, out var icon))
+                snapshots[i] = snapshots[i] with { IconData = _iconService.GetIconData(icon.Id, icon.Path) };
+        }
+        return snapshots;
     }
 
     /// <summary>调整当前会话组的音量。 / Sets the level for the current session group.</summary>
@@ -234,6 +251,25 @@ public sealed partial class ApplicationVolumeService
                 changed++;
             });
             return changed == actual.SessionIds.Length && current();
+        }
+        finally { Monitor.Exit(_gate); }
+    }
+
+    internal bool? IsProcessActive(int playerId)
+    {
+        if (playerId <= 0 || !Monitor.TryEnter(_gate)) return null;
+        try
+        {
+            bool? active = null;
+            ForEachSession((pid, _, _, _, _, state, _, _, _) =>
+            {
+                if (pid == playerId) active = active == true || state == AudioSessionState.Active;
+            });
+            return active;
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException or InvalidCastException)
+        {
+            return null;
         }
         finally { Monitor.Exit(_gate); }
     }
@@ -308,14 +344,10 @@ public sealed partial class ApplicationVolumeService
                         continue;
                     }
 
-                    Marshal.ThrowExceptionForHR(control2.GetProcessId(out var processId));
-                    if (processId == Environment.ProcessId)
-                    {
-                        continue;
-                    }
-
-                    // Core Audio 使用 PID 0 表示系统声音。IsSystemSoundsSession 在部分会话代理上会产生错误归类。
-                    // Core Audio uses PID 0 for system sounds. IsSystemSoundsSession can misclassify proxied sessions.
+                    int result = control2.GetProcessId(out var processId);
+                    Marshal.ThrowExceptionForHR(result);
+                    if (!TryClassifySession(result, control2.IsSystemSoundsSession(), ref processId) ||
+                        processId == Environment.ProcessId) continue;
                     var executablePath = processId == 0 ? null : _processInfo.GetExecutablePath(processId);
                     var processName = processId == 0
                         ? SystemSoundsProcessName
@@ -326,6 +358,10 @@ public sealed partial class ApplicationVolumeService
                     {
                         continue;
                     }
+
+                    if (processName.Equals("mpv", StringComparison.OrdinalIgnoreCase) &&
+                        MyPlayerGoAudio.IsOwnedAudioProcess(processId))
+                        processName = "MyPlayerGO";
 
                     _ = control.GetDisplayName(out var displayName);
                     _ = control.GetIconPath(out var iconPath);
@@ -354,6 +390,13 @@ public sealed partial class ApplicationVolumeService
             Release(sessions);
             Release(managerObject);
         }
+    }
+
+    internal static bool TryClassifySession(int processResult, int systemResult, ref uint processId)
+    {
+        if (systemResult == 0) processId = 0;
+        // AUDCLNT_S_NO_SINGLE_PROCESS cannot be safely assigned to a single application.
+        return processId == 0 || processResult == 0;
     }
 
     private static void Release(object? value)

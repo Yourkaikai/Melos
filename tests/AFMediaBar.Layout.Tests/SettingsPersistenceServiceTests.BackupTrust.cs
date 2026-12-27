@@ -16,7 +16,7 @@ public sealed partial class SettingsPersistenceServiceTests
          "qqMusicFavorite":{"enabled":true,"cookieCipher":"test-a"},
          "netEaseFavorite":{"enabled":true,"cookieCipher":"test-b"},
          "lyricTimingOffsets":{"A":7},"playerLyricTimingOffsets":{"PLAYER":-5},
-         "quickLaunch":{"entries":[{"id":"deleted","displayName":"Removed","kind":"Executable","target":"Removed.exe"}]}}
+         "quickLaunch":{"entries":[{"id":"deleted","displayName":"Removed","kind":"Executable","target":"C:/Test/Removed.exe"}]}}
         """;
 
     private JsonValueKind SavedStartupKind()
@@ -43,7 +43,7 @@ public sealed partial class SettingsPersistenceServiceTests
                 {
                     Assert.IsTrue(store.IsStartupReadPending);
                     Assert.AreEqual(0, reads);
-                    SettingsManager.Current.QuickLaunch = new([new("new", "New", QuickLaunchTargetKind.Executable, "New.exe")]);
+                    SettingsManager.Current.QuickLaunch = new([new("new", "New", QuickLaunchTargetKind.Executable, "C:/Test/New.exe")]);
                     SettingsManager.Current.QQMusicFavorite = new(true, "new-placeholder");
                 }
             }

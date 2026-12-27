@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 
@@ -26,11 +25,7 @@ internal sealed class QQMusicProcessRecovery
         if (window != 0 && NativeMethods.FindWindowEx(0, window, "QQMusic_Daemon_Wnd", null) != 0)
             return false;
         NativeMethods.GetWindowThreadProcessId(window, out int pid);
-        if (Current is { } old && old.Pid == pid)
-        {
-            _active = new(window, old);
-            return false;
-        }
+
         if (Current is null && pid == 0)
             return false;
 
@@ -39,14 +34,13 @@ internal sealed class QQMusicProcessRecovery
         {
             if (pid != 0)
             {
-                using var process = Process.GetProcessById(pid);
-                if (!process.ProcessName.Equals("QQMusic", StringComparison.OrdinalIgnoreCase)) return false;
-                observed = new(pid, process.StartTime);
+                long created = PlayerWindowAccess.CreationTime(pid);
+                if (created == 0 || !PlayerWindowAccess.MatchesProcess(pid, "QQMusic")) return false;
+                observed = new(pid, DateTimeOffset.FromFileTime(created));
             }
             else if (Current is { } last)
             {
-                using var process = Process.GetProcessById(last.Pid);
-                if (!process.HasExited && process.StartTime == last.Started) return false;
+                if (PlayerWindowAccess.CreationTime(last.Pid) == last.Started.ToFileTime()) return false;
             }
         }
         catch (ArgumentException) { } // Exited between the HWND query and opening the process.
@@ -56,7 +50,11 @@ internal sealed class QQMusicProcessRecovery
 
     internal bool Observe(Owner? observed, MediaSnapshot previous, DateTimeOffset now, nint window = 0)
     {
-        if (observed == Current) return false;
+        if (observed == Current)
+        {
+            if (_active.Window != window) _active = new(window, observed);
+            return false;
+        }
         if (Current is null && !Waiting)
         {
             _active = new(window, observed);
@@ -106,7 +104,7 @@ internal sealed class QQMusicProcessRecovery
             Title = track.Title, Artist = track.Artist
         };
 
-    public bool WatchWithoutSession(DateTimeOffset now) => Waiting && now - _changed < TimeSpan.FromSeconds(30);
+    public bool WatchWithoutSession(DateTimeOffset now) => Waiting && now >= _changed && now - _changed < TimeSpan.FromSeconds(30);
 
     public void Complete() { Waiting = false; _retired = null; }
 }

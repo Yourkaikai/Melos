@@ -115,7 +115,7 @@ public sealed class MediaCommandSourceTests
         // Use the production queues and publishing method without starting a system catalog, player, or WPF app.
         using var catalog = new MediaSessionCatalog();
         catalog.Dispose();
-        using var modeGate = new SemaphoreSlim(1, 1);
+        var modeGate = new PlayerOperationGate();
         var service = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         void Set(string name, object value) => typeof(MediaSessionService).GetField(name, flags)!.SetValue(service, value);

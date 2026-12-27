@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Utils;
 using AFMediaBar.Components;
 
 namespace AFMediaBar.Views.Windows;
@@ -94,7 +95,7 @@ internal sealed class DesktopCardResizeStageWindow : Window
         AllowsTransparency = true;
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
-        ShowActivated = false;
+        WindowHelper.SetNoActivate(this);
         IsHitTestVisible = false;
         UseLayoutRounding = false;
         SnapsToDevicePixels = false;
@@ -335,15 +336,20 @@ internal sealed class DesktopCardResizeStageWindow : Window
 
         UpdateFrame(_baseScale, initialCardLeftDip, initialCardTopDip, badgeForeground, homeTickBrush);
 
+        var physical = new Rect(physicalOrigin.X, physicalOrigin.Y,
+            Math.Ceiling(envW * targetDpi.DpiScaleX), Math.Ceiling(envH * targetDpi.DpiScaleY));
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        if (!DesktopCardNativePlacement.Apply(handle, physical)) return;
+        Show();
+        if (!DesktopCardNativePlacement.Apply(handle, physical))
+        {
+            Hide();
+            return;
+        }
+        UpdateLayout();
         _onFirstFramePainted = onFirstFramePainted;
         _pendingFirstFrameRemaining = 1;
         HookRendering();
-        Show();
-        UpdateLayout();
-        NativeMethods.SetWindowPos(new WindowInteropHelper(this).Handle, 0,
-            (int)Math.Round(physicalOrigin.X), (int)Math.Round(physicalOrigin.Y),
-            (int)Math.Ceiling(envW * targetDpi.DpiScaleX), (int)Math.Ceiling(envH * targetDpi.DpiScaleY),
-            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
     }
 
     /// <summary>

@@ -42,8 +42,8 @@ public sealed class DesktopSecondaryLyricTests
         typeof(FrameworkElement).GetConstructor(Type.EmptyTypes)!.Invoke(card, null);
         DesktopCardAvailabilityTests.AttachMaterialLayers(card);
         foreach (var f in type.GetFields(Members))
-            if (f.FieldType == typeof(GradientStop) || f.FieldType == typeof(SolidColorBrush) ||
-                f.FieldType == typeof(Button) && f.Name.StartsWith("Pop", StringComparison.Ordinal))
+            if (f.FieldType == typeof(TextBlock) || f.FieldType == typeof(GradientStop) || f.FieldType == typeof(SolidColorBrush) ||
+                typeof(System.Windows.Controls.Primitives.ButtonBase).IsAssignableFrom(f.FieldType) && f.Name.StartsWith("Pop", StringComparison.Ordinal))
                 f.SetValue(card, Activator.CreateInstance(f.FieldType));
         type.GetField("_snapshot", Members)!.SetValue(card, MediaSnapshot.Disconnected);
         return card;

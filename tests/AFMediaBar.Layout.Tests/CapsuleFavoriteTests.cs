@@ -42,7 +42,8 @@ public sealed class CapsuleFavoriteTests
         Assert.IsFalse(playing.Parts.Contains(TaskbarRestComponent.Spectrum));
         Assert.IsFalse(playing.Parts.Contains(TaskbarRestComponent.MediaControls));
         Assert.IsTrue(CapsulePreviewLayout.Create(settings, true).IsRecordOnly);
-        Assert.IsFalse(CapsulePreviewLayout.Create(settings, false, width: 88).Parts.Contains(TaskbarRestComponent.Favorite));
+        Assert.IsTrue(CapsulePreviewLayout.Create(settings, false, width: 88).Parts.Contains(TaskbarRestComponent.Favorite));
+        Assert.IsFalse(CapsulePreviewLayout.Create(settings, false, width: 48).Parts.Contains(TaskbarRestComponent.Favorite));
         settings.QQMusicFavorite = settings.QQMusicFavorite with { Enabled = false };
         Assert.IsFalse(CapsulePreviewLayout.Create(settings, false).Parts.Contains(TaskbarRestComponent.Favorite));
         Assert.IsTrue(settings.TaskbarExperience.FavoriteVisible);
@@ -149,7 +150,7 @@ public sealed class CapsuleFavoriteTests
         {
             bar.ApplyFavoriteState(Ready);
             Assert.AreEqual(scale, VisualTreeHelper.GetDpi(bar).DpiScaleX, 0.01);
-            foreach (double width in new[] { 380d, 160, 96, 380 })
+            foreach (double width in new[] { 380d, 160, 96, 54, 380 })
             {
                 bar.ApplyPrimaryLength(width);
                 var size = new Size(width, 56);
@@ -157,7 +158,7 @@ public sealed class CapsuleFavoriteTests
                 bar.Arrange(new Rect(size));
                 bar.UpdateLayout();
                 var heart = bar.TaskbarFavoriteHoverSurface;
-                if (width <= 96)
+                if (width <= 54)
                 {
                     Assert.AreEqual(Visibility.Collapsed, heart.Visibility);
                     Assert.IsFalse(heart.IsHitTestVisible);

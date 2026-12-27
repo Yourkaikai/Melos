@@ -29,7 +29,7 @@ public partial class TaskBarMediaControl
         SongImageOutgoingBrush.Stretch = SongImage.Stretch;
         SongImageOutgoingBrush.ImageSource = outgoing;
         SongImageOutgoing.Opacity = 1;
-        var dissolve = new DoubleAnimation(1, 0, motion.StandardDuration) { EasingFunction = CreateEaseOut() };
+        var dissolve = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(1, 0, motion.StandardDuration) { EasingFunction = CreateEaseOut() });
         dissolve.Completed += (_, _) =>
         {
             if (generation == _artworkSwapGeneration)
@@ -40,7 +40,7 @@ public partial class TaskBarMediaControl
         if (_currentMode == WindowMode.Taskbar && motion.UseDecorativeEffects && !reflectionInFlight)
         {
             SongImageReflection.Opacity = 1;
-            var sweep = new DoubleAnimation(SongImageReflectionShift.X, -SongImageReflectionShift.X, ArtworkReflectionDuration);
+            var sweep = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(SongImageReflectionShift.X, -SongImageReflectionShift.X, ArtworkReflectionDuration));
             sweep.Completed += (_, _) =>
             {
                 if (generation == _artworkSwapGeneration)

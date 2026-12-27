@@ -40,16 +40,21 @@ public sealed record QQMusicCookieCredentials(
 public static class QQMusicCookiePolicy
 {
     /// <summary>Cookie 键比较一律 OrdinalIgnoreCase：RFC 6265 的键大小写敏感，但 QQ 自家页面混用大小写，宽松解析才符合实际。</summary>
-    private static readonly StringComparer KeyComparer = StringComparer.OrdinalIgnoreCase;
+    private static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "uin", "wxuin", "musicid", "qm_keyst", "qqmusic_key", "musickey", "skey", "p_skey", "p_sck",
+        "wxopenid", "openid", "psrf_qqopenid", "access_token", "wxaccess_token", "psrf_qqaccess_token",
+        "refresh_token", "wxrefresh_token", "psrf_qqrefresh_token", "refresh_key", "psrf_access_token_expiresAt",
+        "login_type", "tmeLoginType"
+    };
 
-    /// <summary>
-    /// 解析用户粘贴的 Cookie 字符串。允许粘贴完整的多字段串，也容忍末尾分号、换行（浏览器"复制为 cURL"里
-    /// Cookie 常带换行）。解析不出音乐票据时凭据仍返回（RawCookie 完整保留），由 <see cref="QQMusicCookieCredentials.HasMusicTicket"/>
-    /// 判定可用性——这样设置页能区分"没粘贴"和"粘贴了但没登录"。
-    /// Parses the cookie string the user pasted. Accepts a full multi-field string and tolerates trailing semicolons and newlines
-    /// ("copy as cURL" cookies often carry line breaks). Without a music ticket the credentials still come back (RawCookie kept in
-    /// full) so <see cref="QQMusicCookieCredentials.HasMusicTicket"/> can tell "nothing pasted" from "pasted but not logged in".
-    /// </summary>
+    internal static Dictionary<string, string> ParseFields(string raw) => MusicCookieFields.Parse(raw, Allowed);
+
+    internal static string Serialize(Dictionary<string, string> fields) => string.Join("; ", fields
+        .Where(pair => Allowed.Contains(pair.Key) && MusicCookieFields.Valid(pair.Value))
+        .Select(pair => $"{pair.Key}={pair.Value}"));
+
+    /// <summary>只保留合法的登录和续期字段。/ Retains valid sign-in and refresh fields only.</summary>
     public static QQMusicCookieCredentials Parse(string? rawCookie)
     {
         if (string.IsNullOrWhiteSpace(rawCookie))
@@ -57,22 +62,8 @@ public static class QQMusicCookiePolicy
             return new QQMusicCookieCredentials(string.Empty, string.Empty, string.Empty, string.Empty);
         }
 
-        // 换行不参与键值分隔：浏览器复制的 Cookie 串可能是多行的，先把它们折叠掉再按分号拆。
-        // Newlines are not key separators: browser-copied cookie strings can be multiline, so fold them away before splitting on ';'.
-        var flattened = rawCookie.Replace("\r", string.Empty).Replace("\n", string.Empty).Trim();
-        var fields = new Dictionary<string, string>(KeyComparer);
-        foreach (var pair in flattened.Split(';'))
-        {
-            var separator = pair.IndexOf('=');
-            if (separator <= 0)
-            {
-                continue;
-            }
-
-            var key = pair[..separator].Trim();
-            var value = pair[(separator + 1)..].Trim();
-            fields[key] = value;
-        }
+        var fields = ParseFields(rawCookie);
+        var flattened = Serialize(fields);
 
         var uin = FirstNonEmpty(
             NormalizeUin(fields.GetValueOrDefault("uin")),
@@ -116,7 +107,7 @@ public static class QQMusicCookiePolicy
             }
         }
 
-        if (fields.ContainsKey("wxopenid") || fields.ContainsKey("wxuin") || fields.ContainsKey("wxrefresh_token"))
+        if (FirstNonEmpty(fields.GetValueOrDefault("wxopenid"), fields.GetValueOrDefault("wxuin"), fields.GetValueOrDefault("wxrefresh_token")) is { Length: > 0 })
         {
             return "1";
         }
@@ -150,7 +141,7 @@ public static class QQMusicCookiePolicy
 
         // "12345678/qqmusic" 这类带路径尾巴的形式也见过：只取开头连续数字。
         // Trailing garbage such as "12345678/qqmusic" has been seen too: keep only the leading digit run.
-        var digits = value.TakeWhile(char.IsDigit).ToArray();
+        var digits = value.TakeWhile(char.IsAsciiDigit).ToArray();
         return digits.Length > 0 ? new string(digits) : string.Empty;
     }
 

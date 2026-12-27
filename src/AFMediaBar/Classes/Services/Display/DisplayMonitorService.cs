@@ -4,6 +4,7 @@ using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
+using static AFMediaBar.Classes.Interop.NativeMethods;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -41,7 +42,7 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
         DisplayMonitorInfo[] next;
         try
         {
-            next = MonitorUtil.GetMonitors()
+            next = MonitorUtil.GetMonitors(includeDisplayNames: true)
                 .Where(IsValid)
                 .Select(ToSnapshot)
                 .ToArray();
@@ -104,8 +105,11 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
     {
         try
         {
+            bool exclusive = NativeMethods.SHQueryUserNotificationState(out var state) == 0 &&
+                state == QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN;
             var foreground = NativeMethods.GetForegroundWindow();
-            if (foreground == IntPtr.Zero || !NativeMethods.IsWindowVisible(foreground) || NativeMethods.IsIconic(foreground))
+            if (foreground == IntPtr.Zero) return exclusive;
+            if (!NativeMethods.IsWindowVisible(foreground) || NativeMethods.IsIconic(foreground))
                 return false;
 
             NativeMethods.GetWindowThreadProcessId(foreground, out var processId);
@@ -117,9 +121,10 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
             if (FullscreenSuspensionPolicy.IsShellClassName(className.ToString()))
                 return false;
 
-            var monitor = MonitorUtil.GetMonitor(foreground);
-            if (!IsValid(monitor))
-                return false;
+            if (exclusive) return !IsShellSurface(className.ToString(), processId);
+            var monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST);
+            var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+            if (monitor == 0 || !GetMonitorInfo(monitor, ref info)) return false;
 
             NativeMethods.RECT bounds;
             if (NativeMethods.DwmGetWindowAttribute(
@@ -132,15 +137,11 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
                 return false;
             }
 
-            var windowBounds = new Rect(
-                bounds.Left,
-                bounds.Top,
-                bounds.Right - bounds.Left,
-                bounds.Bottom - bounds.Top);
-            int style = NativeMethods.GetWindowLong(foreground, -16);
-            int exStyle = NativeMethods.GetWindowLong(foreground, -20);
-            return (exStyle & (0x80 | NativeMethods.WS_EX_TRANSPARENT)) == 0 &&
-                CoversDisplay(foreground, style, windowBounds, monitor.monitorArea, monitor.workArea) &&
+            int style = NativeMethods.GetWindowLong(foreground, GWL_STYLE);
+            int exStyle = NativeMethods.GetWindowLong(foreground, GWL_EXSTYLE);
+            return (exStyle & WS_EX_TRANSPARENT) == 0 &&
+                ((exStyle & 0x80) == 0 && CoversDisplay(foreground, style, bounds, info) ||
+                 (style & WS_POPUP) != 0 && TryGetFullscreenOwner(foreground, processId, monitor, info, out _, out _)) &&
                 !IsShellSurface(className.ToString(), processId);
         }
         catch (Exception exception)
@@ -148,6 +149,24 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
             ServiceFailureLog.Report("DisplayMonitorService", exception);
             return false;
         }
+    }
+
+    internal static bool TryGetFullscreenOwner(nint popup, int processId, nint monitor, MONITORINFOEX info,
+        out nint owner, out uint thread)
+    {
+        const uint rootOwner = 3; // GA_ROOTOWNER
+        owner = GetAncestor(popup, rootOwner);
+        thread = 0;
+        if (owner == 0 || owner == popup) return false;
+        thread = GetWindowThreadProcessId(owner, out int ownerPid);
+        if (thread == 0 || !FullscreenSuspensionPolicy.CanUseFullscreenOwner(processId, ownerPid,
+            GetWindowLong(owner, GWL_EXSTYLE), IsWindowVisible(owner), IsIconic(owner),
+            MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST) == monitor) ||
+            !GetWindowRect(owner, out var bounds) ||
+            !DisplayMonitorService.CoversDisplay(owner, GetWindowLong(owner, GWL_STYLE), bounds, info))
+            return false;
+        var name = new System.Text.StringBuilder(256);
+        return GetClassName(owner, name, name.Capacity) > 0 && !DisplayMonitorService.IsShellSurface(name.ToString(), ownerPid);
     }
 
     // Resolve only plausible fullscreen candidates. No UI Automation, title matching or persistent PID cache.

@@ -139,7 +139,9 @@ public static class TaskbarFreeRangeCalculator
             ? ranges.FirstOrDefault(range => range.Length >= requiredPrimaryPixels && Contains(range, preferredCenterPixel))
             : default;
         var selected = preferred.Length > 0 ? preferred : Select(ranges, position, requiredPrimaryPixels);
-        bool returning = preferred.Length > 0 && !Contains(previous, preferredCenterPixel);
+        bool returnToEdge = position is TaskbarBarPosition.Start or TaskbarBarPosition.End &&
+            selected.Length >= requiredPrimaryPixels && (selected.End <= previous.Start || selected.Start >= previous.End);
+        bool returning = returnToEdge || (preferred.Length > 0 && !Contains(previous, preferredCenterPixel));
         if (!returning && previousSafe && previous.Length >= requiredPrimaryPixels && selected.Length <= previous.Length)
         {
             expansionProbe = null;
@@ -155,7 +157,7 @@ public static class TaskbarFreeRangeCalculator
                 var shared = expansionProbe.Select(range => new TaskbarPrimaryRange(
                         Math.Max(range.Start, selected.Start), Math.Min(range.End, selected.End)))
                     .Where(range => returning
-                        ? range.Length >= requiredPrimaryPixels && Contains(range, preferredCenterPixel)
+                        ? range.Length >= requiredPrimaryPixels && (returnToEdge || Contains(range, preferredCenterPixel))
                         : range.Length > previous.Length)
                     .ToArray();
                 if (shared.Length > 0)

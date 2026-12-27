@@ -480,7 +480,7 @@
                                     Margin="0,0,0,8"
                                     Style="{StaticResource AfSettingsRowDescriptionStyle}"
                                     Text="{DynamicResource Loc.Appearance.Accent.PaletteLabel}" />
-                                <StackPanel Orientation="Horizontal">
+                                <StackPanel x:Name="AccentSwatches" Orientation="Horizontal">
                                     <Button
                                         Width="26"
                                         Height="26"
@@ -490,7 +490,7 @@
                                         Command="{Binding ViewModel.SetAccentColorCommand}"
                                         CommandParameter="#0078D4"
                                         Style="{StaticResource AfSettingsColorSwatchStyle}"
-                                        Tag="#0078D4"
+                                        AutomationProperties.Name="#0078D4"
                                         ToolTip="#0078D4" />
                                     <Button
                                         Width="26"
@@ -501,7 +501,7 @@
                                         Command="{Binding ViewModel.SetAccentColorCommand}"
                                         CommandParameter="#0099BC"
                                         Style="{StaticResource AfSettingsColorSwatchStyle}"
-                                        Tag="#0099BC"
+                                        AutomationProperties.Name="#0099BC"
                                         ToolTip="#0099BC" />
                                     <Button
                                         Width="26"
@@ -512,7 +512,7 @@
                                         Command="{Binding ViewModel.SetAccentColorCommand}"
                                         CommandParameter="#107C10"
                                         Style="{StaticResource AfSettingsColorSwatchStyle}"
-                                        Tag="#107C10"
+                                        AutomationProperties.Name="#107C10"
                                         ToolTip="#107C10" />
                                     <Button
                                         Width="26"
@@ -523,7 +523,7 @@
                                         Command="{Binding ViewModel.SetAccentColorCommand}"
                                         CommandParameter="#876400"
                                         Style="{StaticResource AfSettingsColorSwatchStyle}"
-                                        Tag="#876400"
+                                        AutomationProperties.Name="#876400"
                                         ToolTip="#876400" />
                                     <Button
                                         Width="26"
@@ -534,7 +534,7 @@
                                         Command="{Binding ViewModel.SetAccentColorCommand}"
                                         CommandParameter="#C42B1C"
                                         Style="{StaticResource AfSettingsColorSwatchStyle}"
-                                        Tag="#C42B1C"
+                                        AutomationProperties.Name="#C42B1C"
                                         ToolTip="#C42B1C" />
                                     <Button
                                         Width="26"
@@ -545,7 +545,7 @@
                                         Command="{Binding ViewModel.SetAccentColorCommand}"
                                         CommandParameter="#E3008C"
                                         Style="{StaticResource AfSettingsColorSwatchStyle}"
-                                        Tag="#E3008C"
+                                        AutomationProperties.Name="#E3008C"
                                         ToolTip="#E3008C" />
                                     <Button
                                         Width="26"
@@ -556,7 +556,7 @@
                                         Command="{Binding ViewModel.SetAccentColorCommand}"
                                         CommandParameter="#881798"
                                         Style="{StaticResource AfSettingsColorSwatchStyle}"
-                                        Tag="#881798"
+                                        AutomationProperties.Name="#881798"
                                         ToolTip="#881798" />
                                     <Button
                                         Width="26"
@@ -567,7 +567,7 @@
                                         Command="{Binding ViewModel.SetAccentColorCommand}"
                                         CommandParameter="#7C3AED"
                                         Style="{StaticResource AfSettingsColorSwatchStyle}"
-                                        Tag="#7C3AED"
+                                        AutomationProperties.Name="#7C3AED"
                                         ToolTip="#7C3AED" />
                                     <Button
                                         Width="26"
@@ -578,7 +578,7 @@
                                         Command="{Binding ViewModel.SetAccentColorCommand}"
                                         CommandParameter="#4A545E"
                                         Style="{StaticResource AfSettingsColorSwatchStyle}"
-                                        Tag="#4A545E"
+                                        AutomationProperties.Name="#4A545E"
                                         ToolTip="#4A545E" />
                                     <Button
                                         Width="26"
@@ -588,7 +588,7 @@
                                         Command="{Binding ViewModel.SetAccentColorCommand}"
                                         CommandParameter="#767676"
                                         Style="{StaticResource AfSettingsColorSwatchStyle}"
-                                        Tag="#767676"
+                                        AutomationProperties.Name="#767676"
                                         ToolTip="#767676" />
                                 </StackPanel>
                                 <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
@@ -597,7 +597,7 @@
                                         Style="{StaticResource AfSettingsRowDescriptionStyle}"
                                         Text="{DynamicResource Loc.Appearance.Accent.HexLabel}" />
                                     <TextBox
-                                        x:Name="AccentColorInput" Width="110"
+                                        x:Name="AccentColorInput" Width="110" AutomationProperties.Name="{DynamicResource Loc.Appearance.Accent.HexLabel}"
                                         LostKeyboardFocus="OnAccentColorLostFocus" PreviewKeyDown="OnAccentColorKeyDown"
                                         AutomationProperties.HelpText="{Binding ElementName=AccentColorFeedback, Path=Text}"
                                         Margin="8,0,0,0"

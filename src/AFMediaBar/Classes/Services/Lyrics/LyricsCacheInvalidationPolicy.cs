@@ -33,6 +33,7 @@ public static class LyricsCacheInvalidationPolicy
         }
 
         return propertyName is
+            nameof(AppSettings.LyricsFolder) or
             nameof(AppSettings.LyricsSource) or
             nameof(AppSettings.LyricsMatchStrictness) or
             nameof(AppSettings.LyricsInfoLineFilterEnabled) or

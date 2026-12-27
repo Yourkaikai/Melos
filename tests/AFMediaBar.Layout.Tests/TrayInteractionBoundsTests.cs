@@ -455,6 +455,11 @@ public sealed class TrayInteractionBoundsTests
         var shell = Detached<ShellTrayIconService>();
         var view = Detached<AudioControlViewModel>();
         Set(view, "_trayIconService", shell);
+        var interaction = Detached<AFMediaBar.Classes.Services.Audio.AudioInteractionService>();
+        Set(interaction, "_mediaSessionService", Detached<MediaSessionService>());
+        Set(interaction, "_audioMonitorService", Detached<AudioMonitorService>());
+        Set(view, "_audioInteraction", interaction);
+        Set(view, "_tooltipSourceVersion", interaction.CurrentVolumeContext.SourceVersion);
         Set(view, "_tooltipSourceId", "player");
         Set(view, "_tooltipSourceName", "Player");
         var update = typeof(AudioControlViewModel).GetMethod("OnMediaSnapshotChanged", Private)!;

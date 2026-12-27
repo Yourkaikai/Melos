@@ -4,6 +4,8 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Windows.Media;
@@ -29,7 +31,12 @@ internal static class ArtworkLoader
     private static readonly object CacheGate = new();
     private static LruCache<int, CachedThumbnail>? _thumbnailCache;
     private static readonly ConditionalWeakTable<BitmapSource, BoxedHash> ImageHashes = new();
-    private static readonly HttpClient HttpClient = new(new SocketsHttpHandler { UseCookies = false })
+    private static readonly HttpClient HttpClient = new(new SocketsHttpHandler
+    {
+        UseCookies = false, AllowAutoRedirect = false, UseProxy = false,
+        ConnectCallback = ConnectArtworkAsync, PooledConnectionLifetime = TimeSpan.FromMinutes(3),
+        MaxConnectionsPerServer = 4
+    })
     {
         Timeout = TimeSpan.FromSeconds(8),
         MaxResponseContentBufferSize = 16 * 1024 * 1024
@@ -189,7 +196,10 @@ internal static class ArtworkLoader
         if (TryGetCachedEntry(hashCode, out var cachedEntry) && cachedEntry.DecodeCap == effectiveCap)
         {
             if (cachedEntry.Image is not null)
+            {
                 RememberImageHash(cachedEntry.Image, hashCode);
+                SleeveSources.TryGetValue(cachedEntry.Image, out _);
+            }
             return cachedEntry.Image;
         }
 
@@ -311,7 +321,8 @@ internal static class ArtworkLoader
     /// <returns>冻结的 WPF 位图；下载或解码失败时返回 null。/ Frozen WPF bitmap, or null when download or decoding fails.</returns>
     internal static async Task<BitmapImage?> GetImageFromUrlAsync(
         string url,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        HttpClient? client = null)
     {
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
             return null;
@@ -319,14 +330,14 @@ internal static class ArtworkLoader
         try
         {
             var primaryUri = NormalizeArtworkUri(uri, 800);
-            using (var response = await HttpClient.GetAsync(primaryUri, cancellationToken).ConfigureAwait(false))
+            using (var response = await GetPublicResponseAsync(client ?? HttpClient, primaryUri, cancellationToken).ConfigureAwait(false))
             {
                 if (response.IsSuccessStatusCode)
                     return await DecodeResponseAsync(response.Content, cancellationToken).ConfigureAwait(false);
             }
 
             if (primaryUri == uri) return null;
-            using var fallback = await HttpClient.GetAsync(uri, cancellationToken).ConfigureAwait(false);
+            using var fallback = await GetPublicResponseAsync(client ?? HttpClient, uri, cancellationToken).ConfigureAwait(false);
             return fallback.IsSuccessStatusCode
                 ? await DecodeResponseAsync(fallback.Content, cancellationToken).ConfigureAwait(false)
                 : null;
@@ -339,6 +350,58 @@ internal static class ArtworkLoader
         {
             return null;
         }
+    }
+
+    internal static bool IsPublicArtworkAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        var b = address.GetAddressBytes();
+        if (b.Length == 4)
+            return b[0] is not (0 or 10 or 127) && b[0] < 224 &&
+                !(b[0] == 100 && b[1] is >= 64 and <= 127) &&
+                !(b[0] == 169 && b[1] == 254) &&
+                !(b[0] == 172 && b[1] is >= 16 and <= 31) &&
+                !(b[0] == 192 && b[1] is 0 or 168) &&
+                !(b[0] == 198 && b[1] is 18 or 19);
+        return (b[0] & 0xe0) == 0x20 && !(b[0] == 0x20 && b[1] == 0x02) &&
+            !(b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0);
+    }
+
+    internal static bool AllowsArtworkUrl(Uri uri) =>
+        uri.IsAbsoluteUri && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0 &&
+        !uri.IsLoopback && !uri.IsUnc && uri.HostNameType is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6 &&
+        (!IPAddress.TryParse(uri.IdnHost, out var address) || IsPublicArtworkAddress(address));
+
+    // Validate the actual connected address. A second DNS resolution could return a local address.
+    private static async ValueTask<Stream> ConnectArtworkAsync(SocketsHttpConnectionContext context, CancellationToken token)
+    {
+        var target = context.DnsEndPoint;
+        var addresses = await Dns.GetHostAddressesAsync(target.Host, token).ConfigureAwait(false);
+        var allowed = addresses.Where(IsPublicArtworkAddress).ToArray();
+        if (allowed.Length == 0) throw new HttpRequestException("Artwork address rejected");
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(allowed, target.Port, token).ConfigureAwait(false);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch { socket.Dispose(); throw; }
+    }
+
+    private static async Task<HttpResponseMessage> GetPublicResponseAsync(HttpClient client, Uri uri, CancellationToken token)
+    {
+        for (int redirects = 0; redirects <= 3 && AllowsArtworkUrl(uri); redirects++)
+        {
+            var response = await client.GetAsync(uri, token).ConfigureAwait(false);
+            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return response;
+            using (response)
+            {
+                if (response.Headers.Location is not { } next || !Uri.TryCreate(uri, next, out var resolved) ||
+                    uri.Scheme == Uri.UriSchemeHttps && resolved.Scheme != Uri.UriSchemeHttps) break;
+                uri = resolved;
+            }
+        }
+        throw new HttpRequestException("Invalid artwork location");
     }
 
     private static async Task<BitmapImage?> DecodeResponseAsync(HttpContent content, CancellationToken token)
@@ -360,6 +423,7 @@ internal static class ArtworkLoader
     internal static BitmapSource ForFocus(BitmapSource preview)
     {
         if (!SleeveSources.TryGetValue(preview, out var data)) return preview;
+        for (int attempt = 0; attempt < 2; attempt++)
         try
         {
             using var stream = new MemoryStream(data.Data, writable: false);
@@ -367,6 +431,7 @@ internal static class ArtworkLoader
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
+            if (attempt != 0) image.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
             var longEdge = Math.Min(1024, data.Edge);
             if (preview.PixelWidth >= preview.PixelHeight) image.DecodePixelWidth = longEdge;
             else image.DecodePixelHeight = longEdge;
@@ -377,8 +442,9 @@ internal static class ArtworkLoader
         }
         catch (Exception ex) when (ex is IOException or FormatException or NotSupportedException or System.Runtime.InteropServices.COMException)
         {
-            return preview;
+            if (attempt != 0) return preview;
         }
+        return preview;
     }
 
     internal static void ClearCache()
@@ -398,7 +464,7 @@ internal static class ArtworkLoader
     internal static void TrimCacheToActive()
     {
         int activeHash = CurrentThumbnailHash;
-        SleeveSources.TrimToCount(1);
+        if (activeHash == 0) SleeveSources.Clear();
         lock (CacheGate)
         {
             if (_thumbnailCache is null)
@@ -406,8 +472,10 @@ internal static class ArtworkLoader
                 return;
             }
 
-            if (activeHash != 0 && _thumbnailCache.TryGetValue(activeHash, out _))
+            if (activeHash != 0 && _thumbnailCache.TryGetValue(activeHash, out var active))
             {
+                if (active.Image is not null) SleeveSources.TryGetValue(active.Image, out _);
+                SleeveSources.TrimToCount(1);
                 _thumbnailCache.TrimToCount(1);
                 return;
             }

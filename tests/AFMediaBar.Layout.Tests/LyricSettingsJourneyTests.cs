@@ -181,4 +181,61 @@ public sealed class LyricSettingsJourneyTests
         Assert.AreEqual("NeedDuration", Lookup("kgmusic.exe", 0));
         Assert.AreEqual("NoLyrics", Lookup("kgmusic.exe", 190));
     }
+
+    [STATestMethod]
+    public void Bug1264_SecondaryPreviewPreservesDisabledAndSubsetSettings()
+    {
+        var previous = SettingsManager.Current.Clone();
+        try
+        {
+            SettingsManager.Replace(new AppSettings
+            {
+                LyricsEnabled = true, TwoLineLyricsEnabled = true,
+                LyricsLanguageMode = LyricsLanguageMode.Bilingual,
+                LyricsSecondaryLine = new([LyricsSecondaryLineMode.Romanization])
+            });
+            using var loc = new LocalizationService();
+            var vm = new LyricsViewModel(loc);
+            Assert.AreEqual(1, vm.SecondaryLineEntries.Count);
+            StringAssert.Contains(vm.Example.SecondRow, "wɪnd");
+            SettingsManager.SetLyricsSecondaryLineSettings(new([]));
+            Assert.AreEqual(0, vm.SecondaryLineEntries.Count);
+            Assert.AreEqual(string.Empty, vm.Example.SecondRow);
+            vm.ResetSecondaryLineOrderCommand.Execute(null);
+            Assert.AreEqual(3, vm.SecondaryLineEntries.Count);
+            vm.LyricsEnabled = false;
+            Assert.IsFalse(vm.CanConfigureSecondary);
+        }
+        finally { SettingsManager.Replace(previous); }
+    }
+
+    [STATestMethod]
+    public void Bug1271_RelabelingFolderControlsPreservesARejectedChoice()
+    {
+        var previous = SettingsManager.Current;
+        var language = Translations.ActiveLanguage;
+        try
+        {
+            var page = (LyricsPage)RuntimeHelpers.GetUninitializedObject(typeof(LyricsPage));
+            SongLyricsChoiceTests.AttachChoiceControls(page);
+            SettingsManager.Current = new AppSettings { LyricsFolder = @"C:\Library\MyLyrics" };
+            page.FolderError.Visibility = System.Windows.Visibility.Visible;
+            var update = typeof(LyricsPage).GetMethod("UpdateFolderRow", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            foreach (var next in Enum.GetValues<LocalizationLanguage>())
+            {
+                Translations.SetActiveLanguage(next);
+                update.Invoke(page, null);
+                StringAssert.Contains(AutomationProperties.GetName(page.FolderButton), "MyLyrics");
+                StringAssert.Contains(AutomationProperties.GetName(page.FolderButton), Translations.Get("Lyrics.Folder.Select"));
+                StringAssert.Contains(AutomationProperties.GetName(page.ForgetFolderButton), "MyLyrics");
+                StringAssert.Contains(AutomationProperties.GetName(page.ForgetFolderButton), Translations.Get("Lyrics.Folder.Title"));
+                Assert.AreEqual(System.Windows.Visibility.Visible, page.FolderError.Visibility);
+            }
+            SettingsManager.Current.LyricsFolder = null;
+            update.Invoke(page, null);
+            Assert.AreEqual(Translations.Get("Lyrics.Folder.Select"), AutomationProperties.GetName(page.FolderButton));
+            Assert.AreEqual(System.Windows.Visibility.Collapsed, page.ForgetFolderButton.Visibility);
+        }
+        finally { Translations.SetActiveLanguage(language); SettingsManager.Current = previous; }
+    }
 }

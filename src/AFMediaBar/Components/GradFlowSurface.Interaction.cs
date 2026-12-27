@@ -67,7 +67,10 @@ public sealed partial class GradFlowSurface
     internal string[] GetEffectiveHexColors()
     {
         static string Hex(Point3D p)=>$"#{Math.Clamp((int)Math.Round(p.X*255),0,255):X2}{Math.Clamp((int)Math.Round(p.Y*255),0,255):X2}{Math.Clamp((int)Math.Round(p.Z*255),0,255):X2}";
-        return _shader is null ? [_material.Color1,_material.Color2,_material.Color3] : [Hex(_shader.Color1),Hex(_shader.Color2),Hex(_shader.Color3)];
+        if (_shader is null) return [_material.Color1, _material.Color2, _material.Color3];
+        return [Hex((Point3D)_shader.GetAnimationBaseValue(GradFlowEffect.Color1Property)),
+            Hex((Point3D)_shader.GetAnimationBaseValue(GradFlowEffect.Color2Property)),
+            Hex((Point3D)_shader.GetAnimationBaseValue(GradFlowEffect.Color3Property))];
     }
     internal string BuildConfigurationJson()
     {

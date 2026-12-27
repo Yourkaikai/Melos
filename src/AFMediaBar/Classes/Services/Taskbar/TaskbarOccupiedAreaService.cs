@@ -107,18 +107,18 @@ public sealed class TaskbarOccupiedAreaService
             if (_cache.TryGetValue(key, out var entry))
             {
                 lastCompletedProbeId = entry.ProbeId;
-                if (now - entry.CachedAtUtc < cacheDuration)
+                if (now >= entry.CachedAtUtc && now - entry.CachedAtUtc < cacheDuration)
                 {
                     coldCheck?.Cancel();
                     ranges = entry.Ranges;
                     return true;
                 }
-                if (now - entry.CachedAtUtc <= staleHoldDuration)
+                if (now >= entry.CachedAtUtc && now - entry.CachedAtUtc <= staleHoldDuration)
                     availableCache = entry.Ranges;
             }
 
             if (_activeProbes.TryGetValue(key, out var activeProbe) &&
-                (activeProbe.Generation != _cacheGeneration || now - activeProbe.StartedAtUtc > ProbeResultTimeout || activeProbe.Cancelled))
+                (activeProbe.Generation != _cacheGeneration || now < activeProbe.StartedAtUtc || now - activeProbe.StartedAtUtc > ProbeResultTimeout || activeProbe.Cancelled))
             {
                 // UIA 偶尔会永久卡在失效的 Explorer 树上；只释放这个任务栏的槽位，旧回调靠 probeId 淘汰。
                 // UIA can occasionally remain stuck on a stale Explorer tree forever. Release only this taskbar's slot and discard the old callback by probeId.
@@ -240,7 +240,7 @@ public sealed class TaskbarOccupiedAreaService
             if (_activeProbes.TryGetValue(key, out var activeProbe) &&
                 probeId == activeProbe.Id &&
                 probeGeneration == _cacheGeneration && !activeProbe.Cancelled &&
-                completedAtUtc - probeStartedAtUtc <= ProbeResultTimeout)
+                completedAtUtc >= probeStartedAtUtc && completedAtUtc - probeStartedAtUtc <= ProbeResultTimeout)
             {
                 var hadPrevious = _cache.TryGetValue(key, out var previousEntry);
                 var snapshot = ranges.ToArray();
@@ -278,7 +278,7 @@ public sealed class TaskbarOccupiedAreaService
                 return;
             var now = DateTime.UtcNow;
             if (probe.RetryOf is not null || probe.Check?.IsArmed(probeId) != true ||
-                probe.Generation != _cacheGeneration || now - probe.StartedAtUtc > ProbeResultTimeout)
+                probe.Generation != _cacheGeneration || now < probe.StartedAtUtc || now - probe.StartedAtUtc > ProbeResultTimeout)
             {
                 _activeProbes.Remove(key);
                 if (probe.Generation == _cacheGeneration && !probe.Cancelled)

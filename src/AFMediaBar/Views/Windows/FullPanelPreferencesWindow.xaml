@@ -15,6 +15,7 @@
     WindowStartupLocation="Manual"
     Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
     FontFamily="{DynamicResource AfSettingsTypeface}"
+    FontWeight="{DynamicResource AppTextFontWeight}"
     FontSize="13"
     UseLayoutRounding="True"
     SnapsToDevicePixels="False"
@@ -30,7 +31,7 @@
 
         <Style x:Key="SectionTitle" BasedOn="{StaticResource AfSettingsSectionTitleStyle}" TargetType="TextBlock">
             <Setter Property="FontSize" Value="13" />
-            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
@@ -46,7 +47,7 @@
         <Style x:Key="RowLabel" TargetType="TextBlock">
             <Setter Property="Margin" Value="0,1,10,1" />
             <Setter Property="FontSize" Value="13" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -62,7 +63,7 @@
 
         <Style x:Key="ValueText" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
             <Setter Property="DockPanel.Dock" Value="Right" />
             <Setter Property="Margin" Value="6,0,0,0" />
@@ -131,7 +132,7 @@
         <Style x:Key="SheetChoice" BasedOn="{StaticResource AfSettingsCompactOptionStyle}" TargetType="RadioButton">
             <Setter Property="MinHeight" Value="62" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
             <Setter Property="Padding" Value="3,3" />
             <Setter Property="Margin" Value="0" />
@@ -168,7 +169,7 @@
                                 <Setter TargetName="CardHover" Property="Background" Value="Transparent" />
                                 <Setter TargetName="Preview" Property="Opacity" Value="1" />
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
-                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Preview" Property="Opacity" Value="0.78" />
@@ -253,7 +254,7 @@
                                 <Setter TargetName="InputFrame" Property="BorderBrush" Value="{DynamicResource AfPanelThemeCardRimBrush}" />
                             </Trigger>
                             <Trigger Property="Tag" Value="Invalid">
-                                <Setter TargetName="InputFrame" Property="BorderBrush" Value="#E06070" />
+                                <Setter TargetName="InputFrame" Property="BorderBrush" Value="{DynamicResource AfSettingsValidationBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -265,7 +266,7 @@
         <Style x:Key="SheetPage" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
             <Setter Property="FontSize" Value="14" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
             <Setter Property="Template">
@@ -295,7 +296,7 @@
         <Style x:Key="PictureChoice" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
             <Setter Property="FontSize" Value="13" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
             <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Margin" Value="3,0" />
@@ -339,7 +340,7 @@
         <Style x:Key="LanguageChoice" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
             <Setter Property="FontSize" Value="13" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
             <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
@@ -396,7 +397,7 @@
             <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
             <Setter Property="Padding" Value="10,4" />
             <Setter Property="MinHeight" Value="29" />
             <Setter Property="Cursor" Value="Hand" />
@@ -420,6 +421,7 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfPanelActivePillInkBrush}" />
                                 <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
@@ -437,7 +439,7 @@
             <Setter Property="Background" Value="{DynamicResource AfPanelPrimaryButtonFillBrush}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Foreground" Value="{DynamicResource AfPanelChipCheckInkBrush}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -500,6 +502,7 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfPanelActivePillInkBrush}" />
                                 <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
@@ -781,7 +784,7 @@
                                            Grid.Column="1"
                                            Margin="0,0,8,0"
                                            FontSize="12"
-                                           FontWeight="Medium"
+                                           FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                            Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                                            TextWrapping="Wrap"
                                            VerticalAlignment="Center" />
@@ -892,7 +895,7 @@
                                                    DockPanel.Dock="Right"
                                                    FontSize="11.5"
                                                    FontFamily="Consolas, Segoe UI"
-                                                   FontWeight="Medium"
+                                                   FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                                    Foreground="{DynamicResource AfSettingsMutedTextBrush}"
                                                    VerticalAlignment="Center"
                                                    Text="#171B24" />
@@ -1000,7 +1003,7 @@
                                     <TextBlock x:Name="SolidColorErrorText"
                                                Margin="2,5,0,0"
                                                FontSize="11"
-                                               Foreground="#E56B7A"
+                                               Foreground="{DynamicResource AfSettingsValidationBrush}" AutomationProperties.LiveSetting="Polite"
                                                TextWrapping="Wrap"
                                                Text="{DynamicResource Loc.Panel.Preferences.SolidColor.InvalidHex}"
                                                Visibility="Collapsed" />
@@ -1267,7 +1270,7 @@
                                             </Style>
                                         </StackPanel.Resources>
                                         <TextBlock Text="{DynamicResource Loc.Quick.PreviousLine}" Style="{StaticResource Neighbor}" />
-                                        <TextBlock x:Name="SamplePrimary" FontSize="16" FontWeight="Medium" Margin="0,5,0,0"
+                                        <TextBlock x:Name="SamplePrimary" FontSize="16" FontWeight="{DynamicResource AppTextMediumFontWeight}" Margin="0,5,0,0"
                                                    TextAlignment="Center" TextWrapping="Wrap" />
                                         <TextBlock x:Name="SampleSecondary" FontSize="13" Margin="0,2,0,0" TextAlignment="Center"
                                                    Foreground="{DynamicResource AfSettingsMutedTextBrush}" TextWrapping="Wrap" />
@@ -1283,7 +1286,7 @@
                                             <Ellipse Stroke="{DynamicResource AfSettingsMutedTextBrush}" />
                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource AfSettingsPrimaryTextBrush}" />
                                         </Grid>
-                                        <TextBlock x:Name="SampleCapsule" VerticalAlignment="Center" FontSize="13" FontWeight="Medium" />
+                                        <TextBlock x:Name="SampleCapsule" VerticalAlignment="Center" FontSize="13" FontWeight="{DynamicResource AppTextMediumFontWeight}" />
                                         <TextBlock x:Name="SampleNextLine" VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis"
                                                    FontSize="12" Foreground="{DynamicResource AfSettingsMutedTextBrush}">
                                             <TextBlock.Style>
@@ -1488,7 +1491,7 @@
                     </Grid>
                     <StackPanel x:Name="PanelResetPrompt" Visibility="Collapsed" Margin="16,10,16,12"
                                 KeyboardNavigation.TabNavigation="Cycle">
-                        <TextBlock x:Name="PanelResetTitle" TextWrapping="Wrap" FontSize="13" FontWeight="SemiBold"
+                        <TextBlock x:Name="PanelResetTitle" TextWrapping="Wrap" FontSize="13" FontWeight="{DynamicResource AppTextStrongFontWeight}"
                                    Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
                         <TextBlock Margin="0,4,0,10" Style="{StaticResource Note}"
                                    Text="{DynamicResource Loc.Settings.Reset.PanelHint}" />

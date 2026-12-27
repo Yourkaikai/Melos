@@ -82,7 +82,7 @@ internal static class YouTubeMusicWebPollPolicy
         !string.Equals(previous.Track.SourceId, next.Track.SourceId, StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(previous.Track.Title, next.Track.Title, StringComparison.Ordinal) ||
         !string.Equals(previous.Track.Artist, next.Track.Artist, StringComparison.Ordinal) ||
-        previous.Track.IsPlaying != next.Track.IsPlaying ||
+        previous.Track.IsPlaying != next.Track.IsPlaying || previous.Track.PlaybackRate != next.Track.PlaybackRate ||
         previous.Track.CanPlayPause != next.Track.CanPlayPause ||
         previous.Track.CanSkipNext != next.Track.CanSkipNext ||
         previous.Track.CanSkipPrevious != next.Track.CanSkipPrevious ||
@@ -94,7 +94,7 @@ internal static class YouTubeMusicWebPollPolicy
         DateTimeOffset lastClockProgressAt,
         DateTimeOffset now)
     {
-        if (!track.IsConnected || !track.IsPlaying || lastClockProgressAt == default)
+        if (!track.IsConnected || !track.IsPlaying || !(track.Duration > 0) || lastClockProgressAt == default)
             return false;
 
         var stalledFor = now - lastClockProgressAt;
@@ -183,7 +183,7 @@ internal static class YouTubeMusicWebPollPolicy
                         {
                             IsPlaying = true,
                             Position = ClampPosition(match.Position, page.Track.Duration),
-                            TimelineUpdatedAt = match.TimelineUpdatedAt
+                            PlaybackRate = match.PlaybackRate, TimelineUpdatedAt = match.TimelineUpdatedAt
                         },
                         ClockAdvanced: true);
                 }

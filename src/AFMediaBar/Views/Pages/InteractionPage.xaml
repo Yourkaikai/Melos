@@ -80,7 +80,7 @@
                                 <TextBlock Grid.Row="1" Margin="6,0" VerticalAlignment="Center" TextWrapping="Wrap"
                                     x:Name="WheelGesture" Text="{DynamicResource Loc.Interaction.Preview.Normal}" Style="{StaticResource AfSettingsRowDescriptionStyle}" />
                                 <StackPanel Grid.Row="2" Margin="6,4" VerticalAlignment="Center">
-                                    <TextBlock TextWrapping="Wrap" Text="{Binding SelectedItem.Content, ElementName=ModifierPicker}" FontWeight="SemiBold" />
+                                    <TextBlock TextWrapping="Wrap" Text="{Binding SelectedItem.Content, ElementName=ModifierPicker}" FontWeight="{DynamicResource AppTextStrongFontWeight}" />
                                     <TextBlock TextWrapping="Wrap" x:Name="WheelChord" Text="{DynamicResource Loc.Interaction.Preview.Chord}" Style="{StaticResource AfSettingsRowDescriptionStyle}" />
                                 </StackPanel>
                                 <ui:Button Grid.Row="1" Grid.Column="1" Margin="3" Padding="4,7" HorizontalAlignment="Stretch"

@@ -42,9 +42,9 @@ public static class QQMusicSessionRefresh
     private static async Task<QQMusicCookieCredentials?> RefreshCoreAsync(HttpClient http,
         QQMusicCookieCredentials credentials, CancellationToken cancellationToken)
     {
-        var fields = ParseFields(credentials.RawCookie);
+        var fields = QQMusicCookiePolicy.ParseFields(credentials.RawCookie);
         var openid = First(fields, "openid", "wxopenid", "psrf_qqopenid");
-        var accessToken = First(fields, "access_token", "psrf_qqaccess_token");
+        var accessToken = First(fields, "access_token", "wxaccess_token", "psrf_qqaccess_token");
         var refreshToken = First(fields, "refresh_token", "wxrefresh_token", "psrf_qqrefresh_token");
         var refreshKey = First(fields, "refresh_key") ?? string.Empty;
         if (string.IsNullOrEmpty(openid) || (string.IsNullOrEmpty(refreshToken) && string.IsNullOrEmpty(refreshKey)) || string.IsNullOrEmpty(credentials.MusicTicket))
@@ -111,7 +111,7 @@ public static class QQMusicSessionRefresh
         }
 
         var newKey = keyEl.GetString();
-        if (string.IsNullOrEmpty(newKey))
+        if (string.IsNullOrEmpty(newKey) || !MusicCookieFields.Valid(newKey))
         {
             return null;
         }
@@ -195,19 +195,6 @@ public static class QQMusicSessionRefresh
         });
     }
 
-    private static Dictionary<string, string> ParseFields(string raw)
-    {
-        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var pair in raw.Split(';'))
-        {
-            var i = pair.IndexOf('=');
-            if (i <= 0) continue;
-            fields[pair[..i].Trim()] = pair[(i + 1)..].Trim();
-        }
-
-        return fields;
-    }
-
     private static string? First(Dictionary<string, string> fields, params string[] keys)
     {
         foreach (var key in keys)
@@ -223,13 +210,14 @@ public static class QQMusicSessionRefresh
 
     private static string PatchField(string rawCookie, string key, string value)
     {
+        if (!MusicCookieFields.Valid(value)) return rawCookie;
         var parts = rawCookie.Split(';').Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
         var found = false;
         for (var i = 0; i < parts.Count; i++)
         {
             var eq = parts[i].IndexOf('=');
             if (eq <= 0) continue;
-            if (!parts[i][..eq].Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!parts[i][..eq].Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
             parts[i] = $"{key}={value}";
             found = true;
         }

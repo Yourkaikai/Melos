@@ -98,7 +98,7 @@ public sealed class PlayerFavoritesAndKuwoTests
     [TestMethod]
     public void YouTubeMusicBrowserProcessesScopesWebSourcesStrictly()
     {
-        CollectionAssert.AreEqual(new[] { "ego" }, YouTubeMusicFavorite.BrowserProcesses("YouTubeMusic.Web:ego"));
+        CollectionAssert.AreEqual(new[] { "ego", "egolite" }, YouTubeMusicFavorite.BrowserProcesses("YouTubeMusic.Web:ego"));
         CollectionAssert.AreEqual(new[] { "chrome" }, YouTubeMusicFavorite.BrowserProcesses("YouTubeMusic.Web:chrome"));
         Assert.AreEqual(0, YouTubeMusicFavorite.BrowserProcesses("YouTubeMusic.Web:unknown").Length);
         CollectionAssert.AreEqual(new[] { "chrome" }, YouTubeMusicFavorite.BrowserProcesses("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod"));
@@ -109,7 +109,7 @@ public sealed class PlayerFavoritesAndKuwoTests
     public async Task DisposedProvidersAndInvalidHandlesReturnSafelyWithoutThrowing()
     {
         Assert.IsNull(KuwoFooter.Read(0));
-        Assert.IsNull(SodaFavorite.ReadPlayerIcon(0, 0, 0, 20, 20));
+        Assert.IsNull(SodaFavorite.ReadPlayerIcon(0, 0, 0, 20, 20, Environment.ProcessId, CancellationToken.None));
 
         var kuwo = new KuwoMusicMediaProvider();
         kuwo.Dispose();

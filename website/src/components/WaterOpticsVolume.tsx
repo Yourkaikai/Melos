@@ -1,3 +1,4 @@
+import { watchPixelRatio } from '../motion/watchPixelRatio';
 import { useEffect, useRef, useState } from 'react';
 import { scrollChoreographer } from '../motion/scrollChoreographer';
 import type { Locale } from '../data/content';
@@ -18,6 +19,7 @@ function roundedPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
 
 interface WaterOpticsVolumeProps {
   volume: number; // 0..100
+  initialVolume?: number;
   onChange: (nextPercent: number) => void;
   onToggleMute: () => void;
   theme: 'dark' | 'light';
@@ -476,6 +478,7 @@ class MelosWaterKernel {
 
 export function WaterOpticsVolume({
   volume,
+  initialVolume = volume,
   onChange,
   onToggleMute,
   theme,
@@ -492,7 +495,10 @@ export function WaterOpticsVolume({
   const [rubberEdge, setRubberEdge] = useState<'none' | 'min' | 'max'>('none');
   const [dragging, setDragging] = useState(false);
   const kernelRef = useRef<MelosWaterKernel | null>(null);
-  if (!kernelRef.current) kernelRef.current = new MelosWaterKernel();
+  if (!kernelRef.current) {
+    kernelRef.current = new MelosWaterKernel();
+    kernelRef.current.triggerVolume(initialVolume, 0, true);
+  }
   const stateRef = useRef({ theme, paused: ambientPaused });
   const lastHoverXRef = useRef<{ x: number; t: number } | null>(null);
   const touchGestureRef = useRef<{
@@ -1458,13 +1464,19 @@ export function WaterOpticsVolume({
     resize();
     kick();
 
-    const ro = new ResizeObserver(() => {
+    const rescale = () => {
       if (rafId) cancelAnimationFrame(rafId);
       rafId = 0;
       resize();
       kick();
-    });
+    };
+    const ro = new ResizeObserver(rescale);
     ro.observe(canvas);
+    const stopWatchingScale = watchPixelRatio(rescale);
+    document.fonts?.addEventListener('loadingdone', rescale);
+    document.fonts?.ready.then(() => {
+      if (redraw.current === kick) rescale();
+    });
 
     const io = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
@@ -1487,6 +1499,8 @@ export function WaterOpticsVolume({
     return () => {
       redraw.current = null;
       if (rafId) cancelAnimationFrame(rafId);
+      stopWatchingScale();
+      document.fonts?.removeEventListener('loadingdone', rescale);
       ro.disconnect();
       io.disconnect();
       document.removeEventListener('visibilitychange', onVis);
@@ -1590,7 +1604,19 @@ export function WaterOpticsVolume({
     lastHoverXRef.current = { x: e.clientX, t: now };
   }
 
-  function endGesture(e: React.PointerEvent<HTMLDivElement>) {
+  // An uncaptured touch can leave the element before the intent threshold.
+  // Allow a normal onPointerUp to commit its tap before the window fallback.
+  useEffect(() => {
+    if (embedded) return;
+    window.addEventListener('pointerup', endGesture);
+    window.addEventListener('pointercancel', endGesture);
+    return () => {
+      window.removeEventListener('pointerup', endGesture);
+      window.removeEventListener('pointercancel', endGesture);
+    };
+  }, [embedded]);
+
+  function endGesture(e: Pick<PointerEvent, 'pointerId'>) {
     if (pointer.current !== e.pointerId) return;
     pointer.current = null;
     touchGestureRef.current = lastHoverXRef.current = null;

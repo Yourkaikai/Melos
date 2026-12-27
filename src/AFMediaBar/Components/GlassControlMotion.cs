@@ -153,6 +153,7 @@ public static class GlassControlMotion
             control.LostKeyboardFocus += FocusLost;
             control.IsKeyboardFocusedChanged += AvailabilityChanged;
             control.IsEnabledChanged += AvailabilityChanged;
+            control.IsVisibleChanged += AvailabilityChanged;
             if (control.IsLoaded) Refresh(false);
         }
 
@@ -171,6 +172,7 @@ public static class GlassControlMotion
             control.LostKeyboardFocus -= FocusLost;
             control.IsKeyboardFocusedChanged -= AvailabilityChanged;
             control.IsEnabledChanged -= AvailabilityChanged;
+            control.IsVisibleChanged -= AvailabilityChanged;
             Reset();
             _attached = false;
         }
@@ -180,14 +182,18 @@ public static class GlassControlMotion
         private void Reset() { _pointerDown = _keyDown = false; SetVisualState(control, false, false, false); }
         private void Loaded(object sender, RoutedEventArgs e) => Refresh(false);
         private void Unloaded(object sender, RoutedEventArgs e) => Reset();
-        private void PointerChanged(object sender, MouseEventArgs e) => Refresh();
+        private void PointerChanged(object sender, MouseEventArgs e)
+        {
+            if (!control.IsMouseOver && !control.IsMouseCaptureWithin) _pointerDown = false;
+            Refresh();
+        }
         private void PointerDown(object sender, MouseButtonEventArgs e) { _pointerDown = true; Refresh(); }
         private void PointerUp(object sender, MouseButtonEventArgs e) { _pointerDown = false; Refresh(); }
         private void CaptureLost(object sender, MouseEventArgs e) { _pointerDown = false; Refresh(); }
-        private void FocusLost(object sender, KeyboardFocusChangedEventArgs e) { _keyDown = false; Refresh(); }
+        private void FocusLost(object sender, KeyboardFocusChangedEventArgs e) { _pointerDown = _keyDown = false; Refresh(); }
         private void AvailabilityChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
-            if (!control.IsEnabled) _pointerDown = _keyDown = false;
+            if (!control.IsEnabled || !control.IsVisible) { Reset(); return; }
             Refresh();
         }
         private void KeyDown(object sender, KeyEventArgs e)

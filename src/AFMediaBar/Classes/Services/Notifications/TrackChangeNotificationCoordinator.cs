@@ -46,8 +46,10 @@ public sealed class TrackChangeNotificationCoordinator : IDisposable
         var shouldNotify = _policy.ShouldNotify(snapshot, out var changedTrack);
         if (changedTrack || !string.Equals(_presentedTrackIdentity, identity, StringComparison.Ordinal))
         {
+            bool hadPresentation = _presentedTrackIdentity is not null;
             _presentedTrackIdentity = null;
             _presentedSnapshot = null;
+            if (hadPresentation) DismissRequested?.Invoke(this, EventArgs.Empty);
         }
 
         if (!shouldNotify)
@@ -96,8 +98,10 @@ public sealed class TrackChangeNotificationCoordinator : IDisposable
     {
         if (!SettingsManager.Current.TrackChangeNotification.Enabled)
         {
+            bool hadPresentation = _presentedTrackIdentity is not null;
             _presentedTrackIdentity = null;
             _presentedSnapshot = null;
+            if (hadPresentation) DismissRequested?.Invoke(this, EventArgs.Empty);
             DismissRequested?.Invoke(this, EventArgs.Empty);
         }
     }

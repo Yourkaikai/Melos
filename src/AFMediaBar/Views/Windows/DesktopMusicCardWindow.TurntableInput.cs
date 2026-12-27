@@ -30,6 +30,8 @@ public partial class DesktopMusicCardWindow
             _underFocus = false;
             return;
         }
+        // A child zoom window inherits the topmost group even if the owner moves down.
+        CloseTurntableZoom();
         if (Topmost)
         {
             _underFocus = true;

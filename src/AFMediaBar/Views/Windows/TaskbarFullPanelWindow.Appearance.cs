@@ -182,9 +182,10 @@ public partial class TaskbarFullPanelWindow
             // passes through equal luminance. Commit both together on a polarity flip.
             if (hadPalette && (field.IsLightSurface != previousLightSurface ||
                 field.UsesCloudPink != _activeColorField.UsesCloudPink)) animate = false;
-            if (field.UsesCloudPink != _activeColorField.UsesCloudPink)
+            field = PanelColorFieldPolicy.EnsureActiveHeart(field);
+            if (field.UsesCloudPink || TitleText.Effect is Components.AlbumInkContour)
             {
-                var contour = field.UsesCloudPink ? new Components.AlbumInkContour(field.DockInkStrong) : null;
+                var contour = Components.AlbumInkContour.Resolve(this, field.UsesCloudPink, field.DockInkStrong);
                 TitleText.Effect = contour;
                 KineticLyricStage.Effect = contour;
             }
@@ -285,7 +286,8 @@ public partial class TaskbarFullPanelWindow
             TintGradient("HiFiHeroAuraBrush",
                 [Alpha(field.IsLightSurface ? field.FieldEnd : Detail(heroLight.Primary, 0.54), 0x36),
                     Alpha(Detail(heroLight.Secondary, 0.49), 0x10), Alpha(Detail(heroLight.Secondary, 0.49), 0)], animate, fieldDuration);
-            TintGradient("HiFiThumbFill", [Mix(highlight, Colors.White, 0.42), Colors.White], animate, detailDuration);
+            TintGradient("HiFiThumbFill", field.IsLightSurface ? [field.DockInkStrong, field.DockInkStrong] : [Mix(highlight, Colors.White, 0.42), Colors.White], animate, detailDuration);
+            TintSolid("HiFiThumbStroke", field.DockInkStrong, animate, detailDuration);
             TintSolid("HiFiThumbGlow", accent, animate, detailDuration);
 
             // Adaptive Color-Field UI Resources (Dark Chromatic vs Light Alabaster)
@@ -610,11 +612,11 @@ public partial class TaskbarFullPanelWindow
             return;
         }
         target.SetValue(property, current);
-        var anim = new PointAnimation(current, destination, duration)
+        var anim = DisplayRefreshRatePolicy.AtCurrentRate(new PointAnimation(current, destination, duration)
         {
             EasingFunction = PointEaseInOut,
             FillBehavior = FillBehavior.Stop
-        };
+        });
         anim.Completed += (_, _) =>
         {
             target.SetValue(property, destination);

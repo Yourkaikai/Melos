@@ -237,7 +237,7 @@
   function loadScript(name) {
     return new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = 'amll/' + name + '?v=20261226-focus';
+      script.src = 'amll/' + name + '?v=20261227-focus';
       script.onload = resolve;
       script.onerror = () => reject(new Error(name));
       document.head.append(script);
@@ -270,7 +270,17 @@
       // AMLL reports a settled frame after the new album has finished blending.
       // A paused stage needs that frame even though its own animation loop is asleep.
       class StageAlbumRenderer extends window.FocusAMLL.MeshGradientRenderer {
+        pause() {
+          super.pause();
+          this.lastFrameTime = NaN;
+        }
         onRedraw(time, elapsed) {
+          // Never spend an entire cover transition in the first frame after a stall.
+          if (elapsed > 100) {
+            if (Number.isFinite(this.flowSpeed))
+              time = this.frameTime = time - (elapsed - 100) * this.flowSpeed;
+            elapsed = 100;
+          }
           const settled = super.onRedraw(time, elapsed);
           if (settled && needsStill && !pendingAlbum && active && !document.hidden) {
             needsStill = false;
@@ -285,8 +295,10 @@
       canvas.addEventListener('webglcontextlost', e => { if (e.target === canvas) contextLost = true; });
       canvas.addEventListener('webglcontextrestored', e => { if (e.target === canvas) {
         contextLost = false;
-        needsStill = true;
-        document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: lastTheme }));
+        lastSource = undefined;
+        // The FBO is still empty here. Let onRedraw publish a settled frame.
+        needsStill = active;
+        if (!active) mesh?.pause();
       } });
       document.body.append(canvas);
     } catch (error) {
@@ -334,19 +346,32 @@
     }
     lastTheme = theme;
     const source = sleeveSource || window.previewCovers?.[covers[theme].index];
-    if (lastSource !== source) {
+    if (!contextLost && lastSource !== source) {
       lastSource = source;
       needsStill = frozen;
       if (source) {
-        const image = new Image();
-        image.src = source;
-        const load = mesh.setAlbum(image);
+        const renderer = mesh;
+        const fallback = window.previewCovers?.[covers[theme].index];
+        async function submit(url) {
+          const image = new Image();
+          image.src = url;
+          if (image.decode) await image.decode();
+          if (image.complete && !image.naturalWidth) throw new Error('Empty album image');
+          if (renderer === mesh && lastSource === source) await renderer.setAlbum(image);
+        }
+        const load = submit(source).catch(error => {
+          if (fallback && fallback !== source && renderer === mesh && lastSource === source) return submit(fallback);
+          throw error;
+        });
         pendingAlbum = load;
         load.catch((error) => {
+          if (pendingAlbum === load) lastSource = undefined;
           console.warn('无法载入 AMLL 封面', error);
         }).finally(() => {
-          if (pendingAlbum === load) pendingAlbum = undefined;
+          if (pendingAlbum !== load) return;
+          pendingAlbum = undefined;
           if (!active) mesh?.pause();
+          else if (needsStill) mesh?.resume();
         });
       }
     }
@@ -415,6 +440,7 @@
       oldCanvas.width = oldCanvas.height = 1;
     }
     canvas = mesh = pendingAlbum = lastSize = lastTheme = lastSource = undefined;
+    if (lightLayer) lightLayer.width = lightLayer.height = 1;
     film = sceneFade = lightLayer = cachedLight = cachedMaterial = undefined;
     contextLost = false;
   }

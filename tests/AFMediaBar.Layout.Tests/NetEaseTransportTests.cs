@@ -545,7 +545,7 @@ public sealed class NetEaseTransportTests
         Assert.IsFalse(passive.Contains("WithModeRendererAsync", StringComparison.Ordinal));
         var minimized = File.ReadAllText(Path.Combine(dir, "NetEaseProgress.Minimized.cs"));
         var cycle = minimized[minimized.IndexOf("Task<bool> WithModeRendererAsync", StringComparison.Ordinal)..];
-        StringAssert.Contains(cycle, "await Gate.WaitAsync()");
+        StringAssert.Contains(cycle, "await Gate.WaitAsync(TimeSpan.FromMilliseconds(1200))");
         StringAssert.Contains(cycle, "WithMinimizedRendererAsync(host, browser, pid, Ready");
         StringAssert.Contains(cycle, "finally { Gate.Release(); }");
         var service = File.ReadAllText(Path.Combine(dir, "MediaSessionService.cs"));

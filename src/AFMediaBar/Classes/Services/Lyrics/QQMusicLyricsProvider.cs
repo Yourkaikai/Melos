@@ -20,6 +20,14 @@ namespace AFMediaBar.Classes.Services.Lyrics;
 public sealed class QQMusicLyricsProvider : ILyricsProvider
 {
     private readonly Api _api = new();
+    private static readonly System.Text.UTF8Encoding StrictUtf8 = new(false, true);
+
+    internal static string? DecodeLegacyField(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return value;
+        try { return StrictUtf8.GetString(Convert.FromBase64String(value)); }
+        catch (Exception e) when (e is FormatException or System.Text.DecoderFallbackException) { return value; }
+    }
     private readonly Func<LyricsRequest, CancellationToken, Task<(QQMusicSearchResult? Candidate, bool Ambiguous)>> _desktopLookup;
     private readonly Func<LyricsRequest, CancellationToken, Task<QQMusicSearchResult?>> _catalogLookup;
     private readonly Func<TrackMetadata, CompareHelper.MatchType, CancellationToken, IReadOnlyList<string>?, Task<QQMusicSearchResult?>> _fallbackSearch;
@@ -166,27 +174,9 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
                 .ConfigureAwait(false);
             if (raw is not null)
             {
-                // 旧接口通常返回 Base64 编码，但某些曲目（外语歌、老歌等）直接返回未编码的明文 LRC。
-                // 优先尝试 Decode()，若格式不符（FormatException）则直接使用未解码的明文字符串。
-                // Legacy endpoint usually returns Base64, but some tracks (foreign/older songs) return plain-text LRC directly.
-                // Try Decode() first; on FormatException fall back to the unencoded text.
-                try
-                {
-                    var legacy = raw.Decode();
-                    if (!string.IsNullOrWhiteSpace(legacy?.Lyric))
-                    {
-                        return (legacy.Lyric, legacy.Trans);
-                    }
-                }
-                catch (FormatException)
-                {
-                    // 不是 Base64，说明本就是明文 LRC
-                }
-
+                // The main and translated fields may use different encodings.
                 if (!string.IsNullOrWhiteSpace(raw.Lyric))
-                {
-                    return (raw.Lyric, raw.Trans);
-                }
+                    return (DecodeLegacyField(raw.Lyric), DecodeLegacyField(raw.Trans));
             }
 
             return (null, null);

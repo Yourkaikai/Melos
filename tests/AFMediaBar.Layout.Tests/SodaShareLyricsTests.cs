@@ -139,4 +139,26 @@ public sealed class SodaShareLyricsTests
         if (expected)
             Assert.AreEqual(expectedUrl, actual.AbsoluteUri);
     }
+
+    [TestMethod]
+    public void Bug1252_LongRecordingAndOneMillisecondDriftKeepWordCues()
+    {
+        var page = Page.Replace("\"duration\":100", "\"duration\":4200")
+            .Replace("\"startMs\":1000,\"endMs\":1500", "\"startMs\":999,\"endMs\":2001");
+        var result = SodaShareLyrics.Parse(Encoding.UTF8.GetBytes(page), Id);
+        Assert.IsNotNull(result);
+        var word = result.Lyrics.Document.Lines[0].Words.Single();
+        Assert.AreEqual(1d, word.Start);
+        Assert.AreEqual(2d, word.End);
+        Assert.AreEqual("SodaShare:" + Id, result.Lyrics.TimingKey);
+    }
+
+    [TestMethod]
+    public void Bug1253_PreserveUnicodeQueryAndSplitInvisibleDelimiters()
+    {
+        Assert.AreEqual(0, ShareLinkExtractor.ExtractHttpsCandidates("https://").Count);
+        var raw = Link + "&from=测试";
+        Assert.AreEqual(raw, ShareLinkExtractor.ExtractHttpsCandidates(raw).Single());
+        Assert.AreEqual(Link, ShareLinkExtractor.ExtractHttpsCandidates("\u200B" + Link + "\uFEFF").Single());
+    }
 }

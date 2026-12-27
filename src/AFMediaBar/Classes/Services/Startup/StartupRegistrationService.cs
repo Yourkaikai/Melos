@@ -25,7 +25,8 @@ public sealed class StartupRegistrationService
     public StartupRegistrationService(InstalledApplicationProbe installation) => _installation = installation;
 
     internal bool IsIsolated => SettingsPersistenceService.HasIsolatedDataDirectoryOverride;
-    internal string? LastFailure { get; private set; }
+    private string? _lastFailureKey;
+    internal string? LastFailure => _lastFailureKey is { } key ? Translations.Get(key) : null;
     internal (bool Enabled, bool Automatic)? FailedRequest { get; private set; }
 
     /// <summary>
@@ -40,7 +41,7 @@ public sealed class StartupRegistrationService
 
     private string? Apply(bool enabled, bool automatic)
     {
-        LastFailure = ApplyCore(enabled, automatic);
+        _lastFailureKey = ApplyCore(enabled, automatic);
         FailedRequest = LastFailure is null ? null : (enabled, automatic);
         return LastFailure;
     }
@@ -54,21 +55,25 @@ public sealed class StartupRegistrationService
 
         var executable = ResolveExecutablePath();
         if (executable is null)
-            return Translations.Get("Service.Startup.ExecutablePathUnavailable");
+            return "Service.Startup.ExecutablePathUnavailable";
 
         try
         {
-            return ApplyVerified(enabled, automatic, executable, () => _installation.Probe().IsInstalled,
+            return VerifyChange(enabled, automatic, executable, () => _installation.Probe().IsInstalled,
                 ReadCommand, WriteIfUnchanged);
         }
         catch (Exception exception)
         {
             ServiceFailureLog.Report("StartupRegistrationService", exception);
-            return exception.Message;
+            return "About.Startup.Unknown";
         }
     }
 
     internal static string? ApplyVerified(bool enabled, bool automatic, string executable,
+        Func<bool> installed, Func<string?> read, Action<string?, string?> writeIfUnchanged) =>
+        VerifyChange(enabled, automatic, executable, installed, read, writeIfUnchanged) is { } key ? Translations.Get(key) : null;
+
+    private static string? VerifyChange(bool enabled, bool automatic, string executable,
         Func<bool> installed, Func<string?> read, Action<string?, string?> writeIfUnchanged)
     {
         var existing = read();
@@ -85,10 +90,10 @@ public sealed class StartupRegistrationService
         // external policy by repeatedly recreating a removed entry.
         var confirmed = read();
         if (!StartupRegistrationPolicy.NeedsChange(confirmed, executable, enabled)) return null;
-        return Translations.Get(!enabled ? "About.Startup.StillRegistered" :
+        return !enabled ? "About.Startup.StillRegistered" :
             string.IsNullOrWhiteSpace(confirmed) ? "About.Startup.Missing" :
             !StartupRegistrationPolicy.Matches(confirmed, executable) ? "About.Startup.OtherCopy" :
-            "About.Startup.Unknown");
+            "About.Startup.Unknown";
     }
 
     private static void WriteIfUnchanged(string? expected, string? replacement)
@@ -143,7 +148,7 @@ public sealed class StartupRegistrationService
                  !StartupRegistrationPolicy.NeedsChange(command, executable, requested.Enabled)))
             {
                 FailedRequest = null;
-                LastFailure = null;
+                _lastFailureKey = null;
             }
             return state;
         }

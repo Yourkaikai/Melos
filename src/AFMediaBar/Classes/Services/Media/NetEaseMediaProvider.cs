@@ -71,16 +71,18 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _lookupGate = new();
     private readonly object _memoryGate = new();
+    private int _resetRetry;
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
     private CancellationTokenSource? _lyricsLookup;
     private CancellationTokenSource? _cancellation;
+    private readonly SemaphoreSlim _pollGate = new(1, 1);
     private volatile MemoryPruneLevel _pruneLevel;
     private NetEase? _memoryPlayer;
     private int _memoryPlayerId;
     private int _failedMemoryPlayerId;
     private long _failedMemoryCreation;
     private int _memoryFailureCount;
-    private DateTimeOffset _nextMemoryRetryAtUtc;
+    private long _nextMemoryRetryAt;
     private bool _canSendTransport;
     private sealed record SystemControls(bool Play, bool Pause, bool Previous, bool Next);
     private volatile SystemControls? _systemControls;
@@ -155,6 +157,16 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     /// </summary>
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(AppSettings.SongLyricsChoices))
+        {
+            if (_lyricsCache.ConsumeChoiceChangeFor(_snapshots.Current))
+            {
+                CancelLyricsLookup();
+                SignalWake();
+            }
+            return;
+        }
+
         if (e.PropertyName == nameof(AppSettings.SmtcSourceFilter) ||
             e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
         {
@@ -178,6 +190,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
 
         CancelLyricsLookup();
         _lyricsCache.Clear();
+        SignalWake();
     }
 
     /// <summary>
@@ -351,7 +364,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 _memoryPlayerId = processId;
                 _failedMemoryPlayerId = 0;
                 _memoryFailureCount = 0;
-                _nextMemoryRetryAtUtc = default;
+                _nextMemoryRetryAt = default;
                 _canSendTransport = NetEaseTransport.CanSend(processId);
                 return true;
             }
@@ -424,7 +437,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         double positionSeconds,
         Func<bool>? stillSelected = null,
         Action<MediaSnapshot>? onConfirmed = null,
-        bool allowPlayerWindow = false, bool dismissPromotion = false)
+        bool allowPlayerWindow = false, bool dismissPromotion = false, CancellationToken cancellationToken = default)
     {
         var expectedSnapshot = CurrentInfo;
         var currentSnapshot = _snapshots.Current;
@@ -441,21 +454,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         var expected = expectedSnapshot!.Value;
         var current = currentSnapshot!;
 
-        bool IsUiStillSelected()
-        {
-            if (stillSelected is null)
-                return true;
-            if (_dispatcher.CheckAccess())
-                return stillSelected();
-            try
-            {
-                return !_dispatcher.HasShutdownStarted && _dispatcher.Invoke(stillSelected);
-            }
-            catch (TaskCanceledException) when (_dispatcher.HasShutdownStarted)
-            {
-                return false;
-            }
-        }
+        bool IsUiStillSelected() => !_dispatcher.HasShutdownStarted && !cancellationToken.IsCancellationRequested &&
+            (stillSelected?.Invoke() ?? true);
 
         if (!IsUiStillSelected())
         {
@@ -518,7 +518,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             IsSameTrack,
             TryReadClock,
             _canSendTransport,
-            allowPlayerWindow, dismissPromotion).ConfigureAwait(false);
+            allowPlayerWindow, dismissPromotion, cancellationToken).ConfigureAwait(false);
 
         if (!seekResult.Confirmed)
             return UnconfirmedSeekResult(seekResult, _canSendTransport, allowPlayerWindow || dismissPromotion, IsSameTrack());
@@ -614,13 +614,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             return;
         }
 
-        lock (_memoryGate)
-        {
-            _failedMemoryPlayerId = 0;
-            _memoryFailureCount = 0;
-            _nextMemoryRetryAtUtc = default;
-        }
-
+        Interlocked.Exchange(ref _resetRetry, 1);
         Start();
         SignalWake();
     }
@@ -642,7 +636,6 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         _artworkCache.Clear();
         _lyricsCache.Clear();
         StopPolling();
-        ResetMemoryPlayer(clearFailureBackoff: true);
         _wakeSignal.Dispose();
     }
 
@@ -754,18 +747,27 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     private void StopPolling()
     {
         MediaProviderPolling.Stop(ref _cancellation);
-        ResetMemoryPlayer();
     }
 
     private async Task PollAsync(CancellationTokenSource cancellation, CancellationToken token)
     {
         try
         {
-            while (!token.IsCancellationRequested && CanPoll())
+            await _pollGate.WaitAsync().ConfigureAwait(false);
+            while (ReferenceEquals(Volatile.Read(ref _cancellation), cancellation) &&
+                   !token.IsCancellationRequested && CanPoll())
             {
                 int delay;
-                lock (_memoryGate)
                 {
+                    if (Interlocked.Exchange(ref _resetRetry, 0) != 0)
+                    {
+                        lock (_memoryGate)
+                        {
+                            _failedMemoryPlayerId = 0;
+                            _memoryFailureCount = 0;
+                            _nextMemoryRetryAt = default;
+                        }
+                    }
                     if (token.IsCancellationRequested) break;
                     if (!ReferenceEquals(Volatile.Read(ref _cancellation), cancellation)) break;
                     PlayerInfo? playerInfo = null;
@@ -813,6 +815,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         }
         finally
         {
+            ResetMemoryPlayer(clearFailureBackoff: _isDisposed);
+            _pollGate.Release();
             Interlocked.CompareExchange(ref _cancellation, null, cancellation);
             cancellation.Dispose();
         }
@@ -840,14 +844,14 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             return null;
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var now = Environment.TickCount64;
         lock (_memoryGate)
         {
             token.ThrowIfCancellationRequested();
             if (_memoryPlayer is null || !_memoryPlayer.Validate(processId))
             {
                 var created = PlayerWindowAccess.CreationTime(processId);
-                if (_failedMemoryPlayerId == processId && created == _failedMemoryCreation && now < _nextMemoryRetryAtUtc)
+                if (_failedMemoryPlayerId == processId && created == _failedMemoryCreation && now < _nextMemoryRetryAt)
                 {
                     return TryReadWindowCaptionFallback(hwnd, processId);
                 }
@@ -888,7 +892,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             // caption plus active local audio can still connect this source without inventing a clock.
             _failedMemoryPlayerId = 0;
             _memoryFailureCount = 0;
-            _nextMemoryRetryAtUtc = default;
+            _nextMemoryRetryAt = default;
             return memorySample ?? (string.IsNullOrWhiteSpace(caption) || _memoryPlayer.IsAwaitingMetadataFallback
                 ? null
                 : TryReadWindowCaptionFallback(hwnd, processId, requireActiveAudio: true, knownCaption: caption));
@@ -1048,7 +1052,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         _failedMemoryCreation = created;
         _memoryFailureCount = first ? 1 : Math.Min(_memoryFailureCount + 1, MemoryRetryBackoff.Length);
         var delay = MemoryRetryBackoff[_memoryFailureCount - 1];
-        _nextMemoryRetryAtUtc = DateTimeOffset.UtcNow + delay;
+        _nextMemoryRetryAt = Environment.TickCount64 + (long)delay.TotalMilliseconds;
         if (first)
             AppLogService.Current?.Warn("NetEase", $"Player state unavailable, retry in {delay.TotalSeconds:0}s ({error.GetType().Name}).");
     }
@@ -1067,7 +1071,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             {
                 _failedMemoryPlayerId = 0;
                 _memoryFailureCount = 0;
-                _nextMemoryRetryAtUtc = default;
+                _nextMemoryRetryAt = default;
             }
         }
         CancelLyricsLookup();
@@ -1128,13 +1132,13 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         if (changed) CancelLyricsLookup();
 
         var artworkKey = ArtworkKey(info, trackKey);
-        var artwork = _artworkCache.Get(artworkKey);
+        var artwork = _artworkCache.Select(artworkKey);
         var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
             lyrics = _snapshots.Current?.Lyrics;
         PublishSnapshot(CreateSnapshot(info, sampledAt, artwork, lyrics));
-        if (artwork is null && _artworkCache.TryBeginLoad(artworkKey))
-            _ = LoadArtworkAsync(artworkKey, info, version, token);
+        if (artwork is null && _artworkCache.TryBeginLoad(artworkKey, token, out var artworkToken))
+            _ = LoadArtworkAsync(artworkKey, info, version, artworkToken);
         if (!hasCachedLyrics)
         {
             CancellationTokenSource? lookup = null;
@@ -1220,7 +1224,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         {
             ImageSource? artwork = !string.IsNullOrWhiteSpace(info.Cover)
                 ? await ArtworkLoader.GetImageFromUrlAsync(info.Cover, token)
-                : await _onlineArtworkService.GetArtworkAsync(info.Title, info.Artists, info.Album, token);
+                : null;
+            artwork ??= await _onlineArtworkService.GetArtworkForSourceAsync(PrimarySourceId, info.Title, info.Artists, info.Album, token);
             var current = _snapshots.Current;
             if (!token.IsCancellationRequested && !_isDisposed && version == _version &&
                 CurrentInfo is { } currentInfo &&
@@ -1290,6 +1295,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 PublishSnapshot(current with { Lyrics = result }, current);
         }
 
+        LyricsCache.Binding? binding = null;
         try
         {
             var isCaptionFallback = info.Identity.StartsWith(CaptionIdentityPrefix, StringComparison.Ordinal);
@@ -1300,7 +1306,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 info.Duration > 0 ? info.Duration : null,
                 isCaptionFallback ? null : info.Identity,
                 SourceAppId: MemoryPlayerSourceId);
-            var binding = new LyricsCache.Binding(request);
+            binding = new LyricsCache.Binding(request);
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics);
             if (!IsCurrentLookup()) return;
 
@@ -1312,8 +1318,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         }
         catch
         {
-            if (IsCurrentLookup())
-                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics);
+            if (binding is not null && IsCurrentLookup())
+                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics, binding);
         }
         finally
         {

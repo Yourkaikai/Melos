@@ -13,7 +13,7 @@ namespace AFMediaBar.Classes.Services.Lyrics;
 
 internal static class QQMusicDesktopCatalog
 {
-    private static readonly Regex TranslatedLabel = new(@"^(.+?)\s*\(([^()]+)\)$", RegexOptions.CultureInvariant);
+    private static readonly Regex TranslatedLabel = new(@"^(.+?)\s*\(([^()]+)\)$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private const string SearchEndpoint = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 
     internal sealed record NamedEntity(string? Name, string? Title);

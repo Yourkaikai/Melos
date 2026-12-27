@@ -29,7 +29,7 @@ public sealed class OnlineArtworkService
     /// </summary>
     public const int MinimumAcceptableThumbnailPixels = 200;
 
-    private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(6) };
+    private static HttpClient HttpClient => LyricsHttpClients.Catalog;
     private readonly Api _qqApi = new();
 
     /// <summary>
@@ -114,11 +114,15 @@ public sealed class OnlineArtworkService
     /// 根据曲名、歌手和专辑异步检索并下载封面图像。
     /// Retrieves and downloads album artwork asynchronously based on title, artist, and album.
     /// </summary>
-    public async Task<BitmapImage?> GetArtworkAsync(
+    public Task<BitmapImage?> GetArtworkAsync(
         string title,
         string artist,
         string? album,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        GetArtworkForSourceAsync(null, title, artist, album, cancellationToken);
+
+    internal async Task<BitmapImage?> GetArtworkForSourceAsync(string? sourceId,
+        string title, string artist, string? album, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(title))
         {
@@ -126,7 +130,7 @@ public sealed class OnlineArtworkService
         }
 
         var startedAt = Stopwatch.GetTimestamp();
-        var url = await GetArtworkUrlAsync(title, artist, album, cancellationToken).ConfigureAwait(false);
+        var url = await GetArtworkUrlAsync(title, artist, album, cancellationToken, sourceId).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(url))
         {
             return null;
@@ -144,14 +148,15 @@ public sealed class OnlineArtworkService
     }
 
     // A conflicting hit must not stop the next (album-free) query or hide a better
-    // result in the same page. Keep the existing loose title/artist search for covers.
+    // result in the same page. Check the recording and album independently.
     internal static async Task<ISearchResult?> FindArtworkAsync(
         TrackMetadata track, Func<string, Task<List<ISearchResult>?>> search, CancellationToken token)
     {
         var requested = RecordingAlbum.From(track.Album);
         ISearchResult? fallback = null;
-        var match = await LyricsSearch.FindAsync(track, requested.Name is null ? search : SearchReleaseAsync,
-            CompareHelper.MatchType.Low, token).ConfigureAwait(false);
+        const CompareHelper.MatchType minimum = CompareHelper.MatchType.Low;
+        var match = await LyricsSearch.FindAsync(track, SearchReleaseAsync,
+            minimum, token, boundedArtwork: true).ConfigureAwait(false);
         return match ?? fallback;
 
         async Task<List<ISearchResult>?> SearchReleaseAsync(string keyword)
@@ -164,6 +169,19 @@ public sealed class OnlineArtworkService
             var missing = new List<ISearchResult>();
             foreach (var candidate in candidates)
             {
+                if (string.IsNullOrWhiteSpace(candidate.Title)) continue;
+                if (string.IsNullOrWhiteSpace(track.Artist))
+                {
+                    if (!string.Equals(track.Title?.Trim(), candidate.Title.Trim(), StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+                else
+                {
+                    // Release matching below handles translated names, EP suffixes and album ratings.
+                    var recording = new TrackMetadata { Title = track.Title, Artist = track.Artist, Album = candidate.Album };
+                    if (LyricsMatchPolicy.Evaluate(recording, candidate) < CompareHelper.MatchType.High) continue;
+                }
+                if (requested.Name is null) { matches.Add(candidate); continue; }
                 var album = RecordingAlbum.From(candidate.Album);
                 if (album.Name is null) missing.Add(candidate);
                 else if (requested.Matches(album)) matches.Add(candidate);
@@ -171,9 +189,9 @@ public sealed class OnlineArtworkService
 
             // A missing album can outscore a differently formatted exact release. Keep
             // that copy as a fallback while checking the remaining queries for proof.
-            if (missing.Count == candidates.Count && fallback is null) return candidates;
+            if (missing.Count == candidates.Count && fallback is null) return missing;
             if (missing.Count > 0)
-                fallback ??= LyricsSearch.SelectRecording(track, missing, CompareHelper.MatchType.Low, out _);
+                Interlocked.CompareExchange(ref fallback, LyricsSearch.SelectRecording(track, missing, minimum, out _), null);
             if (fallback is not null)
             {
                 var song = new TrackMetadata { Title = track.Title, Artist = track.Artist };
@@ -187,10 +205,26 @@ public sealed class OnlineArtworkService
     /// 根据曲目元数据检索在线封面 URL。
     /// Searches for an online artwork URL based on track metadata.
     /// </summary>
-    public async Task<string?> GetArtworkUrlAsync(
+    public Task<string?> GetArtworkUrlAsync(
         string title,
         string artist,
         string? album,
+        CancellationToken cancellationToken) =>
+        GetArtworkUrlAsync(title, artist, album, cancellationToken, null);
+
+    private async Task<string?> GetArtworkUrlAsync(string title, string artist, string? album,
+        CancellationToken parent, string? sourceId)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(parent);
+        budget.CancelAfter(TimeSpan.FromSeconds(7));
+        try { return await ResolveUrlAsync(title, artist, album, sourceId, budget.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!parent.IsCancellationRequested && budget.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private async Task<string?> ResolveUrlAsync(string title, string artist, string? album, string? sourceId,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(title))
@@ -198,7 +232,7 @@ public sealed class OnlineArtworkService
             return null;
         }
 
-        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist);
+        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist, sourceId, album);
         var queryTitle = string.IsNullOrWhiteSpace(normalized.Title) ? title : normalized.Title;
         var queryArtist = normalized.Artist;
 
@@ -215,7 +249,7 @@ public sealed class OnlineArtworkService
             var match = await FindArtworkAsync(track, Searchers.QQMusic.GetSearcher().SearchForResults,
                 cancellationToken).ConfigureAwait(false);
 
-            if (match is QQMusicSearchResult qq && !string.IsNullOrWhiteSpace(qq.Id))
+            if (match is QQMusicSearchResult qq && qq.Id is { Length: > 0 and <= 48 } && qq.Id.All(char.IsAsciiLetterOrDigit))
             {
                 LyricifyHttpTimeoutConfig.EnsureConfigured(_qqApi);
                 var song = await LyricifyHttpTimeoutConfig
@@ -223,7 +257,7 @@ public sealed class OnlineArtworkService
                     .ConfigureAwait(false);
                 var release = song?.Data?.FirstOrDefault()?.Album;
                 var mid = release?.Mid;
-                if (!string.IsNullOrWhiteSpace(mid) && RecordingAlbum.From(album).Accepts(release?.Name, release?.Title))
+                if (mid is { Length: > 0 and <= 48 } && mid.All(char.IsAsciiLetterOrDigit) && RecordingAlbum.From(album).Accepts(release?.Name, release?.Title))
                 {
                     return $"https://y.gtimg.cn/music/photo_new/T002R800x800M000{mid}.jpg";
                 }
@@ -246,7 +280,7 @@ public sealed class OnlineArtworkService
             var match = await FindArtworkAsync(track, Searchers.Netease.GetSearcher().SearchForResults,
                 cancellationToken).ConfigureAwait(false);
 
-            if (match is NeteaseSearchResult ne && !string.IsNullOrWhiteSpace(ne.Id))
+            if (match is NeteaseSearchResult ne && ne.Id is { Length: > 0 and <= 20 } && ne.Id.All(char.IsAsciiDigit))
             {
                 var json = await HttpClient.GetStringAsync(
                     $"https://music.163.com/api/song/detail/?id={ne.Id}&ids=%5B{ne.Id}%5D",

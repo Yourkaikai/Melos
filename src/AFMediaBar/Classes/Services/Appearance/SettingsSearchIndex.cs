@@ -408,6 +408,7 @@ public static class SettingsSearchIndex
         LyricSource(LyricsSourceCatalog.Kugou, "酷狗", "酷狗歌词", "酷狗歌詞", "kugou", "kugou lyrics");
         LyricSource(LyricsSourceCatalog.SodaMusic, "汽水", "汽水歌词", "汽水歌詞", "soda", "soda lyrics");
         LyricSource(LyricsSourceCatalog.Lrclib);
+        Row("Lyrics.Folder.Title", "本地", "本機", "歌词文件夹", "lrc", "folder", "local");
         Row("Lyrics.Row.MatchStrictness.Title", "匹配", "严格", "match", "strict");
         Row("Lyrics.Separators.Title", "艺术家分隔符", "藝術家分隔符", "歌手分隔符", "artist separators");
         Row("Lyrics.Sources.Reset.Title");
@@ -483,10 +484,11 @@ public static class SettingsSearchIndex
         Group(0, "About.Product.Group", "Search.About.Product.Description", "Melos", "版本", "version", "版本資訊", "关于", "關於", "about", "产品", "產品");
         Group(1, "Update.Group", "Update.AutoCheck.Description", "更新", "升级", "升級", "update", "upgrade", "installer");
         Row("Update.Status.Title", "检查更新", "檢查更新", "check for updates");
+        Row("Update.Install.Folder", "更改安装位置", "換磁碟", "换盘", "安装目录", "install location", "switch drives");
         Row("Update.AutoCheck.Title", "自动更新", "自動更新", "自动检查更新", "auto update");
         Row("Update.History.Title", "历史版本", "歷史版本", "更新记录", "更新紀錄", "changelog", "release notes", "version history");
         Row("Update.PreviewCard.Title");
-        Row("Update.Portable.Title", "便携版", "可攜版", "portable");
+        if (!isolated) Row("Update.Portable.Title", "便携版", "可攜版", "portable");
         // Group 2 links to the same log folder as Application, so only index the canonical route.
         Group(3, "Common.Group.Licenses", "Search.About.Licenses.Description",
             "开源", "開源", "许可", "授權", "license", "licence", "许可证", "第三方", "依赖", "package", "apache", "mit", "gpl", "ofl");

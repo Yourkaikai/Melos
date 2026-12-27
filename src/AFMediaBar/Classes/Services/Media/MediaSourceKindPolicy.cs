@@ -24,9 +24,10 @@ public static class MediaSourceKindPolicy
     internal static readonly string[] MusicBeeIdFragments = ["musicbee"];
     internal static readonly string[] MusicPlayer2IdFragments = ["musicplayer2"];
     internal static readonly string[] SaltPlayerIdFragments = ["saltplayer", "moriafly"];
+    internal static readonly string[] AppleDesktopIds = ["applemusic", "apple music", "amplibraryagent"];
     internal static readonly string[] AppleMusicIdFragments =
     [
-        "applemusic",
+        .. AppleDesktopIds,
         "appleinc.applemusic",
         "music.apple",
         "nngbgaajkppeekbfcbcoelgkjbhchpac",
@@ -35,6 +36,8 @@ public static class MediaSourceKindPolicy
     internal static readonly string[] MoeKoeIdFragments = ["cn.moekoe.music", "moekoe music", "moekoemusic", "moekoe-music"];
     internal static readonly string[] NeriPlayerIds = ["NeriPlayer", "neri-player-desktop", "moe.ouom.neriplayer.desktop", "音理音理", "音理音理!"];
     internal static readonly string[] HuaweiMusicIds = ["HuaweiMusic", "HUAWEI Music", "华为音乐", "華為音樂"];
+    internal static readonly string[] MyPlayerGoIds = ["WhiteBr1ck.MyPlayerGO", "MyPlayerGO.exe"];
+    internal static readonly string[] AimpProcessNames = ["AIMP", "AIMP2", "AIMP3", "AIMP4", "AIMP5", "AIMP64"];
     internal static readonly string[] ITunesIds = ["iTunes", "iTunes.SMTC", "iTunes-SMTC", "AppleInc.iTunes", "49586DaveAntoine.MediaControllerforiTunes"];
     // Only an explicit extension identity is a music source. A generic Edge session still needs manual selection.
     private const string Listen1ExtensionId = "kpgjdijijmkpjjfdjdgmlilebmlggdka";
@@ -90,11 +93,18 @@ public static class MediaSourceKindPolicy
     ];
 
     internal static readonly string[] QuarkCloudDriveQualifierFragments = ["clouddrive", "drive", "pan", "disk", "cloud"];
-    internal static readonly string[] AutoFollowBlockedAppFragments = ["douyin", "tiktok"];
+    internal static readonly string[] AutoFollowBlockedAppFragments = ["douyin", "tiktok", "bilibili", "wechat", "weixin", "qqlive", "qyclient", "kuaishou"];
 
     internal static bool MatchesSourceId(string? sourceId, string[] fragments)
     {
         if (sourceId is null) return false;
+        sourceId = sourceId.Trim();
+        if (fragments == MyPlayerGoIds) return MyPlayerGoAudio.IsSource(sourceId);
+        // A portable executable can live under another player's folder. Preserve the
+        // original session key and compare only the executable, never a URL suffix.
+        if (System.IO.Path.IsPathFullyQualified(sourceId) &&
+            sourceId.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            sourceId = System.IO.Path.GetFileName(sourceId);
 
         // Dedicated desktop identities only. A browser title or URL mentioning a player must not opt in.
         if (fragments == NeriPlayerIds || fragments == HuaweiMusicIds || fragments == ITunesIds)
@@ -176,6 +186,7 @@ public static class MediaSourceKindPolicy
             return null;
         }
 
+        sourceId = sourceId.Trim();
         if (MatchesSourceId(sourceId, YouTubeMusicIdFragments)) return "youtubemusic";
         if (MatchesSourceId(sourceId, NetEaseIdFragments)) return "netease";
         if (MatchesSourceId(sourceId, QQMusicIdFragments)) return "qqmusic";
@@ -269,10 +280,16 @@ public static class MediaSourceKindPolicy
 
     /// <summary>浏览器的家族名（用于会话重建宽限期里的"同一浏览器"判定）；非浏览器返回 null。
     /// The browser's family name (for the same-browser test in the session-recreation grace); null when not a browser.</summary>
-    // Mozilla's default Win64 and x86 installation identities. An arbitrary hexadecimal ID is not a browser.
-    internal static bool IsFirefoxInstallId(string value) =>
-        value.Equals("308046B0AF4A39CB", StringComparison.OrdinalIgnoreCase) ||
-        value.Equals("E7CF176E110C211B", StringComparison.OrdinalIgnoreCase);
+    // Default Program Files and Program Files (x86) installation IDs respectively.
+    // Arbitrary hexadecimal IDs must not inherit the user's Firefox permission.
+    private static readonly HashSet<string> FirefoxInstallIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "308046B0AF4A39CB", "E7CF176E110C211B", // Mozilla Firefox
+        "6F193CCC56814779", "E433D88EB334121F", // Firefox Nightly
+        "CA9422711AE1A81C", "FFD4EDB6BAA7D4C3"  // Firefox Developer Edition
+    };
+
+    internal static bool IsFirefoxInstallId(string value) => FirefoxInstallIds.Contains(value);
 
     public static string? GetBrowserFamily(string sourceId)
     {
@@ -302,22 +319,38 @@ public static class MediaSourceKindPolicy
         return null;
     }
 
-    // This opt-in is narrower than manual browser recognition: a random executable containing
-    // "chrome" or "opera" must not inherit a real browser's active audio session.
-    internal static bool CanFollowBrowser(string sourceId)
+    private static bool IsBrowserAlias(string family, string token) =>
+        (family, token.ToLowerInvariant()) switch
+        {
+            ("ego", "egolite") or ("opera", "operagx" or "operastable" or "operagxstable") or
+            ("360se", "360se6") or ("quark", "quarkbrowser") or
+            ("firefox", "firefoxnightly" or "firefoxdeveloper" or "firefoxdeveloperedition") or
+            ("360chrome", "360chromex") or ("chrome", "chromebeta" or "chromedev" or "chromecanary") or
+            ("msedge", "microsoftedge" or "msedgebeta" or "msedgedev" or "msedgecanary" or
+                "microsoftedgebeta" or "microsoftedgedev" or "microsoftedgecanary") => true,
+            _ => false
+        };
+
+    // Permission follows explicit aliases only. Manual selection also allows Quark,
+    // but automatic follow must not treat it as an eligible music player.
+    internal static string? BrowserPermissionFamily(string sourceId)
     {
-        if (GetBrowserFamily(sourceId) is not { } family || family == "quark" ||
-            MatchesSourceId(sourceId, AutoFollowBlockedAppFragments)) return false;
+        if (GetBrowserFamily(sourceId) is not { } family ||
+            sourceId.Contains("_crx_", StringComparison.OrdinalIgnoreCase) ||
+            MatchesSourceId(sourceId, AutoFollowBlockedAppFragments)) return null;
         if (System.IO.Path.IsPathFullyQualified(sourceId)) sourceId = System.IO.Path.GetFileName(sourceId);
-        if (IsFirefoxInstallId(sourceId)) return true;
+        if (IsFirefoxInstallId(sourceId)) return family;
         foreach (var token in sourceId.Split(['.', '!', '_', '-', ' '], StringSplitOptions.RemoveEmptyEntries))
         {
             if (token.Equals(family, StringComparison.OrdinalIgnoreCase) ||
-                family == "msedge" && token.Equals("MicrosoftEdge", StringComparison.OrdinalIgnoreCase))
-                return true;
+                IsBrowserAlias(family, token))
+                return family;
         }
-        return false;
+        return null;
     }
+
+    internal static bool CanFollowBrowser(string sourceId) =>
+        BrowserPermissionFamily(sourceId) is not (null or "quark");
 
     /// <summary>两个来源是否属于同一浏览器家族。/ Whether both sources belong to the same browser family.</summary>
     public static bool IsSameBrowserSource(string leftSourceId, string rightSourceId)

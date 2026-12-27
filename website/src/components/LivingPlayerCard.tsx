@@ -179,7 +179,7 @@ export function LivingPlayerCard({
           {track.source ? (
             <div className="living-card__featured">
               <span className="living-card__featured-album">{track.source.album[locale]}</span>
-              <strong lang="zh">{track.title[locale]}</strong>
+              <strong lang={track.id === 'ordinary-girl' && !zh ? 'en' : 'zh'}>{track.title[locale]}</strong>
               <p lang="zh">{track.artist}</p>
               <small>{zh ? '图文展示' : 'Artwork preview'}</small>
             </div>

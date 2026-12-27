@@ -12,6 +12,27 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class LyricsRecordingSearchTests
 {
     [TestMethod]
+    [DataRow("冬日 (Live)", "冬日", "冬日 (Live)", "冬日 (Live)", "A", 200000, MatchType.High)]
+    [DataRow("冬日 (Live)", "冬日（现场）", "冬日 (Live)", "冬日", "A", 200500, MatchType.High)]
+    [DataRow("冬日", "冬日", "冬日", "冬日 (Live)", "A", 200000, MatchType.NoMatch)]
+    [DataRow("冬日 (Live)", "冬日", "冬日", "冬日 (Live)", "A", 200000, MatchType.NoMatch)]
+    [DataRow("冬日 (Live)", "冬日", "冬日 (Live)", "冬日 (Live)", "B", 200000, MatchType.NoMatch)]
+    [DataRow("冬日 (Live)", "冬日", "冬日 (Live)", "冬日 (Live)", "A", 201500, MatchType.NoMatch)]
+    [DataRow("冬日 (Live)", "冬日", "冬日 (Live)", "冬日 (Live 2024)", "A", 200000, MatchType.NoMatch)]
+    [DataRow("冬日 (Live)", "冬日", "冬日 (Live)", "夏日 (Live)", "A", 200000, MatchType.NoMatch)]
+    [DataRow("冬日 (Live)", "冬日", "冬日 (Live)", "冬日 (Live) (Explicit)", "A", 200000, MatchType.NoMatch)]
+    [DataRow("冬日 (Live)", "冬日", "冬日 (Live)", "冬日 (伴奏)", "A", 200000, MatchType.NoMatch)]
+    public void Bug939_GenericLiveAlbumSuffixNeedsTwoLiveTitlesAndTheSameRecording(
+        string title, string album, string otherTitle, string otherAlbum, string artist, int duration, MatchType expected)
+    {
+        var track = new TrackMetadata { Title = title, Artist = "A", Album = album, DurationMs = 200000 };
+        var hit = new KugouSearchResult(otherTitle, [artist], otherAlbum, null, duration, "hash");
+        Assert.AreEqual(expected, LyricsMatchPolicy.Evaluate(track, hit));
+        track.DurationMs = null;
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, hit));
+    }
+
+    [TestMethod]
     public async Task Bug648_KugouPrioritizesSingerWithAlbumAndStopsAtTranslatedRelease()
     {
         const string album = "Charlotte Original Soundtrack";
@@ -644,4 +665,39 @@ public sealed class LyricsRecordingSearchTests
         }
     }
 
+
+    [TestMethod]
+    public async Task Bug1247_RescueUsesItsOwnLiveToken()
+    {
+        var track = new TrackMetadata { Title = "Song", Artist = "Singer", Album = "Album", DurationMs = 200000 };
+        var expected = Song("Song", ["Singer"]);
+        var result = await LyricsSearch.FindAsync(track, _ => throw new InvalidOperationException(), MatchType.High, default,
+            hedgeDelay: TimeSpan.FromSeconds(1), searchBudget: TimeSpan.FromMilliseconds(65),
+            cancelableSearch: async (query, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                if (query.Contains("Album")) await Task.Delay(Timeout.Infinite, token);
+                return [expected];
+            });
+        Assert.AreSame(expected, result);
+    }
+
+    [TestMethod]
+    public void Bug1248_LiveSingleAndProgrammeNeedIdenticalTitlesAndTightTiming()
+    {
+        var track = new TrackMetadata { Title = "冬日 (Live)", Album = "节目 第6期", Artist = "A", DurationMs = 200000 };
+        Assert.AreEqual(MatchType.High, LyricsMatchPolicy.Evaluate(track, Song("冬日 (Live)", ["A"], "冬日 (Live)")));
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, Song("冬日", ["A"], "冬日 (Live)")));
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, Song("冬日 (Live)", ["A"], "冬日 (Live)", 202000)));
+    }
+
+    [TestMethod]
+    public void Bug1249_ExcessiveMetadataIsRejectedAndInvisibleFormattingDoesNotChangeIdentity()
+    {
+        var track = new TrackMetadata { Title = "Song", Artist = "A", DurationMs = 200000 };
+        Assert.AreEqual(MatchType.NoMatch, LyricsMatchPolicy.Evaluate(track, Song(new string('a', 2049), ["A"])));
+        Assert.AreEqual("Song", LyricsMatchPolicy.NormalizeText("S\u200Bo\uFEFFng"));
+        Assert.AreEqual("a b", AFMediaBar.Classes.Services.TrackText.Clean("\u2060a\r\nb\u200B"));
+        Assert.AreEqual("👩‍💻", AFMediaBar.Classes.Services.TrackText.Clean("👩‍💻"));
+    }
 }

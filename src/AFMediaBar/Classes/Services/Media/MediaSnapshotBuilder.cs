@@ -8,8 +8,6 @@ using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Resources;
 using Windows.Media.Control;
-using WindowsMediaController;
-using static WindowsMediaController.MediaManager;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -34,7 +32,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _artworkCacheGate = new();
     private LruCache<string, ImageSource?>? _artworkCache;
-    private readonly Dictionary<string, DateTimeOffset> _onlineArtworkMissUntil = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _onlineArtworkMissUntil = new(StringComparer.Ordinal);
     private CancellationTokenSource? _lyricsLookup;
     private sealed record ArtworkLookup(string Key, CancellationTokenSource Cancellation);
     private ArtworkLookup? _onlineArtworkLookup;
@@ -111,7 +109,6 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         // drops them too, instead of some cleanup service reaching into another module's static cache.
         ArtworkLoader.ClearCache();
         BitmapHelper.ClearCache();
-        MusicPlayer2ClientControls.ClearKnownTrackCache();
     }
 
     /// <inheritdoc />
@@ -126,7 +123,6 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             _lyricsCache.Clear();
             ArtworkLoader.ClearCache();
             BitmapHelper.ClearCache();
-            MusicPlayer2ClientControls.ClearKnownTrackCache();
             return;
         }
 
@@ -143,7 +139,6 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         TrimOnlineArtworkCache(maxEntries: 1);
         ArtworkLoader.TrimCacheToActive();
         BitmapHelper.TrimCacheToActive(ArtworkLoader.CurrentThumbnailHash);
-        MusicPlayer2ClientControls.TrimKnownTrackCache(maxEntries: 8);
     }
 
     /// <summary>
@@ -171,12 +166,13 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
     {
         if (e.PropertyName == nameof(AppSettings.SongLyricsChoices))
         {
-            // SharedLyricsPlayback already shows the selected text. Only wake a
-            // previously selected recording when restoring automatic lyrics.
-            if (_selectedLyricsRequest is { } request &&
-                SongLyricsChoice.Match(SettingsManager.Current.SongLyricsChoices, request) is null &&
-                _selectedLyricsKey is { } key && !_lyricsCache.TryGetValue(key, out _))
-                EnrichmentCompleted?.Invoke();
+            if (_lyricsCache.ConsumeChoiceChange(_selectedLyricsRequest) &&
+                _selectedLyricsRequest is { } request && _selectedLyricsKey is { } key)
+            {
+                var restored = SongLyricsChoice.Match(SettingsManager.Current.SongLyricsChoices, request) is null;
+                if (restored) CancelLyricsLookup();
+                if (restored || _lyricsCache.TryGetValue(key, out _)) EnrichmentCompleted?.Invoke();
+            }
             return;
         }
         if (!LyricsCacheInvalidationPolicy.ShouldClearCache(e.PropertyName, e.ResetScope))
@@ -197,7 +193,13 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
     public MediaSnapshot? Build(MediaSession? session, bool isStarted,
         GlobalSystemMediaTransportControlsSessionMediaProperties? songInfo,
         GlobalSystemMediaTransportControlsSession? freshControlSession = null,
-        bool refreshArtwork = true, bool pendingNetEaseTrack = false)
+        bool refreshArtwork = true, bool pendingNetEaseTrack = false) =>
+        BuildCore(session, isStarted, songInfo, freshControlSession, refreshArtwork, pendingNetEaseTrack, null);
+
+    internal MediaSnapshot? BuildCore(MediaSession? session, bool isStarted,
+        GlobalSystemMediaTransportControlsSessionMediaProperties? songInfo,
+        GlobalSystemMediaTransportControlsSession? freshControlSession, bool refreshArtwork,
+        bool pendingNetEaseTrack, NativeMediaTransport.DisplayReadback? readback)
     {
         if (session is null || !isStarted)
         {
@@ -214,9 +216,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
 
         var controlSession = freshControlSession ?? session.ControlSession;
 
-        // 第三方库可能在选中之后关闭会话并清除 ControlSession；本次构建跳过，关闭事件会安排下一次刷新。
-        // The third-party library can close the session and clear ControlSession after selection; skip this build and let
-        // the close event schedule the next refresh.
+        // A retired session has no control. Its close notification will schedule another refresh.
         if (controlSession is null)
         {
             return null;
@@ -232,9 +232,9 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         try
         {
             using (new UiFreezeWatchdog.Operation("Media.PlaybackInfo"))
-                playbackInfo = controlSession.GetPlaybackInfo();
+                playbackInfo = readback is null ? controlSession.GetPlaybackInfo() : readback.Playback;
             using (new UiFreezeWatchdog.Operation("Media.Timeline"))
-                timelineProperties = controlSession.GetTimelineProperties();
+                timelineProperties = readback is null ? controlSession.GetTimelineProperties() : readback.Timeline;
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
         {
@@ -247,9 +247,9 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             MediaSessionGuard.Duration(timelineProperties.StartTime, timelineProperties.EndTime);
         var position = timelineProperties is null ? 0 :
             MediaSessionGuard.Position(timelineProperties.Position, timelineProperties.StartTime, duration);
-        var sourceId = controlSession.SourceAppUserModelId ?? string.Empty;
-        var title = songInfo?.Title ?? string.Empty;
-        var artist = songInfo?.Artist ?? string.Empty;
+        var sourceId = readback?.SourceId ?? controlSession.SourceAppUserModelId ?? string.Empty;
+        var title = TrackText.Clean(songInfo?.Title);
+        var artist = TrackText.Clean(songInfo?.Artist);
         // A later timeline tick must not turn a previously verified placeholder
         // into a credited song. Only a fresh metadata read can clear that state.
         bool loadingShell = pendingNetEaseTrack ||
@@ -283,7 +283,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         var albumTitleChanged = !string.Equals(_lastSmtcAlbumTitle, smtcAlbumTitle, StringComparison.Ordinal);
         // A missing album can fill in late. Two known, incompatible editions must not
         // share a retained thumbnail, even when the song and artist are identical.
-        if (albumTitleChanged && (NativeMediaTransport.IsAppleMusic(sourceId) || NetEaseTransport.IsSource(sourceId)) &&
+        if (albumTitleChanged &&
             RecordingAlbum.Conflicts(_lastSmtcAlbumTitle, smtcAlbumTitle))
             sameArtworkIdentity = false;
         if (!sameArtworkIdentity || albumTitleChanged)
@@ -298,6 +298,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         _lastSmtcAlbumTitle = smtcAlbumTitle;
 
         var onlineAlbum = string.IsNullOrEmpty(effectiveAlbumTitle) ? songInfo?.AlbumTitle : effectiveAlbumTitle;
+        var isKugou = KugouClientControls.IsSource(sourceId);
         var artwork = UpdateSmtcArtworkAndResolve(
             loadingShell,
             refreshArtwork,
@@ -308,10 +309,9 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             cacheId,
             enrichmentTitle,
             enrichmentArtist,
-            onlineAlbum);
+            onlineAlbum, session.Id, deferOnline: isKugou);
         // KuGou needs the selected client clock and verified duet credits before
         // forming the cache key. Do not race that lookup with incomplete metadata.
-        var isKugou = KugouClientControls.IsSource(sourceId);
         var lyrics = isKugou ? null : GetLyrics(cacheId, sourceId, enrichmentTitle, enrichmentArtist, effectiveAlbumTitle,
             position, duration, isQQMusic && QQTimeline.WaitingForTrack);
 
@@ -388,7 +388,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
 
     internal static bool ShouldPreserveInFlightSmtcRead(
         bool loadingShell, bool sameArtworkIdentity, bool albumTitleChanged, bool hasThumbnail, bool hasInFlightSmtcRead) =>
-        !loadingShell && sameArtworkIdentity && !albumTitleChanged && !hasThumbnail && hasInFlightSmtcRead;
+        !loadingShell && sameArtworkIdentity && !hasThumbnail && hasInFlightSmtcRead;
 
     internal static ImageSource? SelectRetainedArtworkAfterEmptyRefresh(ImageSource? existingArtwork, bool sameTrack) =>
         sameTrack ? existingArtwork : null;
@@ -406,7 +406,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         string cacheId,
         string enrichmentTitle,
         string enrichmentArtist,
-        string? onlineAlbum)
+        string? onlineAlbum, string? readerSource = null, bool deferOnline = false)
     {
         if (!sameArtworkIdentity || albumTitleChanged)
         {
@@ -446,7 +446,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
                     var lookup = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                     _smtcArtworkLookup = lookup;
                     _loadingArtworkProperties = thumbnailPropertiesToken;
-                    _ = LoadSmtcArtworkAsync(thumbnail, lookup, onlineArtworkKey, reuseCachedOnlineDuringSmtcRead, cacheId);
+                    _ = LoadSmtcArtworkAsync(thumbnail, lookup, onlineArtworkKey, reuseCachedOnlineDuringSmtcRead, readerSource ?? cacheId);
                 }
                 else
                 {
@@ -458,7 +458,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         }
 
         var artwork = _lastSmtcArtwork;
-        if (!loadingShell && (artwork is null || OnlineArtworkService.NeedsResolutionUpgrade(artwork, decodeCap)) &&
+        if (!deferOnline && !loadingShell && (artwork is null || OnlineArtworkService.NeedsResolutionUpgrade(artwork, decodeCap)) &&
             !string.IsNullOrWhiteSpace(enrichmentTitle))
         {
             if (_smtcArtworkLookup is null)
@@ -480,6 +480,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
     {
         CancelSmtcArtworkRead();
         _lastSmtcArtworkIdentity = null;
+        ArtworkLoader.SetCurrentHash(0);
         _lastSmtcAlbumTitle = null;
         _lastSmtcArtwork = null;
     }
@@ -637,8 +638,13 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         return track with
         {
             Artist = artist,
+            Artwork = lyricArtist.Length != 0 && _smtcArtworkLookup is null &&
+                (track.Artwork is null || OnlineArtworkService.NeedsResolutionUpgrade(track.Artwork, ArtworkLoader.ResolveDecodePixelWidth()))
+                ? GetOnlineArtwork(session.SessionId, metadata.Title, metadata.Artist, session.Album) ?? track.Artwork
+                : track.Artwork,
             NormalizeLyricsMetadata = true,
             LyricsAlbum = session.Album,
+            LyricsArtist = missingArtist && lyricArtist.Length != 0 ? lyricArtist : null,
             Lyrics = GetLyrics(session.SessionId, track.SourceId, metadata.Title, metadata.Artist,
                 session.Album, track.Position, track.Duration, waitingForTrack: false)
         };
@@ -677,7 +683,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
 
         lock (_artworkCacheGate)
         {
-            if (_onlineArtworkMissUntil.TryGetValue(key, out var retryAfter) && DateTimeOffset.UtcNow < retryAfter)
+            if (_onlineArtworkMissUntil.TryGetValue(key, out var retryAfter) && Environment.TickCount64 < retryAfter)
             {
                 return null;
             }
@@ -718,13 +724,13 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         {
             if (_onlineArtworkMissUntil.Count >= 32)
             {
-                var now = DateTimeOffset.UtcNow;
+                var now = Environment.TickCount64;
                 var expired = _onlineArtworkMissUntil.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToArray();
                 foreach (var k in expired) _onlineArtworkMissUntil.Remove(k);
                 if (_onlineArtworkMissUntil.Count >= 32)
                     _onlineArtworkMissUntil.Clear();
             }
-            _onlineArtworkMissUntil[key] = DateTimeOffset.UtcNow + OnlineArtworkMissCooldown;
+            _onlineArtworkMissUntil[key] = Environment.TickCount64 + (long)OnlineArtworkMissCooldown.TotalMilliseconds;
         }
     }
 
@@ -1001,6 +1007,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
 
     private async Task LoadLyricsAsync(string key, LyricsRequest request, CancellationTokenSource lookup)
     {
+        var binding = new LyricsCache.Binding(request);
         try
         {
             void Preview(LyricsResult preview)
@@ -1010,7 +1017,6 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
                 EnrichmentCompleted?.Invoke();
             }
 
-            var binding = new LyricsCache.Binding(request);
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, Preview);
             // The browser or KuGou can hand over the track before its lyrics source is ready. Retry once
             // under the same selection token before putting a miss in the normal 30s cache.
@@ -1034,7 +1040,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
         }
         catch
         {
-            if (lookup == _lyricsLookup) _lyricsCache.Set(key, null);
+            if (lookup == _lyricsLookup) _lyricsCache.Set(key, null, binding);
         }
         finally
         {

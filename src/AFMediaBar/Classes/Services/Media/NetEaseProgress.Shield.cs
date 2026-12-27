@@ -37,11 +37,10 @@ internal static partial class NetEaseProgress
     [DllImport("user32.dll")]
     private static extern bool ShowWindowAsync(nint host, int command);
 
-    private static uint? LastInputTick()
-    {
-        var input = new NativeMethods.LastInputInfo { Size = (uint)Marshal.SizeOf<NativeMethods.LastInputInfo>() };
-        return NativeMethods.GetLastInputInfo(ref input) ? input.Time : null;
-    }
+    private static bool ActivationInput() =>
+        (NativeMethods.GetAsyncKeyState(1) & 0x8000) != 0 ||
+        (NativeMethods.GetAsyncKeyState(13) & 0x8000) != 0 ||
+        (NativeMethods.GetAsyncKeyState(9) & 0x8000) != 0 && (NativeMethods.GetAsyncKeyState(18) & 0x8000) != 0;
 
     // Hold the original HWND across validation, dispatch and cleanup. Never shield a visible
     // player, a window already using alpha, or a replacement process. No input injection or focus calls.
@@ -59,25 +58,26 @@ internal static partial class NetEaseProgress
         int prior = NativeMethods.GetWindowLong(host, ShieldStyle);
         if (prior == 0 || (prior & LayeredWindow) != 0 || !Unchanged() || !MelosHasForeground())
             return NetEaseSeekResult.Skipped;
-        int added = (LayeredWindow | NonActivatingWindow) & ~prior;
+        const int appWindow = 0x40000, toolWindow = 0x80;
+        int added = (LayeredWindow | NonActivatingWindow | toolWindow) & ~prior;
         bool changed = false, userOpened = false, foregroundSeen = false;
         double origin = 0;
         long sentAt = 0;
-        uint? input = null;
+        bool released = false;
         bool? accepted = null;
         var result = NetEaseSeekResult.Skipped;
         bool CanDispatch()
         {
             if (!selected() || !clock(out origin, out _, out _) || !Unchanged() || !Covered() || !MelosHasForeground())
                 return false;
-            input = LastInputTick();
+            released = !ActivationInput();
             sentAt = Stopwatch.GetTimestamp();
             return true;
         }
 
         try
         {
-            NativeMethods.SetWindowLong(host, ShieldStyle, prior | added);
+            NativeMethods.SetWindowLong(host, ShieldStyle, (prior | added) & ~appWindow);
             changed = Owns(host, pid) && (NativeMethods.GetWindowLong(host, ShieldStyle) & added) == added;
             if (!changed || !SetLayeredWindowAttributes(host, 0, 0, OpacityFlag) || !Covered() || !Unchanged())
                 return NetEaseSeekResult.Skipped;
@@ -85,11 +85,12 @@ internal static partial class NetEaseProgress
             var command = NetEaseTransport.TrySeekAsync(target, pid, CanDispatch, allowPlayerWindow: true);
             while (!command.IsCompleted && Owner())
             {
+                released |= !ActivationInput();
                 if (NativeMethods.IsWindowVisible(host) && !NativeMethods.IsIconic(host))
                 {
                     bool foreground = NativeMethods.GetForegroundWindow() == host;
                     foregroundSeen |= foreground;
-                    userOpened |= foreground && input.HasValue && LastInputTick() != input;
+                    userOpened |= foreground && released && ActivationInput();
                 }
                 await Task.WhenAny(command, Task.Delay(25)).ConfigureAwait(false);
             }
@@ -105,7 +106,7 @@ internal static partial class NetEaseProgress
                 {
                     bool foreground = NativeMethods.GetForegroundWindow() == host;
                     foregroundSeen |= foreground;
-                    userOpened |= foreground && input.HasValue && LastInputTick() != input;
+                    userOpened |= foreground && released && ActivationInput();
                     if (userOpened) break;
                     await Task.Delay(25).ConfigureAwait(false);
                 }
@@ -120,7 +121,7 @@ internal static partial class NetEaseProgress
                     bool foreground = NativeMethods.GetForegroundWindow() == host;
                     foregroundSeen |= foreground;
                     bool restored = NativeMethods.IsWindowVisible(host) && !NativeMethods.IsIconic(host);
-                    userOpened = YieldRestoredPlayer(foreground, input.HasValue && LastInputTick() != input, userOpened);
+                    userOpened = YieldRestoredPlayer(foreground, released && ActivationInput(), userOpened);
                     if (accepted.HasValue && restored && !userOpened && Covered() && Owner())
                     {
                         // SW_SHOWMINNOACTIVE or SW_HIDE. Do not force the game back to the foreground.
@@ -139,7 +140,7 @@ internal static partial class NetEaseProgress
                     if (Owns(host, pid))
                     {
                         int current = NativeMethods.GetWindowLong(host, ShieldStyle);
-                        if (current != 0) NativeMethods.SetWindowLong(host, ShieldStyle, current & ~added);
+                        if (current != 0) NativeMethods.SetWindowLong(host, ShieldStyle, (current & ~added) | (prior & appWindow));
                     }
                 }
             }

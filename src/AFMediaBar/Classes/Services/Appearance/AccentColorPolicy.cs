@@ -86,14 +86,25 @@ public static class AccentColorPolicy
             return new AccentPalette(highlight, highlight, highlight, WithAlpha(highlight, TintAlpha), highlightText);
         }
 
-        var accent = Opaque(systemAccent);
-        var toward = darkTheme ? Colors.White : Colors.Black;
+        var accent = ReadableAccent(Opaque(systemAccent), darkTheme);
+        var ink = ResolveOnAccent(accent);
+        Color State(Color toward, double ratio)
+        {
+            var value = Mix(accent, toward, ratio);
+            if (PanelArtworkPalettePolicy.ContrastRatio(value, ink) >= 4.5) return value;
+            // Keep the same foreground while approaching the contrast boundary.
+            for (int i = 99; i > 0; i--)
+            {
+                value = Mix(accent, toward, ratio * i / 100);
+                if (PanelArtworkPalettePolicy.ContrastRatio(value, ink) >= 4.5) return value;
+            }
+            return accent;
+        }
         return new AccentPalette(
             accent,
-            Mix(accent, toward, HoverMix),
-            Mix(accent, darkTheme ? Colors.Black : Colors.White, PressedMix),
-            WithAlpha(accent, TintAlpha),
-            ResolveOnAccent(accent));
+            State(darkTheme ? Colors.White : Colors.Black, HoverMix),
+            State(darkTheme ? Colors.Black : Colors.White, PressedMix),
+            WithAlpha(accent, TintAlpha), ink);
     }
 
     /// <summary>
@@ -106,7 +117,30 @@ public static class AccentColorPolicy
         var contrastWithWhite = 1.05 / (luminance + 0.05);
         var dark = Color.FromRgb(0x1C, 0x1C, 0x1C);
         var contrastWithDark = (luminance + 0.05) / (RelativeLuminance(dark) + 0.05);
+        if (contrastWithWhite < 4.5 && contrastWithDark < 4.5) return Colors.Black;
         return contrastWithWhite >= contrastWithDark ? Colors.White : dark;
+    }
+
+    internal static Color ReadableAccent(Color color, bool darkTheme) =>
+        Against(color, darkTheme ? Color.FromRgb(32, 32, 32) : Color.FromRgb(243, 243, 243));
+
+    internal static Color Against(Color ink, Color background, double minimum = 3)
+    {
+        var raw = Opaque(ink);
+        bool Readable(Color sample) => PanelArtworkPalettePolicy.ContrastRatio(
+            Mix(background, sample, sample.A / 255d), background) >= minimum;
+        if (Readable(ink)) return ink;
+        var pole = PanelArtworkPalettePolicy.ContrastRatio(Colors.White, background) >
+            PanelArtworkPalettePolicy.ContrastRatio(Colors.Black, background) ? Colors.White : Colors.Black;
+        int lo = 0, hi = 255;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            var candidate = Mix(raw, pole, mid / 255d);
+            if (Readable(candidate)) hi = mid;
+            else lo = mid + 1;
+        }
+        return Mix(raw, pole, hi / 255d);
     }
 
     private static Color Opaque(Color color) => Color.FromRgb(color.R, color.G, color.B);

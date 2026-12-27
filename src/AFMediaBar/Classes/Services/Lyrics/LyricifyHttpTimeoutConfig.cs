@@ -19,6 +19,8 @@ internal static class LyricifyHttpTimeoutConfig
         if (Interlocked.CompareExchange(ref _staticConfigured, 1, 0) == 0)
         {
             TryCapHttpClientsOnType(typeof(Lyricify.Lyrics.Providers.Web.QQMusic.Api).BaseType, instance: null);
+            TryCapHttpClientsOnType(typeof(Lyricify.Lyrics.Providers.Web.QQMusic.Api), instance: null);
+            TryCapHttpClientsOnType(typeof(Lyricify.Lyrics.Decrypter.Krc.Helper), instance: null);
             TryCapHttpClientsOnType(typeof(Lyricify.Lyrics.Providers.Web.SodaMusic.Api), instance: null);
         }
 
@@ -110,13 +112,30 @@ internal static class LyricifyHttpTimeoutConfig
         }
     }
 
+    // Lyricify 0.2.1 owns the handlers and exposes no factory. Apply the same
+    // restrictions as our catalog client before the first SDK request on .NET 10.
+    private static readonly FieldInfo? Handler = typeof(HttpMessageInvoker)
+        .GetField("_handler", BindingFlags.Instance | BindingFlags.NonPublic);
+
     internal static void TryCapTimeout(HttpClient client)
     {
         try
         {
+            if (client.MaxResponseContentBufferSize > 4 * 1024 * 1024)
+                client.MaxResponseContentBufferSize = 4 * 1024 * 1024;
             if (client.Timeout > DefaultHttpTimeout)
             {
                 client.Timeout = DefaultHttpTimeout;
+            }
+            if (Handler?.GetValue(client) is HttpClientHandler http)
+            {
+                if (http.UseCookies) http.UseCookies = false;
+                if (http.AllowAutoRedirect) http.AllowAutoRedirect = false;
+            }
+            else if (Handler?.GetValue(client) is SocketsHttpHandler sockets)
+            {
+                if (sockets.UseCookies) sockets.UseCookies = false;
+                if (sockets.AllowAutoRedirect) sockets.AllowAutoRedirect = false;
             }
         }
         catch (InvalidOperationException)

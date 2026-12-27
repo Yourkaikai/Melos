@@ -2,26 +2,23 @@ using System.Diagnostics;
 using System.Threading;
 using System.Windows.Threading;
 using Windows.Media.Control;
-using WindowsMediaController;
-using static WindowsMediaController.MediaManager;
 
 namespace AFMediaBar.Classes.Services;
 
 /// <summary>
-/// 管理 SMTC 媒体会话生命周期，并将第三方动态集合复制为稳定快照。
-/// Owns the SMTC session lifecycle and copies the third-party dynamic collection into stable snapshots.
+/// 管理 SMTC 媒体会话生命周期，并将原生动态集合复制为稳定快照。
+/// Owns the SMTC session lifecycle and copies the native collection into stable snapshots.
 /// </summary>
 public sealed class MediaSessionCatalog : IDisposable
 {
-    private const int SnapshotRetryCount = 4;
     private readonly object _nativeSessionCacheLock = new();
     private readonly Dictionary<Func<string?, bool>, GlobalSystemMediaTransportControlsSession?> _uniqueNativeSessionCache = new();
     private int _nativeSessionCacheVersion;
-    private MediaManager? _mediaManager;
+    private volatile NativeSessionDirectory? _mediaManager;
     private Task _connection = Task.CompletedTask;
-    private int _connectionVersion;
+    private volatile int _connectionVersion;
     private DateTimeOffset _lastRecoveryAt;
-    private bool _isDisposed;
+    private volatile bool _isDisposed;
 
     public bool IsStarted => _mediaManager?.IsStarted == true;
     internal bool SystemMediaServiceDisabled { get; private set; }
@@ -29,30 +26,17 @@ public sealed class MediaSessionCatalog : IDisposable
     internal event Action? ConnectionChanging;
     internal event Action? ConnectionChanged;
 
-    public event Action<MediaSession, GlobalSystemMediaTransportControlsSessionMediaProperties>? AnyMediaPropertyChanged;
+    public event Action<MediaSession>? AnyMediaPropertyChanged;
     public event Action<MediaSession, GlobalSystemMediaTransportControlsSessionPlaybackInfo>? AnyPlaybackStateChanged;
     public event Action<MediaSession>? AnySessionOpened;
     public event Action<MediaSession>? AnySessionClosed;
-    public event Action<MediaSession>? FocusedSessionChanged;
+    public event Action<MediaSession?>? FocusedSessionChanged;
     public event Action<MediaSession, GlobalSystemMediaTransportControlsSessionTimelineProperties>? AnyTimelinePropertyChanged;
 
     /// <summary>
-    /// 尝试从"同 AUMId 会话被替换"中恢复。
-    ///
-    /// 第三方目录按 <c>SourceAppUserModelId</c> 键控会话：QQ 音乐"选中片段播放"这类销毁并重建会话的
-    /// 行为会被重扫误判为"键已存在"，旧包装（<c>ControlSession</c> 已失效）被留下且**不发出任何事件**，
-    /// 应用从此读到冻结值、命令发进死对象。这里在"调用方观察到选中会话读不出媒体属性"时探测：包装仍
-    /// 持有会话、且系统会话管理器里仍挂着同一 AUMId 的活会话，即确认替换成立，整体重建底层目录——
-    /// 换用新目录后重新读取列表、时间轴与曲目，应用按原 AUMId 接上。
-    /// Attempts to recover from a session replaced under the same AUMId.
-    ///
-    /// The third-party catalog keys sessions by <c>SourceAppUserModelId</c>: re-creating a session — what QQ
-    /// Music's "play a selected segment" does — is mistaken by the rescan for "key already known", leaving the
-    /// old wrapper (dead ControlSession) in place **without firing any event**, so the app reads frozen values
-    /// and sends commands into a dead object. When the caller observes the selected session failing to read its
-    /// media properties, this probes: the wrapper still holds a session and the system session manager still
-    /// lists a live one under the same AUMId, which confirms the replacement and rebuilds the underlying
-    /// catalog. Consumers read the new directory and its initial metadata under the same AUMId.
+    /// 系统正在替换同一 AUMId 的会话时，若普通扫描未能恢复已失效的选中对象，重建整个目录。
+    /// Rebuilds the directory as a fallback when an ordinary scan missed a same-AUMID replacement
+    /// and the selected control has stopped returning metadata.
     /// </summary>
     /// <param name="staleSession">读不出媒体属性的选中会话。/ The selected session whose media properties failed to read.</param>
     /// <returns>是否请求了重建。/ Whether a rebuild was requested.</returns>
@@ -125,7 +109,7 @@ public sealed class MediaSessionCatalog : IDisposable
             ReleaseManager(Interlocked.Exchange(ref _mediaManager, null));
             ConnectionChanging?.Invoke();
             if (_isDisposed) return;
-            var manager = new MediaManager();
+            var manager = new NativeSessionDirectory();
             bool serviceDisabled = false;
             try
             {
@@ -134,9 +118,7 @@ public sealed class MediaSessionCatalog : IDisposable
 
                 _mediaManager = manager;
                 AttachMediaManager(manager);
-                // 2.5.6 enumerates before subscribing to Windows' directory events. Rescan once
-                // after subscription and explicitly refresh consumers even for an empty directory.
-                manager.ForceUpdate();
+                // Consumers refresh on ConnectionChanged even if the directory is empty.
                 if (!manager.IsStarted || manager.WindowsSessionManager is null)
                     serviceDisabled = IsServiceDisabled(null, ReadServiceStart());
                 _lastRecoveryAt = DateTimeOffset.UtcNow;
@@ -187,10 +169,9 @@ public sealed class MediaSessionCatalog : IDisposable
         return false;
     }
 
-    private void AttachMediaManager(MediaManager mediaManager)
+    private void AttachMediaManager(NativeSessionDirectory mediaManager)
     {
-        if (mediaManager.WindowsSessionManager is { } native)
-            native.SessionsChanged += OnNativeSessionsChanged;
+        mediaManager.DirectoryChanged += InvalidateNativeSessionCache;
         mediaManager.OnAnyMediaPropertyChanged += OnAnyMediaPropertyChanged;
         mediaManager.OnAnyPlaybackStateChanged += OnAnyPlaybackStateChanged;
         mediaManager.OnAnySessionOpened += OnAnySessionOpened;
@@ -200,13 +181,7 @@ public sealed class MediaSessionCatalog : IDisposable
     }
 
     /// <summary>
-    /// 返回当前动态会话集合的稳定数组快照，并剔除已被第三方库关闭的会话；目录尚未就绪时返回 <see langword="false"/>。
-    /// 字典由 WinRT 事件线程改写而本方法在 UI 线程读取，因此剔除只能缩小竞态窗口，消费者仍须通过
-    /// <see cref="MediaSessionGuard"/> 判定可用性。
-    /// Returns a stable array snapshot of the dynamic session collection with sessions already closed by the third-party
-    /// library removed, or <see langword="false"/> while the catalog is unavailable. The dictionary is mutated on WinRT event
-    /// threads while this method reads it on the UI thread, so filtering only narrows the race window and consumers must
-    /// still check usability through <see cref="MediaSessionGuard"/>.
+    /// 获取后台串行更新后发布的不可变目录快照。/ Copy a snapshot published by the serial directory worker.
     /// </summary>
     public bool TryGetSnapshot(out MediaSession[] sessions)
     {
@@ -217,27 +192,8 @@ public sealed class MediaSessionCatalog : IDisposable
             return false;
         }
 
-        for (var attempt = 0; attempt < SnapshotRetryCount; attempt++)
-        {
-            try
-            {
-                sessions = manager.CurrentMediaSessions.Values
-                    .Where(MediaSessionGuard.IsUsable)
-                    .ToArray();
-                return true;
-            }
-            catch (InvalidOperationException)
-            {
-                if (attempt + 1 < SnapshotRetryCount)
-                {
-                    Thread.Yield();
-                }
-            }
-        }
-
-        sessions = Array.Empty<MediaSession>();
-        Debug.WriteLine("[MediaSessionCatalog] Failed to copy CurrentMediaSessions after retries.");
-        return false;
+        sessions = manager.Sessions.Where(MediaSessionGuard.IsUsable).ToArray();
+        return true;
     }
 
     /// <summary>
@@ -335,26 +291,32 @@ public sealed class MediaSessionCatalog : IDisposable
         if (nativeSessions is null || nativeSessions.Count == 0)
             return Array.Empty<BrowserSmtcSnapshot>();
 
-        var results = new List<BrowserSmtcSnapshot>();
+        var candidates = new List<(GlobalSystemMediaTransportControlsSession Session, string Id, bool Playing)>();
         foreach (var (session, id, family) in BrowserSessions(nativeSessions, static s => s.SourceAppUserModelId))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!string.Equals(family, browserFamily, StringComparison.OrdinalIgnoreCase))
-                continue;
-
+            if (!string.Equals(family, browserFamily, StringComparison.OrdinalIgnoreCase)) continue;
             try
             {
+                var playing = session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                candidates.Add((session, id, playing));
+            }
+            catch (Exception ex) when (CanSkipBrowserRead(ex)) { }
+        }
+
+        return await ReadBrowserCandidatesAsync(candidates, static c => c.Playing,
+            static async (candidate, token) =>
+            {
+                var (session, id, _) = candidate;
+                var properties = await MediaSessionGuard.WaitForReadAsync(session.TryGetMediaPropertiesAsync(), token)
+                    .ConfigureAwait(false);
                 var playback = session.GetPlaybackInfo();
                 var timeline = session.GetTimelineProperties();
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(2));
-                var properties = await MediaSessionGuard.WaitForReadAsync(session.TryGetMediaPropertiesAsync(), timeout.Token)
-                    .ConfigureAwait(false);
                 var duration = timeline is null ? 0 : MediaSessionGuard.Duration(timeline.StartTime, timeline.EndTime);
                 var position = timeline is null
                     ? 0
                     : MediaSessionGuard.Position(timeline.Position, timeline.StartTime, duration);
-                results.Add(new BrowserSmtcSnapshot(
+                return new BrowserSmtcSnapshot(
                     id,
                     properties?.Title?.Trim() ?? string.Empty,
                     properties?.Artist?.Trim() ?? string.Empty,
@@ -363,25 +325,51 @@ public sealed class MediaSessionCatalog : IDisposable
                     position,
                     duration,
                     timeline?.LastUpdatedTime ?? default,
-                    properties?.Thumbnail));
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or ObjectDisposedException or TimeoutException or OperationCanceledException)
-            {
-                // Transient browser SMTC close or read timeout; skip this session safely.
-            }
-
-            if (results.Count >= 4)
-                break;
-        }
-
-        return results;
+                    properties?.Thumbnail, MediaSessionGuard.Rate(playback?.PlaybackRate));
+            }, cancellationToken, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
     }
 
-    // WindowsMediaController indexes by AUMID, but NetEase can publish both
+    private static bool CanSkipBrowserRead(Exception ex) =>
+        ex is InvalidOperationException or System.Runtime.InteropServices.COMException or
+            UnauthorizedAccessException or TimeoutException or OperationCanceledException;
+
+    // A single deadline covers the family. Prioritize active tabs before the four
+    // fallback tabs, limit in-flight WinRT reads and keep successful partial results.
+    internal static async Task<IReadOnlyList<BrowserSmtcSnapshot>> ReadBrowserCandidatesAsync<T>(
+        IEnumerable<T> candidates, Func<T, bool> playing,
+        Func<T, CancellationToken, Task<BrowserSmtcSnapshot>> read,
+        CancellationToken cancellationToken, TimeSpan budget)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var ordered = candidates.Select(c => (Item: c, Playing: playing(c)))
+            .OrderByDescending(c => c.Playing).TakeWhile((c, index) => c.Playing || index < 4).ToArray();
+        if (ordered.Length == 0) return [];
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(budget);
+        var results = new BrowserSmtcSnapshot?[ordered.Length];
+        int cursor = -1;
+        async Task ReadNextAsync()
+        {
+            while (!timeout.IsCancellationRequested)
+            {
+                int index = Interlocked.Increment(ref cursor);
+                if (index >= ordered.Length) return;
+                try
+                {
+                    results[index] = await MediaSessionGuard.ObserveUntilAsync(
+                        read(ordered[index].Item, timeout.Token), timeout.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (CanSkipBrowserRead(ex)) { }
+            }
+        }
+
+        await Task.WhenAll(Enumerable.Range(0, Math.Min(ordered.Length, 4)).Select(_ => ReadNextAsync())).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return results.OfType<BrowserSmtcSnapshot>().ToArray();
+    }
+
+    // The live directory indexes by AUMID, but NetEase can publish both
     // a CEF placeholder and a music session under the exact same identifier.
     internal async Task<(GlobalSystemMediaTransportControlsSession Session,
         GlobalSystemMediaTransportControlsSessionMediaProperties Properties)?> ReadPlayingNetEaseTrackAsync(
@@ -435,9 +423,6 @@ public sealed class MediaSessionCatalog : IDisposable
         return match;
     }
 
-    private void OnNativeSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args) =>
-        InvalidateNativeSessionCache();
-
     internal void InvalidateNativeSessionCache()
     {
         lock (_nativeSessionCacheLock)
@@ -462,11 +447,13 @@ public sealed class MediaSessionCatalog : IDisposable
 
         try
         {
-            if (_mediaManager?.WindowsSessionManager?.GetSessions() is not { } sessions) return null;
+            // The serial directory publishes every handle, including duplicates,
+            // and invalidates this cache again after completing a native scan.
+            if (_mediaManager?.AllControls is not { } sessions) return null;
             GlobalSystemMediaTransportControlsSession? match = null;
-            foreach (var session in sessions)
+            foreach (var (id, session) in sessions)
             {
-                if (MediaSessionGuard.SourceId(session) is not { } id || !belongsToPlayer(id)) continue;
+                if (!belongsToPlayer(id)) continue;
                 if (match is not null)
                 {
                     match = null;
@@ -507,39 +494,21 @@ public sealed class MediaSessionCatalog : IDisposable
         ReleaseManager(Interlocked.Exchange(ref _mediaManager, null));
     }
 
-    private void ReleaseManager(MediaManager? manager)
+    private void ReleaseManager(NativeSessionDirectory? manager)
     {
         InvalidateNativeSessionCache();
         if (manager is null) return;
-        try
-        {
-            if (manager.WindowsSessionManager is { } native)
-                native.SessionsChanged -= OnNativeSessionsChanged;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException) { }
+        manager.DirectoryChanged -= InvalidateNativeSessionCache;
         manager.OnAnyMediaPropertyChanged -= OnAnyMediaPropertyChanged;
         manager.OnAnyPlaybackStateChanged -= OnAnyPlaybackStateChanged;
         manager.OnAnySessionOpened -= OnAnySessionOpened;
         manager.OnAnySessionClosed -= OnAnySessionClosed;
         manager.OnFocusedSessionChanged -= OnFocusedSessionChanged;
         manager.OnAnyTimelinePropertyChanged -= OnAnyTimelinePropertyChanged;
-        // 2.5.6 Dispose unconditionally dereferences WindowsSessionManager. RequestAsync
-        // can fail before it exists, in which case no native subscriptions were installed.
-        if (manager.WindowsSessionManager is null) return;
-        try
-        {
-            manager.Dispose();
-        }
-        catch (Exception ex)
-        {
-            AppLogService.Current?.Warn("Media", $"释放 Windows 媒体会话时出错：{ex.Message}");
-        }
+        manager.Dispose();
     }
 
-    private void OnAnyMediaPropertyChanged(
-        MediaSession session,
-        GlobalSystemMediaTransportControlsSessionMediaProperties properties) =>
-        AnyMediaPropertyChanged?.Invoke(session, properties);
+    private void OnAnyMediaPropertyChanged(MediaSession session) => AnyMediaPropertyChanged?.Invoke(session);
 
     private void OnAnyPlaybackStateChanged(
         MediaSession session,
@@ -558,7 +527,7 @@ public sealed class MediaSessionCatalog : IDisposable
         AnySessionClosed?.Invoke(session);
     }
 
-    private void OnFocusedSessionChanged(MediaSession session) => FocusedSessionChanged?.Invoke(session);
+    private void OnFocusedSessionChanged(MediaSession? session) => FocusedSessionChanged?.Invoke(session);
 
     private void OnAnyTimelinePropertyChanged(
         MediaSession session,

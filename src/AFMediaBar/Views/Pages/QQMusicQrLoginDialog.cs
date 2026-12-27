@@ -41,7 +41,7 @@ internal sealed class MusicQrDialog
 {
     private const string Common = "Loc.Media.QQMusicFavorite.QrDialog.";
     private const string NetEase = "Loc.Media.NetEaseFavorite.QrDialog.";
-    private readonly ProgressRing _ring = new() { Width = 30, Height = 30, IsIndeterminate = true };
+    private readonly ProgressRing _ring = new() { Width = 30, Height = 30, IsIndeterminate = false };
     private readonly Image _image = new() { Width = 180, Height = 180, Stretch = Stretch.Uniform };
     private readonly Border _qrFrame = new()
     {
@@ -133,7 +133,14 @@ internal sealed class MusicQrDialog
         Dialog.SetResourceReference(ContentDialog.TitleProperty, (method == MusicQrMethod.NetEase ? NetEase : Common) + "Title");
         Dialog.SetResourceReference(ContentDialog.CloseButtonTextProperty, "Loc.Common.Cancel");
         Dialog.SetResourceReference(FrameworkElement.StyleProperty, "AfSettingsDialogStyle");
+        Dialog.Unloaded += (_, _) => StopLoading();
         Display(QQMusicQrPhase.Loading);
+    }
+
+    private void StopLoading()
+    {
+        _ring.IsIndeterminate = false;
+        _ring.Visibility = Visibility.Collapsed;
     }
 
     private RadioButton CreateTab(MusicQrMethod method, string label)
@@ -175,6 +182,7 @@ internal sealed class MusicQrDialog
             _image.Source = null;
         _qrFrame.Visibility = showCode ? Visibility.Visible : Visibility.Collapsed;
         _feedback.Margin = new Thickness(showCode ? 18 : 0, 0, 0, 0);
+        _ring.IsIndeterminate = phase == QQMusicQrPhase.Loading;
         _ring.Visibility = phase == QQMusicQrPhase.Loading ? Visibility.Visible : Visibility.Collapsed;
         _status.Margin = new Thickness(0, phase == QQMusicQrPhase.Loading ? 12 : 0, 0, 0);
         _status.TextAlignment = showCode ? TextAlignment.Left : TextAlignment.Center;
@@ -200,7 +208,15 @@ internal sealed class MusicQrDialog
 
     private void LoadCode(byte[] bytes)
     {
-        using var stream = new MemoryStream(bytes);
+        if (bytes.Length is 0 or > 1024 * 1024) throw new InvalidDataException("Invalid QR data size");
+        using var stream = new MemoryStream(bytes, writable: false);
+        using (var probe = new ArtworkLoader.ThumbnailDecodeStream(stream))
+        {
+            var frames = BitmapDecoder.Create(probe, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames;
+            if (frames.Count != 1 || frames[0].PixelWidth is <= 0 or > 2048 || frames[0].PixelHeight is <= 0 or > 2048)
+                throw new InvalidDataException("Invalid QR dimensions");
+        }
+        stream.Position = 0;
         var bitmap = new BitmapImage();
         bitmap.BeginInit();
         bitmap.CacheOption = BitmapCacheOption.OnLoad;
@@ -245,6 +261,7 @@ internal sealed class MusicQrDialog
         }
         finally
         {
+            view.StopLoading();
             lifetime.Cancel();
             try { await sessions; }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -267,10 +284,23 @@ internal sealed class MusicQrDialog
                 using var session = await createSession(method, token);
                 token.ThrowIfCancellationRequested();
                 LoadCode(getCode(session));
+                var failures = 0;
                 while (true)
                 {
                     await Task.Delay(delay, token);
-                    var poll = await pollStatus(session, token);
+                    QQMusicQrPollResult poll;
+                    try
+                    {
+                        poll = await pollStatus(session, token);
+                        failures = 0;
+                    }
+                    catch (Exception ex) when (!token.IsCancellationRequested && failures < 2 &&
+                        (ex is OperationCanceledException || ex is System.Net.Http.HttpRequestException http &&
+                            (!http.StatusCode.HasValue || (int)http.StatusCode >= 500)))
+                    {
+                        await Task.Delay(500 * ++failures, token);
+                        continue;
+                    }
                     token.ThrowIfCancellationRequested();
                     Display(poll.Phase, poll.Message);
                     if (poll.Phase == QQMusicQrPhase.Success)

@@ -24,6 +24,52 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarDeadlockAndAutoHideTests
 {
     [TestMethod]
+    public void Bug961_CornerEligibilityStaysFixedAtCriticalWidths()
+    {
+        static double Footprint(double h) =>
+            TaskbarRestMetrics.HorizontalLeadingInset(h, true) + TaskbarRestMetrics.ResolveTaskbarDiscSize(h);
+        foreach (double dpi in new[] { 1, 1.25, 2.25 })
+        foreach (double available in new[] { 32, 40, 48 })
+        {
+            double target = Footprint(Math.Min(45, available));
+            double normal = TaskbarRestMetrics.CornerMinimum(133 + Footprint(26), Footprint(26), available);
+            double corner = TaskbarRestMetrics.CornerMinimum(133 + target, target, available);
+            Assert.AreEqual(133 + target, normal);
+            Assert.AreEqual(normal, corner);
+            Assert.AreEqual(133d, TaskbarRestMetrics.CornerMinimum(133, 0, available));
+            for (int width = 130; width <= 430; width++)
+                Assert.AreEqual(TaskbarWindow.FreeCorner(new(0, width), dpi, normal),
+                    TaskbarWindow.FreeCorner(new(0, width), dpi, corner));
+        }
+    }
+
+    [TestMethod]
+    public void Bug962_HoverAndLongLyricsFitInsideOneAutomaticAnchor()
+    {
+        TaskbarPrimaryRange[] ranges = [new(6, 341), new(1470, 1835)];
+        foreach (int request in new[] { 328, 351, 328, 800, 351, 328 })
+        {
+            int required = TaskbarAutoPositionPolicy.AnchorBudget(TaskbarBarPosition.Auto, true, request, 173, 328, 1);
+            var side = TaskbarAutoPositionPolicy.Resolve(TaskbarEdge.Bottom, true, ranges, required, 1920);
+            Assert.AreEqual(TaskbarBarPosition.Start, side);
+            Assert.AreEqual(ranges[0], TaskbarFreeRangeCalculator.Select(ranges, side, required));
+        }
+        Assert.AreEqual(351, TaskbarAutoPositionPolicy.AnchorBudget(TaskbarBarPosition.End, true, 351, 180, 328, 1));
+        Assert.AreEqual(351, TaskbarAutoPositionPolicy.AnchorBudget(TaskbarBarPosition.Auto, false, 351, 180, 328, 1));
+        Assert.AreEqual(360, TaskbarAutoPositionPolicy.AnchorBudget(TaskbarBarPosition.Auto, true, 800, 360, 328, 1));
+    }
+
+    [TestMethod]
+    public void Bug963_ShellAutoHideDoesNotDismissIndependentMenus()
+    {
+        var host = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs"));
+        var motion = host.Split("private void ApplyTaskbarPresentationState(")[1].Split("\n    private ")[0];
+        StringAssert.Contains(motion, "SuspendTaskbarInput();");
+        Assert.IsFalse(motion.Contains("_compactFlyout?.Dismiss()"));
+        Assert.IsFalse(motion.Contains("PlayerMenu.IsOpen = false"));
+    }
+
+    [TestMethod]
     public void Bug695_ForegroundAndF11DriveVisibilityWithoutWaitingForThePollingTick()
     {
         var host = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows", "TaskbarWindow.xaml.cs"));
@@ -95,7 +141,7 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     }
 
     [TestMethod]
-    public void DetachedCapsuleRightClickNeverInvokesGlobalSettings()
+    public void DetachedCapsuleRightClickRequiresExplicitModifierForGlobalSettings()
     {
         string windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
         string shell = File.ReadAllText(Path.Combine(windows, "GameCapsuleWindow.cs"));
@@ -104,8 +150,10 @@ public sealed class TaskbarDeadlockAndAutoHideTests
             shell.IndexOf("override void OnLostMouseCapture", StringComparison.Ordinal)];
         StringAssert.Contains(rightClick, "if (!_unlocked || _closed) return;");
         StringAssert.Contains(rightClick, "ShowCapsuleSettings();");
-        Assert.IsFalse(rightClick.Contains("OpenSettings", StringComparison.Ordinal));
-        Assert.IsFalse(owner.Contains("OpenSettingsCommand", StringComparison.Ordinal));
+        StringAssert.Contains(rightClick, "TaskbarWindow.OpensSettingsDirectly");
+        StringAssert.Contains(owner, "OpenSettingsCommand");
+        Assert.IsFalse(TaskbarWindow.OpensSettingsDirectly(false, System.Windows.Input.ModifierKeys.None));
+        Assert.IsTrue(TaskbarWindow.OpensSettingsDirectly(false, System.Windows.Input.ModifierKeys.Shift));
     }
 
     [TestMethod]
@@ -116,7 +164,7 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         string motion = File.ReadAllText(Path.Combine(windows, "GameCapsuleWindow.Motion.cs"));
         string owner = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.GameCapsule.cs"));
         var done = motion[motion.IndexOf("private void EndFlight()", StringComparison.Ordinal)..
-            motion.IndexOf("private void SyncFocus()", StringComparison.Ordinal)];
+            motion.IndexOf("internal void SyncFocus()", StringComparison.Ordinal)];
         StringAssert.Contains(done, "Close();");
         Assert.IsFalse(done.Contains("SyncFocus()", StringComparison.Ordinal));
         StringAssert.Contains(shell, "onFlightCompleted:EndFlight");
@@ -285,13 +333,13 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     }
 
     [TestMethod]
-    public void IsChildRectAlignedWithTaskbar_DetectsUpwardShiftAndAllowsSmallNonClientInset()
+    public void IsChildRectAlignedWithTaskbar_RejectsEvenSmallNonClientInsets()
     {
         var taskbar = RectOf(0, 1032, 1920, 1080);
 
         Assert.IsTrue(TaskbarWindow.IsChildRectAlignedWithTaskbar(RectOf(0, 1032, 1920, 1080), taskbar));
-        Assert.IsTrue(TaskbarWindow.IsChildRectAlignedWithTaskbar(RectOf(0, 1033, 1920, 1080), taskbar),
-            "A 1px positive non-client top border inset must count as aligned.");
+        Assert.IsFalse(TaskbarWindow.IsChildRectAlignedWithTaskbar(RectOf(0, 1033, 1920, 1080), taskbar),
+            "An independent popup has no non-client inset.");
 
         Assert.IsFalse(TaskbarWindow.IsChildRectAlignedWithTaskbar(RectOf(0, 1020, 1920, 1068), taskbar),
             "Any upward shift (negative Y relative to taskbar) must trigger immediate re-anchoring.");

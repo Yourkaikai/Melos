@@ -775,7 +775,7 @@ public sealed class SupporterRollServiceTests
         Assert.IsFalse(root.DescendantsAndSelf().Attributes("RenderOptions.ClearTypeHint")
             .Any(a => string.Equals(a.Value, "Enabled", StringComparison.OrdinalIgnoreCase)));
 
-        var allowedWeights = new HashSet<string>(StringComparer.Ordinal) { "Normal", "Medium", "Bold" };
+        var allowedWeights = new HashSet<string>(StringComparer.Ordinal) { "Normal", "Medium", "Bold", "{DynamicResource AppTextMediumFontWeight}", "{DynamicResource AppTextStrongFontWeight}" };
         foreach (var element in root.Descendants())
         {
             if (element.Attribute("FontWeight")?.Value is { } weight)

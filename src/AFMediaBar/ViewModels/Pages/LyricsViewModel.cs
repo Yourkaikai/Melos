@@ -77,7 +77,8 @@ public partial class LyricsViewModel : ObservableObject
             var sample = LyricSettingsExample.Create(LanguageMode, LyricsEnabled, CapsuleNextLinePreviewEnabled || CanConfigureSecondary);
             if (!CanConfigureSecondary) return sample;
             string second = LyricsSecondaryLinePolicy.Resolve(SettingsManager.Current.LyricsSecondaryLine,
-                sample.Next, LanguageMode == LyricsLanguageMode.Bilingual ? sample.Translation : null, null);
+                sample.Next, LanguageMode == LyricsLanguageMode.Bilingual ? sample.Translation : null,
+                LanguageMode == LyricsLanguageMode.Bilingual ? "/ðə wɪnd drɪfts baɪ/" : null);
             return sample with { SecondRow = second, Next = second.Length > 0 || !CapsuleNextLinePreviewEnabled ? string.Empty : sample.Next };
         }
     }
@@ -177,7 +178,7 @@ public partial class LyricsViewModel : ObservableObject
     public bool CanConfigureSecondary => LyricsEnabled && TwoLineLyricsEnabled;
 
     /// <summary>未唱部分不透明度只在启用逐字擦亮时可用：没有擦亮时它没有作用对象。/ The unsung opacity only applies while highlighting is on.</summary>
-    public bool CanConfigureUnsungOpacity => SyllableHighlightEnabled;
+    public bool CanConfigureUnsungOpacity => LyricsEnabled && SyllableHighlightEnabled;
 
     public void ResetLyrics() => SettingsManager.ResetLyrics();
 
@@ -220,8 +221,10 @@ public partial class LyricsViewModel : ObservableObject
             or nameof(AppSettings.LyricsEnabled) or nameof(AppSettings.TwoLineLyricsEnabled) or nameof(AppSettings.LyricsSecondaryLine))
             OnPropertyChanged(nameof(Example));
 
-        if (e.PropertyName == nameof(AppSettings.LyricsEnabled))
-            OnPropertyChanged(nameof(LyricsEnabled));
+        if (e.PropertyName is nameof(AppSettings.LyricsEnabled) or nameof(AppSettings.TwoLineLyricsEnabled)
+            or nameof(AppSettings.LyricsSyllableHighlightEnabled) or nameof(AppSettings.LyricsUnsungOpacityPercent)
+            or nameof(AppSettings.LyricsInfoLineFilterEnabled) or nameof(AppSettings.LyricsMatchStrictness))
+            RaiseAll();
         if (e.PropertyName == nameof(AppSettings.LyricsTextAlignment))
         {
             OnPropertyChanged(nameof(TextAlignment));
@@ -522,14 +525,6 @@ public partial class LyricsViewModel : ObservableObject
             }
         }
 
-        foreach (var mode in LyricsSecondaryLinePolicy.DefaultOrder)
-        {
-            if (!order.Contains(mode))
-            {
-                order.Add(mode);
-            }
-        }
-
         SecondaryLineEntries.Clear();
         foreach (var mode in order)
         {
@@ -587,18 +582,15 @@ public partial class LyricsViewModel : ObservableObject
     [RelayCommand]
     private void ResetSecondaryLineOrder()
     {
-        var ordered = SecondaryLineEntries
-            .OrderBy(entry => LyricsSecondaryLinePolicy.DefaultOrder.ToList().IndexOf(entry.Mode))
-            .ToArray();
-        for (var i = 0; i < ordered.Length; i++)
+        int index = 0;
+        foreach (var mode in LyricsSecondaryLinePolicy.DefaultOrder)
         {
-            var current = SecondaryLineEntries.IndexOf(ordered[i]);
-            if (current != i)
-            {
-                SecondaryLineEntries.Move(current, i);
-            }
+            if (SecondaryLineEntries.FirstOrDefault(row => row.Mode == mode) is { } existing)
+                SecondaryLineEntries.Move(SecondaryLineEntries.IndexOf(existing), index);
+            else
+                SecondaryLineEntries.Insert(index, new LyricsSecondaryLineSettingItem(mode));
+            index++;
         }
-
         SaveSecondaryLineEntries();
     }
 }

@@ -86,9 +86,57 @@ public sealed class FocusLyricsWindow : Window
     internal static event Action? StageReady;
     internal static event Action? PresentationChanged;
 
+    // Yield only while a visible fullscreen stage occupies the same monitor.
+    internal static void FollowPresentation(Window window)
+    {
+        bool lowered = false;
+        void Sync()
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (!window.IsVisible || hwnd == IntPtr.Zero) return;
+            var focus = FullscreenOn(MonitorUtil.GetMonitor(hwnd));
+            if (focus == IntPtr.Zero)
+            {
+                if (lowered) window.Topmost = true;
+                lowered = false;
+                return;
+            }
+            if (window.Topmost)
+            {
+                lowered = true;
+                window.Topmost = false;
+            }
+            NativeMethods.SetWindowPosAfter(hwnd, focus, 0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+        }
+        void Moved(object? sender, EventArgs args) => Sync();
+        void Visible(object sender, DependencyPropertyChangedEventArgs args)
+        {
+            PresentationChanged -= Sync;
+            if (window.IsVisible)
+            {
+                PresentationChanged += Sync;
+                Sync();
+            }
+        }
+        window.IsVisibleChanged += Visible;
+        window.LocationChanged += Moved;
+        window.Closed += (_, _) =>
+        {
+            PresentationChanged -= Sync;
+            window.IsVisibleChanged -= Visible;
+            window.LocationChanged -= Moved;
+        };
+    }
+
+    internal static bool Covers(Rect area) =>
+        _current is { IsVisible: true } current && new WindowInteropHelper(current).Handle is var hwnd &&
+        hwnd != IntPtr.Zero && MonitorUtil.GetMonitor(hwnd) is var monitor &&
+        monitor.monitorArea == area && FullscreenOn(monitor) != IntPtr.Zero;
+
     internal static IntPtr FullscreenOn(MonitorUtil.MonitorInfo screen) =>
         _current is { _closed: false, _fullScreen: true, IsVisible: true, WindowState: not WindowState.Minimized } current &&
-        current.IsOnSameMonitor(screen) ? new WindowInteropHelper(current).Handle : IntPtr.Zero;
+        !current.ShouldSuspendBrowser && current.IsOnSameMonitor(screen) ? new WindowInteropHelper(current).Handle : IntPtr.Zero;
 
     /// <summary>
     /// 若专注歌词窗口已打开，直接激活（并在指定了不同目标屏时平滑切换显示器）而不再重复触发飞屏。
@@ -99,6 +147,7 @@ public sealed class FocusLyricsWindow : Window
         if (_current is not { _closed: false } existing)
             return false;
 
+        existing._pruneCoordinator?.RecoverMissedDisplayOn();
         existing.RefreshMonitorCount();
         if (targetMonitor is { monitorArea: { Width: > 0, Height: > 0 } } explicitTarget &&
             !existing.IsOnSameMonitor(explicitTarget))
@@ -145,6 +194,7 @@ public sealed class FocusLyricsWindow : Window
     private WebView2 _browser;
     private DirectoryInfo? _temporaryProfile;
     private bool _gpuReloaded;
+    private bool _gpuReloadPending;
     private readonly DispatcherTimer _occlusionTimer;
     private readonly DispatcherTimer _stateAckRetryTimer;
     private readonly FocusStateDeliveryCoordinator _delivery = new(MaxStateAckRetries);
@@ -157,8 +207,10 @@ public sealed class FocusLyricsWindow : Window
     private bool _sleeveChanged;
     private Color? _sentSleeveTint;
     private PlaybackIdentity _displayedTrack;
+    private double _displayedDuration;
     private long _trackId;
     private long _lastSentAt;
+    private long _lastFullSentAt;
     private int _immersiveDarkModeAttribute = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 18985)
         ? DwmUseImmersiveDarkMode
         : DwmUseImmersiveDarkModeLegacy;
@@ -200,6 +252,7 @@ public sealed class FocusLyricsWindow : Window
         TextOptions.SetTextHintingMode(this, TextHintingMode.Animated);
         _media = media;
         _pruneCoordinator = MemoryPruneCoordinator.Current;
+        _pruneCoordinator?.RecoverMissedDisplayOn();
         RefreshMonitorCount();
         SetResourceReference(TitleProperty, "Loc.Panel.Utility.FocusLyrics");
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -238,6 +291,8 @@ public sealed class FocusLyricsWindow : Window
             UpdateMaximizedContentInset();
         };
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
+        Wpf.Ui.Appearance.ApplicationThemeManager.Changed += OnThemeChanged;
         HardwarePerformanceTierPolicy.TierChanged += OnPerformanceTierChanged;
         SettingsManager.SettingsChanged += OnSettingsChanged;
         SettingsManager.AppearanceSettingsChanged += OnAppearanceSettingsChanged;
@@ -324,6 +379,7 @@ public sealed class FocusLyricsWindow : Window
         if (targetMonitor is { } target) targetMonitor = ResolveLiveTarget(target, MonitorUtil.GetMonitors());
         if (_current is { } existing)
         {
+            existing._pruneCoordinator?.RecoverMissedDisplayOn();
             existing.RefreshMonitorCount();
             if (targetMonitor is { monitorArea: { Width: > 0, Height: > 0 } } explicitTarget)
             {
@@ -409,6 +465,21 @@ public sealed class FocusLyricsWindow : Window
 
     private void RefreshMonitorCount() =>
         _hasMultipleMonitors = MonitorUtil.GetMonitors().Count > 1;
+
+    private void OnSystemParametersChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SystemParameters.HighContrast)) RefreshAppearance();
+    }
+
+    private void OnThemeChanged(Wpf.Ui.Appearance.ApplicationTheme theme, Color accent) => RefreshAppearance();
+
+    private void RefreshAppearance() => Dispatcher.BeginInvoke(new Action(() =>
+    {
+        if (_closed) return;
+        _sleeve = null;
+        _sleeveChanged = true;
+        PublishState(forceFullState: true);
+    }));
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
         Dispatcher.InvokeAsync(() =>
@@ -695,7 +766,7 @@ public sealed class FocusLyricsWindow : Window
             _core.WebMessageReceived += OnWebMessage;
             _core.ProcessFailed += OnProcessFailed;
             string initialTier = Uri.EscapeDataString(HardwarePerformanceTierPolicy.CurrentBudget.FocusTierName ?? "high");
-            _core.Navigate($"{PageUrl}?v=20261226-focus&tier={initialTier}&lang={FocusLocale}");
+            _core.Navigate($"{PageUrl}?v=20261227-focus&tier={initialTier}&lang={FocusLocale}");
             if (ShouldSuspendBrowser)
                 SyncBrowserSuspension();
         }
@@ -709,7 +780,7 @@ public sealed class FocusLyricsWindow : Window
         }
         catch (Exception ex)
         {
-            if (!_closed) ShowError(ex.Message);
+            if (!_closed) ShowError(ex.Message, offerRuntimeDownload: ex is COMException or System.IO.FileNotFoundException or DllNotFoundException);
         }
     }
 
@@ -759,6 +830,11 @@ public sealed class FocusLyricsWindow : Window
         if (_closed || _browserDisposed) return;
         if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.GpuProcessExited && !_gpuReloaded)
         {
+            if (ShouldSuspendBrowser || _suspendInFlight || _core is { IsSuspended: true })
+            {
+                _gpuReloadPending = true;
+                return;
+            }
             _gpuReloaded = true;
             try { _core?.Reload(); return; }
             catch (Exception ex) when (ex is COMException or InvalidOperationException)
@@ -869,6 +945,7 @@ public sealed class FocusLyricsWindow : Window
                     if (snapshot is { IsConnected: true, IsPlaying: true } && !ShouldSuspendBrowser &&
                         !_suspendInFlight && _core is { IsSuspended: false } && MatchesDisplayedTrack(message, snapshot))
                     {
+                        if (!AudioMonitorService.CanFollowPlayer(snapshot.SourceId)) break;
                         var pulse = _focusMeter.Read(_audio, _trackId, snapshot.SourceId);
                         _core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "focusPulse", trackId = _trackId, pulse }, JsonOptions));
                     }
@@ -893,6 +970,8 @@ public sealed class FocusLyricsWindow : Window
                     StageReady?.Invoke();
                     break;
                 case "requestState" when IsPageReady:
+                    if (!_delivery.NeedsFullStateReplay && _lastFullSentAt != 0 &&
+                        Stopwatch.GetElapsedTime(_lastFullSentAt) < TimeSpan.FromMilliseconds(350)) break;
                     _lastState = null;
                     bool shouldPublishOnRequest = _delivery.MarkStateRequested();
                     if (ShouldSuspendBrowser || !shouldPublishOnRequest)
@@ -910,6 +989,7 @@ public sealed class FocusLyricsWindow : Window
                         ackSeqProp.TryGetInt64(out var ackSeq) &&
                         _delivery.RecordStateAck(ackSeq))
                     {
+                        _gpuReloaded = false;
                         _stateAckRetryTimer.Stop();
                     }
                     break;
@@ -966,16 +1046,27 @@ public sealed class FocusLyricsWindow : Window
                         play.ValueKind is JsonValueKind.True or JsonValueKind.False)
                         await _media.ToggleDisplayedPlaybackAsync(!play.GetBoolean());
                     break;
-                case "seek" when snapshot is { IsConnected: true, CanSeek: true } && MatchesDisplayedTrack(message, snapshot):
+                case "seek":
+                    if (!IsPageReady || ShouldSuspendBrowser || _suspendInFlight || _core is not { IsSuspended: false }) break;
                     if (message.TryGetProperty("position", out var position) && position.ValueKind == JsonValueKind.Number &&
                         position.TryGetDouble(out var target) && double.IsFinite(target))
                     {
-                        var version = Interlocked.Increment(ref _seekVersion);
                         var track = _trackId;
                         var sequence = message.TryGetProperty("sequence", out var seq) && seq.TryGetInt64(out var value) ? value : 0;
+                        if (snapshot is not { IsConnected: true, CanSeek: true } || !MatchesDisplayedTrack(message, snapshot))
+                        {
+                            if (message.TryGetProperty("trackId", out var requestedId) &&
+                                requestedId.ValueKind == JsonValueKind.Number && requestedId.TryGetInt64(out var requestedTrack))
+                                _core.PostWebMessageAsJson(JsonSerializer.Serialize(new
+                                    { type = "seekResult", trackId = requestedTrack, sequence, error = "seekUnavailable" }, JsonOptions));
+                            PublishState(forceFullState: false, syncClock: true);
+                            break;
+                        }
+                        var version = Interlocked.Increment(ref _seekVersion);
                         bool Current() => !_closed && version == Volatile.Read(ref _seekVersion) && track == _trackId;
                         var result = await _media.SeekWithReadbackAsync(target, Current);
-                        if (!Current() || !IsPageReady) break;
+                        if (!Current() || !IsPageReady || ShouldSuspendBrowser || _suspendInFlight ||
+                            _core is not { IsSuspended: false }) break;
 
                         // Even a successful seek may leave the timeline unchanged (e.g. clicking the current time).
                         if (result is SeekDispatchResult.Verified or SeekDispatchResult.PendingAsync)
@@ -1004,7 +1095,7 @@ public sealed class FocusLyricsWindow : Window
         id.TryGetInt64(out var value) && value == _trackId;
 
     private bool IsSameRecording(MediaSnapshot snapshot) =>
-        MatchesRecording(_displayedTrack, _lastState?.Duration ?? 0, snapshot);
+        MatchesRecording(_displayedTrack, _displayedDuration, snapshot);
 
     internal static bool MatchesRecording(PlaybackIdentity displayed, double duration, MediaSnapshot snapshot) =>
         displayed == PlaybackIdentity.From(snapshot) &&
@@ -1032,10 +1123,19 @@ public sealed class FocusLyricsWindow : Window
         SyncBrowserSuspension();
     }
 
+    protected override void OnLocationChanged(EventArgs e)
+    {
+        base.OnLocationChanged(e);
+        // Win+Shift+Arrow also crosses monitors whose DPI is identical.
+        if (IsLoaded && _fullScreen && WindowState != WindowState.Minimized)
+            QueueFullScreenPlacement();
+    }
+
     protected override void OnStateChanged(EventArgs e)
     {
         base.OnStateChanged(e);
         if (_closed) return;
+        if (_fullScreen && WindowState != WindowState.Minimized) QueueFullScreenPlacement();
         PresentationChanged?.Invoke();
         ApplyDwmAttributes();
         UpdateMaximizedContentInset();
@@ -1062,6 +1162,7 @@ public sealed class FocusLyricsWindow : Window
     private void OnWindowActivated(object? sender, EventArgs e)
     {
         if (_closed) return;
+        _pruneCoordinator?.RecoverMissedDisplayOn();
         _occlusionTimer.Stop();
         bool needsResume = _occluded ||
                            _core is { IsSuspended: true } ||
@@ -1069,6 +1170,7 @@ public sealed class FocusLyricsWindow : Window
         if (needsResume)
         {
             _occluded = false;
+            if (_fullScreen) PresentationChanged?.Invoke();
             SyncBrowserSuspension();
             return;
         }
@@ -1114,6 +1216,7 @@ public sealed class FocusLyricsWindow : Window
             if (_occluded)
             {
                 _occluded = false;
+                if (_fullScreen) PresentationChanged?.Invoke();
                 SyncBrowserSuspension();
             }
             return;
@@ -1122,6 +1225,7 @@ public sealed class FocusLyricsWindow : Window
         bool occluded = IsCoveredByForegroundWindow();
         if (_occluded == occluded) return;
         _occluded = occluded;
+        if (_fullScreen) PresentationChanged?.Invoke();
         SyncBrowserSuspension();
     }
 
@@ -1133,6 +1237,7 @@ public sealed class FocusLyricsWindow : Window
             if (_occluded && (IsActive || WindowState == WindowState.Minimized))
             {
                 _occluded = false;
+                if (_fullScreen) PresentationChanged?.Invoke();
                 if (IsActive && WindowState != WindowState.Minimized)
                     SyncBrowserSuspension();
             }
@@ -1143,6 +1248,7 @@ public sealed class FocusLyricsWindow : Window
         if (_occluded != occluded)
         {
             _occluded = occluded;
+            if (_fullScreen) PresentationChanged?.Invoke();
             SyncBrowserSuspension();
         }
         if (!_occlusionTimer.IsEnabled)
@@ -1202,6 +1308,8 @@ public sealed class FocusLyricsWindow : Window
         if (hwnd == IntPtr.Zero || !NativeMethods.IsWindowVisible(hwnd))
             return false;
 
+        if (DwmGetWindowAttributeInt(hwnd, DwmCloaked, out int hidden, sizeof(int)) == 0 && hidden != 0)
+            return true;
         if (!TryGetEffectiveWindowBounds(hwnd, out var focusRect)) return false;
         var monitor = MonitorUtil.GetMonitor(hwnd);
         var workRect = new NativeMethods.RECT
@@ -1322,6 +1430,15 @@ public sealed class FocusLyricsWindow : Window
         }
 
         if (_suspendInFlight) return;
+        if (_gpuReloadPending && _core is { IsSuspended: false } resumed)
+        {
+            _gpuReloadPending = false;
+            _gpuReloaded = true;
+            _delivery.OnSuspensionChanged(shouldSuspend: false);
+            try { resumed.Reload(); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException) { ShowError(ex.Message); }
+            return;
+        }
         var transition = _delivery.OnSuspensionChanged(shouldSuspend: false);
         if (transition.PublishFullStateNow) _lastState = null;
         else if (IsPageReady) PublishState();
@@ -1355,6 +1472,12 @@ public sealed class FocusLyricsWindow : Window
                 try
                 {
                     suspended = await core.TrySuspendAsync();
+                }
+                catch (Exception ex) when (attempt < 3 && ex is COMException or InvalidOperationException)
+                {
+                    // Controller visibility propagates asynchronously. The same version
+                    // and disposal checks run before every bounded retry.
+                    continue;
                 }
                 finally
                 {
@@ -1478,15 +1601,19 @@ public sealed class FocusLyricsWindow : Window
         SyncScreenWake();
         if (!IsPageReady || _core is null || _closed || _browserDisposed || ShouldSuspendBrowser || _core.IsSuspended || _suspendInFlight) return;
         var snapshot = _media.CurrentSnapshot ?? MediaSnapshot.Disconnected;
-        if (!snapshot.IsConnected || !snapshot.IsPlaying) _audio.StopPlayer();
+        bool canFollowAudio = snapshot.IsConnected && AudioMonitorService.CanFollowPlayer(snapshot.SourceId);
+        if (!snapshot.IsPlaying || !canFollowAudio) _audio.StopPlayer();
         var now = Stopwatch.GetTimestamp();
         var rate = !TaskbarExperiencePolicy.HasLyricClock(snapshot) || snapshot.TimelineUpdatedAt == DateTimeOffset.MinValue
             ? 0 : snapshot.PlaybackRate > 0 ? snapshot.PlaybackRate : 1;
         if (!IsSameRecording(snapshot))
         {
             _displayedTrack = PlaybackIdentity.From(snapshot);
+            _displayedDuration = 0;
             _trackId++;
         }
+        // Full replays clear the last payload but must retain recording identity.
+        if (snapshot.Duration > 0) _displayedDuration = snapshot.Duration;
         RefreshSleeve(snapshot);
         var presentation = _cachedPresentation ??= BuildPresentationPayload(SettingsManager.Current);
         var state = new FocusState(_trackId, snapshot.Title, snapshot.Artist, snapshot.IsConnected, snapshot.IsPlaying,
@@ -1494,6 +1621,7 @@ public sealed class FocusLyricsWindow : Window
             snapshot.Duration, rate, _fullScreen, !_fullScreen && WindowState == WindowState.Maximized, _hasMultipleMonitors)
         {
             IsWindowActive = IsActive,
+            CanFollowAudio = canFollowAudio,
             CanSkipPrevious = snapshot.CanSkipPrevious,
             CanSkipNext = snapshot.CanSkipNext,
             Locale = FocusLocale,
@@ -1523,7 +1651,7 @@ public sealed class FocusLyricsWindow : Window
             // The page extrapolates its own clock smoothly; only resync on real seeks, rate jumps,
             // or drift > 100 ms so 350 ms provider polling jitter does not flood IPC or snap animations.
             var projected = last.IsPlaying
-                ? Math.Min(last.PositionLimit ?? last.Duration, last.Position + Stopwatch.GetElapsedTime(_lastSentAt, now).TotalSeconds * last.PlaybackRate)
+                ? Math.Min(last.PositionLimit ?? (last.Duration > 0 ? last.Duration : double.PositiveInfinity), last.Position + Stopwatch.GetElapsedTime(_lastSentAt, now).TotalSeconds * last.PlaybackRate)
                 : last.Position;
             if (Math.Abs(state.Position - projected) <= (last.IsPlaying ? PlayingPositionSyncThresholdSeconds : 0)) return;
         }
@@ -1533,7 +1661,7 @@ public sealed class FocusLyricsWindow : Window
         var message = sendLyrics ? sequencedState with
         {
             Unsynced = lyrics?.SyncType == LyricsSyncType.Unsynced,
-            Lyrics = (lyrics?.Lines ?? []).Select(line => new
+            Lyrics = (lyrics?.Lines ?? []).Where(line => !line.IsBackground).Select(line => new
             {
                 line.Text,
                 line.Start,
@@ -1559,6 +1687,7 @@ public sealed class FocusLyricsWindow : Window
                 _stateAckRetryTimer.Start();
             _lastState = sequencedState;
             _lastSentAt = now;
+            if (sendLyrics) _lastFullSentAt = now;
             _lastDocument = lyrics;
         }
         catch (Exception ex)
@@ -1595,6 +1724,8 @@ public sealed class FocusLyricsWindow : Window
         if (_pruneCoordinator is not null)
             _pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
+        Wpf.Ui.Appearance.ApplicationThemeManager.Changed -= OnThemeChanged;
         HardwarePerformanceTierPolicy.TierChanged -= OnPerformanceTierChanged;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         SettingsManager.AppearanceSettingsChanged -= OnAppearanceSettingsChanged;
@@ -1838,6 +1969,7 @@ public sealed class FocusLyricsWindow : Window
         public double? PositionLimit { get; init; }
         public string PerformanceTier { get; init; } = "high";
         public bool IsWindowActive { get; init; }
+        public bool CanFollowAudio { get; init; }
         public bool CanSkipPrevious { get; init; }
         public bool CanSkipNext { get; init; }
         public bool BilingualEnabled { get; init; }

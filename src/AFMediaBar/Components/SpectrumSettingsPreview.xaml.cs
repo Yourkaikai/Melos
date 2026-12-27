@@ -38,6 +38,7 @@ public partial class SpectrumSettingsPreview : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         SystemParameters.StaticPropertyChanged += OnMotionChanged;
+        HardwarePerformanceTierPolicy.TierChanged += OnBudgetChanged;
         for (DependencyObject? parent = this; parent != null; parent = VisualTreeHelper.GetParent(parent))
         {
             if (parent is not ScrollContentPresenter viewport) continue;
@@ -46,6 +47,9 @@ public partial class SpectrumSettingsPreview : UserControl
         }
         Observe(DataContext as ExtraFeaturesViewModel);
     }
+
+    private void OnBudgetChanged(object? sender, EventArgs e) =>
+        Dispatcher.InvokeAsync(() => { if (IsLoaded) UpdateAvailability(); });
 
     private void OnMotionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -57,6 +61,7 @@ public partial class SpectrumSettingsPreview : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         SystemParameters.StaticPropertyChanged -= OnMotionChanged;
+        HardwarePerformanceTierPolicy.TierChanged -= OnBudgetChanged;
         Observe(null);
         _viewport = null;
     }

@@ -77,7 +77,7 @@ internal static class SupporterRoll
             names = list.ToArray();
             return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
         }
@@ -89,6 +89,6 @@ internal static class SupporterRoll
         if (stream is null) return [];
         using var reader = new System.IO.StreamReader(stream, Encoding.UTF8);
         try { return Parse(reader.ReadToEnd()); }
-        catch (JsonException) { return []; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return []; }
     }
 }

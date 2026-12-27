@@ -58,13 +58,13 @@ public static class NetEaseEapiCrypto
             $"osver={PcOsVersion}",
             "channel=netease"
         };
-        if (!string.IsNullOrWhiteSpace(musicU))
+        if (MusicCookieFields.Valid(musicU))
         {
-            parts.Add($"MUSIC_U={musicU.Trim()}");
+            parts.Add($"MUSIC_U={musicU}");
         }
-        if (!string.IsNullOrWhiteSpace(csrf))
+        if (MusicCookieFields.Valid(csrf))
         {
-            parts.Add($"__csrf={csrf.Trim()}");
+            parts.Add($"__csrf={csrf}");
         }
         return string.Join("; ", parts);
     }

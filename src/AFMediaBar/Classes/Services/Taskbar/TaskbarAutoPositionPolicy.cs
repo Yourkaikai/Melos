@@ -16,6 +16,13 @@ public static class TaskbarAutoPositionPolicy
     private const int LeftEdgeRangeStartThresholdDip = 180;
     private const int CenteredIconClusterMinimumPixels = 200;
 
+    // Anchor with a stable reading budget. Actual lyric and hover widths are
+    // still fitted against the chosen slot by PositionBar.
+    internal static int AnchorBudget(TaskbarBarPosition position, bool followsContent,
+        double requested, double minimum, double preferred, double dpi) =>
+        Math.Max(1, (int)Math.Round((position == TaskbarBarPosition.Auto && followsContent
+            ? Math.Max(minimum, preferred) : requested) * dpi));
+
     /// <summary>
     /// 读取当前系统任务栏是否处于居中对齐状态；Win10 一律为靠左，Win11 优先读取 <c>TaskbarAl</c> 注册表项（缺省为居中）。
     /// Reads whether the OS taskbar uses centered alignment; Win10 is always left-aligned while Win11 reads <c>TaskbarAl</c> (defaulting to centered).

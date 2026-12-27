@@ -43,7 +43,7 @@
                 <ScrollViewer Style="{StaticResource AfPopupScrollViewerStyle}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
             <Grid Margin="12">
             <StackPanel x:Name="QuickLaunchPanel" Visibility="Collapsed">
-                <TextBlock Text="{DynamicResource Loc.Panel.QuickLaunch.Title}" FontSize="15.5" FontWeight="SemiBold"
+                <TextBlock Text="{DynamicResource Loc.Panel.QuickLaunch.Title}" FontSize="15.5" FontWeight="{DynamicResource AppTextStrongFontWeight}"
                            Foreground="{DynamicResource AfSettingsPopupTextBrush}" Margin="0,0,0,8"/>
                 <TextBlock x:Name="QuickLaunchStatusText" Style="{StaticResource AfSettingsHintTextStyle}" Margin="0,0,0,6"
                            Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" Visibility="Collapsed"/>
@@ -68,7 +68,7 @@
             </StackPanel>
 
             <StackPanel x:Name="OutputDevicePanel" Visibility="Collapsed" PreviewMouseWheel="OutputDevicePanel_PreviewMouseWheel">
-                <TextBlock Text="{DynamicResource Loc.Common.OutputDevice}" FontSize="15.5" FontWeight="SemiBold"
+                <TextBlock Text="{DynamicResource Loc.Common.OutputDevice}" FontSize="15.5" FontWeight="{DynamicResource AppTextStrongFontWeight}"
                            Foreground="{DynamicResource AfSettingsPopupTextBrush}" Margin="0,0,0,8"/>
                 <TextBlock x:Name="OutputDeviceEmptyText" Text="{DynamicResource Loc.Audio.Device.NoneAvailable}"
                            Style="{StaticResource AfSettingsHintTextStyle}"

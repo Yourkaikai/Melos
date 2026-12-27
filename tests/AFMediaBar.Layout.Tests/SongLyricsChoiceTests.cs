@@ -20,6 +20,10 @@ public sealed class SongLyricsChoiceTests
     {
         typeof(LyricsPage).GetField("_choiceScope", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(page, new ShareLookupCancellationScope());
+        page.FolderButton = new Wpf.Ui.Controls.Button();
+        page.FolderLabel = new TextBlock();
+        page.ForgetFolderButton = new Wpf.Ui.Controls.Button();
+        page.FolderError = new TextBlock();
         page.SongChoiceRow = new AFMediaBar.Components.SettingsRow();
         page.ChooseLyricsButton = new Wpf.Ui.Controls.Button();
         page.RestoreLyricsButton = new Wpf.Ui.Controls.Button();

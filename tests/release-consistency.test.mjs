@@ -35,7 +35,7 @@ test('BUG-448: use the installer display tag for a numeric manifest version', ()
   for (const bad of ['2.0.1', '2.0.0.1', '2.00.0', '2.0', null]) {
     assert.throws(() => verify('V2.0', bad), /disagree/);
   }
-  assert.throws(() => verify('V2.0.0', '2.0.0'), /disagree/);
+  verify('V2.0.0', '2.0.0');
 });
 
 test('BUG-567: build and release use Node 24 capable GitHub actions', async () => {

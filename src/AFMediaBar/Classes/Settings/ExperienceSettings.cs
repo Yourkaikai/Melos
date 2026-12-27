@@ -172,6 +172,10 @@ public readonly record struct QuickLaunchSettings(IReadOnlyList<QuickLaunchEntry
         id.IndexOf('!') == id.LastIndexOf('!') &&
         id.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-' or '!');
 
+    internal static bool IsLocalFileTarget(string path) =>
+        path.Length > 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' &&
+        path[2] is '\\' or '/' && !path.AsSpan(3).Contains(':') && path.IndexOfAny(Path.GetInvalidPathChars()) < 0;
+
     public QuickLaunchSettings Normalize()
     {
         var entries = new List<QuickLaunchEntry>();
@@ -182,6 +186,7 @@ public readonly record struct QuickLaunchSettings(IReadOnlyList<QuickLaunchEntry
             if (entry is null || string.IsNullOrWhiteSpace(entry.Target) || !Enum.IsDefined(entry.Kind))
                 continue;
             var target = entry.Target.Trim();
+            if (entry.Kind != QuickLaunchTargetKind.AppUserModelId && !IsLocalFileTarget(target)) continue;
             if (entry.Kind == QuickLaunchTargetKind.AppUserModelId && !IsAppId(target)) continue;
             if (!targets.Add($"{entry.Kind}:{target}"))
                 continue;

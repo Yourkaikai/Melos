@@ -96,11 +96,15 @@ test('BUG-596 local pictures stay outside the scrolling list and only bounded pi
   await assert.rejects(prepare(png(0, 120)));
   await assert.rejects(prepare(new Blob(['no image'], { type: 'image/jpeg' })));
   assert.equal(decoded, 0);
+  await assert.rejects(prepare(new Blob(['not a picture'])));
+  const unknown = png(640, 480).slice();
+  assert.equal(unknown.type, '');
+  assert.equal((await prepare(unknown)).type, 'image/jpeg');
   assert.equal((await prepare(png(4608, 2592))).type, 'image/jpeg');
   assert.deepEqual([canvas.width, canvas.height], [1, 1]);
   failed = true;
   await assert.rejects(prepare(png(9200, 6900)));
-  assert.equal(closed, 2);
+  assert.equal(closed, 3);
   assert.deepEqual([canvas.width, canvas.height], [1, 1]);
 });
 
@@ -359,7 +363,7 @@ test('BUG-520 pointer scrubbing commits once, survives stale clocks and honors c
     style: { setProperty() {} }, getAttribute() {}, setAttribute() {},
   };
   const scope = {
-    trackSeek, trackStrip: {}, dockEl: {}, dockPlayback: {}, stageViewport: { focus() {} },
+    trackSeek, trackStrip: {}, dockEl: {}, dockPlayback: {}, photo: { active: false }, stageViewport: { focus() {} },
     stageStatus: {}, trackPosition: {}, document: {}, timeline: { positionAt: () => 21 },
     media: { trackId: 12, canSeek: true, duration: 240 }, host: { postMessage: msg => sent.push(msg) },
     scrub: null, pendingSeek: null, seekSequence: 0, previewLine: null, clockTimer: 0, performance,
@@ -519,7 +523,7 @@ test('BUG-724 focus hides cursor only in active fullscreen quiet mode and wakes 
   assert.match(css, /body\.is-fullscreen\.is-window-active\.is-quiet\s*\{\s*cursor:\s*none;/m);
   assert.match(css, /body\.is-fullscreen\.is-window-active\.is-quiet\s+\.verse:not\(:disabled\)\s*\{\s*cursor:\s*none;/m);
   assert.match(css, /body\.is-fullscreen\.is-window-active\s+#photo\s*\{\s*cursor:\s*none;\s*\}/m);
-  assert.match(css, /body:is\(:not\(\.is-quiet\), :not\(\.is-fullscreen\), :not\(\.is-window-active\)\)\s+\.verse:not\(:disabled\):not\(\[inert\]\):hover/);
+  assert.match(css, /body:is\(:not\(\.is-quiet\), :not\(\.is-fullscreen\), :not\(\.is-window-active\)\)\s+\.verse\[data-seekable="true"\]:not\(\[inert\]\):hover/);
   assert.doesNotMatch(verseArtCss, /body:not\(\.is-quiet\)\s+\.verse/);
   assert.match(verseArtCss, /body:is\(:not\(\.is-quiet\), :not\(\.is-fullscreen\), :not\(\.is-window-active\)\)\s+\.verse\[data-cue-time\]/);
   assert.match(verseArtCss, /body:is\(:not\(\.is-quiet\), :not\(\.is-fullscreen\), :not\(\.is-window-active\)\)\s+\.verse\[data-depth="2"\]:hover/);

@@ -39,6 +39,29 @@ internal static class DesktopCardPlacementPolicy
         return canonical;
     }
 
+    // Before the HWND exists, Width/Height still use the primary system DPI.
+    // Restore the origin and the intended monitor's physical size together.
+    internal static PixelRect WindowAt(PixelPoint origin, uint systemDpi,
+        double widthDip, double heightDip, IReadOnlyList<DesktopCardWorkArea> monitors)
+    {
+        // A neighboring screen may contain only the transparent shadow. Compare
+        // the fraction of the window on each display at that display's own scale.
+        DesktopCardWorkArea owner = default;
+        double best = 0;
+        foreach (var m in monitors)
+        {
+            if (!ContainsCardOrigin(m, origin)) continue;
+            double w = widthDip * Scale(m.DpiX), h = heightDip * Scale(m.DpiY);
+            if (!(w > 0 && h > 0)) continue;
+            var visible = (Math.Min(m.Bounds.Right, origin.X + w) - Math.Max(m.Bounds.Left, origin.X)) / w *
+                          (Math.Min(m.Bounds.Bottom, origin.Y + h) - Math.Max(m.Bounds.Top, origin.Y)) / h;
+            if (visible > best) (owner, best) = (m, visible);
+        }
+        return new PixelRect(origin.X, origin.Y,
+            (int)Math.Round(widthDip * Scale(owner.DpiX > 0 ? owner.DpiX : systemDpi)),
+            (int)Math.Round(heightDip * Scale(owner.DpiY > 0 ? owner.DpiY : systemDpi)));
+    }
+
     private static bool ContainsCardOrigin(DesktopCardWorkArea m, PixelPoint origin)
     {
         // A shadow may overhang a docked edge while the card itself is fully visible.
@@ -53,11 +76,7 @@ internal static class DesktopCardPlacementPolicy
     {
         if (Restore(left, top, systemDpi, monitors) is not { } origin) return false;
         if (monitors.Count == 0) return true;
-        var owner = monitors.FirstOrDefault(m => m.Bounds.Contains(origin));
-        if (owner.Bounds.IsEmpty) owner = monitors.FirstOrDefault(m => ContainsCardOrigin(m, origin));
-        var saved = new PixelRect(origin.X, origin.Y,
-            (int)Math.Round(widthDip * Scale(owner.DpiX > 0 ? owner.DpiX : systemDpi)),
-            (int)Math.Round(heightDip * Scale(owner.DpiY > 0 ? owner.DpiY : systemDpi)));
+        var saved = WindowAt(origin, systemDpi, widthDip, heightDip, monitors);
         return FindRecoveryPosition(saved, widthDip, heightDip, monitors) is not null;
     }
 

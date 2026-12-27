@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using Windows.Media.Control;
-using static WindowsMediaController.MediaManager;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -40,12 +39,15 @@ public sealed class MemoryPruneCoordinator : IDisposable
 {
     private readonly AppLogService? _log;
     private readonly PowerStateMonitor _power;
+    internal PowerStateMonitor Power => _power;
     private readonly MediaSessionCatalog _catalog;
     private readonly ProcessMemoryTrimmer _trimmer;
     private readonly IMemoryPrunable[] _participants;
 
     /// <summary>上一次"按需回收"的时间点与后台串行回收工作状态，共同保证同一时刻只跑一次回收且绝不阻塞 UI 线程。/ When the last on-demand reclaim ran, and the serialized background worker state, keeping only one reclaim running at a time off the UI thread.</summary>
     private readonly object _trimGate = new();
+    // Internal cooldowns need elapsed time only. Never compare wall time before and after clock adjustments.
+    private static DateTime MonotonicNow => DateTime.UnixEpoch.AddMilliseconds(Environment.TickCount64);
     private DateTime _lastTrimUtc;
     private bool _trimWorkerActive;
     private readonly record struct LevelChange(MemoryPruneLevel Level, string Reason, int Generation);
@@ -72,7 +74,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
     private PlayerPresenceProbe<PlaybackCheck>? _playbackProbe;
     private PlaybackCheck? _lastPlaybackCheck;
     private int _mediaVersion;
-    private DateTime _mediaActiveAtUtc = DateTime.UtcNow;
+    private DateTime _mediaActiveAtUtc = MonotonicNow;
     private volatile MemoryPruneLevel _level = MemoryPruneLevel.None;
     private int _evaluationScheduled;
     private bool _started;
@@ -162,6 +164,15 @@ public sealed class MemoryPruneCoordinator : IDisposable
     /// Starts the coordinator: it subscribes to the signals, sets the evaluation period for the current level, and evaluates once. It must be called
     /// on the UI thread.
     /// </summary>
+    // Windows can be constructed during host.StartAsync, before the power monitor starts.
+    internal void AttachForWindowCreation()
+    {
+        if (!_disposed) Current = this;
+    }
+
+    private volatile bool _exiting;
+    internal void BeginExit() => _exiting = true;
+
     public void Start()
     {
         if (_disposed || _started)
@@ -190,7 +201,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
         // 起始时间点定为启动时刻：程序刚起来时用户一定刚操作过，"无媒体"的计时从这一刻起算才对。
         // The clock starts at startup: the user has just interacted with something, so counting media idleness from this moment is the honest choice.
-        _mediaActiveAtUtc = DateTime.UtcNow;
+        _mediaActiveAtUtc = MonotonicNow;
 
         // 启动后那一次回收：等启动链安定、用户松手之后再还页面。逻辑在 MemoryTrimPolicy.ShouldTrimAfterStartup 里，这里只负责按秒问它。
         // The post-startup reclaim: pages are handed back once the startup chain has settled and the user has let go. The rule lives in
@@ -227,12 +238,12 @@ public sealed class MemoryPruneCoordinator : IDisposable
     /// <returns>本次请求是否被接受（被节流或已在回收中时为 false）。/ Whether the request was accepted; false while throttled or already reclaiming.</returns>
     public bool RequestTrim(MemoryTrimTrigger trigger)
     {
-        if (_disposed || _dispatcher?.HasShutdownStarted == true || Environment.HasShutdownStarted)
+        if (_exiting || _disposed || _dispatcher?.HasShutdownStarted == true || Environment.HasShutdownStarted)
         {
             return false;
         }
 
-        var now = DateTime.UtcNow;
+        var now = MonotonicNow;
         var strength = MemoryTrimPolicy.ResolveStrength(trigger);
         int input = Volatile.Read(ref _panelInputVersion);
         lock (_trimGate)
@@ -326,7 +337,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         }
 
         var resolved = ResolvePruneLevel(
-            DateTime.UtcNow,
+            MonotonicNow,
             ref _mediaActiveAtUtc,
             _power.UserIdle,
             _power.IsSuspended,
@@ -404,6 +415,11 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
         var previous = _level;
         _level = level;
+        if (level >= MemoryPruneLevel.DisplayOff && _startupTrimPending)
+        {
+            _startupTrimPending = false;
+            StopStartupTrimTimer();
+        }
 
         // UI timers resume immediately. Even restoring process priority can wait
         // for a native counter read or working-set trim on the process lock.
@@ -420,7 +436,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         {
             if (_disposed) return;
             if (change.Level >= MemoryPruneLevel.DisplayOff)
-                _lastTrimUtc = DateTime.UtcNow;
+                _lastTrimUtc = MonotonicNow;
 
             // Coalesce transitions while a native call is in flight. The same
             // worker applies the latest level last, including a return to None.
@@ -441,7 +457,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
             {
                 try
                 {
-                    bool Current() => !_disposed && (trim.Trigger == MemoryTrimTrigger.ManualRequest ||
+                    bool Current() => !_exiting && !_disposed && (trim.Trigger == MemoryTrimTrigger.ManualRequest ||
                         trim.Input == Volatile.Read(ref _panelInputVersion));
                     if (_trimmer.TrimWorkingSetIfCurrent(trim.Strength, Current) is { } result)
                         WriteTrimLog(trim.Trigger, result);
@@ -498,7 +514,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
     private void ApplyProcessLevel(LevelChange change)
     {
-        bool Current() => !_disposed && Volatile.Read(ref _levelGeneration) == change.Generation;
+        bool Current() => !_exiting && !_disposed && Volatile.Read(ref _levelGeneration) == change.Generation;
         if (!Current()) return;
 
         MemoryReclaimResult? result = null;
@@ -517,7 +533,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
                 bool trim;
                 lock (_trimGate)
                 {
-                    var now = DateTime.UtcNow;
+                    var now = MonotonicNow;
                     trim = Current() && MemoryTrimPolicy.ShouldTrim(trigger, _lastTrimUtc, now);
                     if (trim) _lastTrimUtc = now;
                 }

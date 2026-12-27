@@ -91,6 +91,33 @@ public sealed class MediaSnapshotBuilderLyricsTests
     }
 
     [TestMethod]
+    public void Bug936_ElapsedTimeWithoutDurationCanDriveLyricsWithVerifiedCreditsAndNoFooter()
+    {
+        var now = DateTimeOffset.UnixEpoch.AddMinutes(3);
+        var track = MediaSnapshot.Disconnected with { SourceId = "KuGou.exe", IsConnected = true,
+            IsPlaying = true, Title = "今夜情为证", Artist = "酷狗音乐", Position = 12,
+            TimelineUpdatedAt = now.AddSeconds(-1), KugouSession = ("session", "") };
+        var clock = KugouClientControls.ConfirmHiddenClock(track, "谭咏麟",
+            "谭咏麟 - 今夜情为证 - 酷狗音乐", now, null, 101, 12);
+        Assert.IsNotNull(clock);
+        var response = new LyricsResult("Test", LyricsTextParser.Parse("[00:01]First\n[00:13]Second"));
+        var provider = new RecordingProvider(respond: r => Task.FromResult<LyricsResult?>(r.Artist == "谭咏麟" ? response : null));
+        var builder = new MediaSnapshotBuilder(new LyricsService(provider));
+        try
+        {
+            var result = builder.EnrichKugouSession(MediaSessionService.WithKugouTimeline(track, clock), clock);
+            Assert.AreSame(response, result.Lyrics);
+            Assert.AreEqual("谭咏麟", provider.Requests.Single().Artist);
+            Assert.IsNull(provider.Requests.Single().DurationSeconds);
+            Assert.AreEqual("酷狗音乐", result.Artist);
+            Assert.AreEqual(0d, result.Duration);
+            Assert.IsFalse(result.CanSeek);
+            Assert.AreEqual(13d, TaskbarExperiencePolicy.GetLyricPosition(result, now));
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
+
+    [TestMethod]
     public void Bug930_KugouCanRecoverTheLyricsRequestWithoutBroadeningControls()
     {
         const string song = "东北民谣 (Live)", artist = "小沈阳", caption = "小沈阳 - 东北民谣 (Live) - 酷狗音乐";
@@ -122,6 +149,9 @@ public sealed class MediaSnapshotBuilderLyricsTests
             Assert.AreEqual(artist, request.Artist);
             Assert.AreEqual(223d, request.DurationSeconds);
             Assert.AreEqual(13d, result.Position);
+            var selection = SongLyricsChoice.Request(result);
+            Assert.AreEqual(artist, selection.Artist);
+            Assert.IsNotNull(SongLyricsChoice.Key(selection));
             Assert.AreEqual("", result.Artist);
             Assert.IsFalse(result.CanSeek);
             Assert.AreEqual(MediaRepeatMode.Unavailable, clock.RepeatMode);

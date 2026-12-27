@@ -62,6 +62,8 @@ public sealed class PowerStateMonitor : IDisposable
 
     /// <summary>电源、会话或显示器状态发生变化时触发（已在 UI 线程上）。/ Raised when the power, session, or display state changes, already on the UI thread.</summary>
     public event EventHandler? StateChanged;
+    // Off-dispatcher notification for the watchdog only. Never touch window state here.
+    internal event Action? PowerSignal;
 
     /// <summary>交流/电池供电、节电模式或远程桌面状态发生变化时触发（已在 UI 线程上）。/ Raised on the UI thread when battery, Battery Saver, or remote-session status changes.</summary>
     public event EventHandler? PowerProfileChanged;
@@ -92,8 +94,11 @@ public sealed class PowerStateMonitor : IDisposable
                 if (NativeMethods.GetLastInputInfo(ref input) &&
                     HasWakeInput(Environment.TickCount64 - _screenOffSince, unchecked((uint)Environment.TickCount - input.Time)))
                     _isDisplayOff = false;
-                return _isDisplayOff;
+                else return true;
             }
+            // Notify outside the gate. Subscribers can query this property recursively.
+            RaiseStateChanged();
+            return false;
         }
     }
 
@@ -390,6 +395,7 @@ public sealed class PowerStateMonitor : IDisposable
             case NativeMethods.PBT_APMRESUMEAUTOMATIC:
             case NativeMethods.PBT_APMRESUMESUSPEND:
                 SetSuspended(false);
+                RefreshPowerProfile(raiseEvent: true);
                 handled = true;
                 break;
             case NativeMethods.PBT_APMPOWERSTATUSCHANGE:
@@ -485,7 +491,6 @@ public sealed class PowerStateMonitor : IDisposable
             SessionSwitchReason.ConsoleDisconnect => true,
             SessionSwitchReason.RemoteDisconnect => true,
             SessionSwitchReason.SessionUnlock => false,
-            SessionSwitchReason.ConsoleConnect => false,
             SessionSwitchReason.RemoteConnect => false,
             _ => (bool?)null
         };
@@ -534,6 +539,7 @@ public sealed class PowerStateMonitor : IDisposable
         }
 
         bool changed;
+        bool remoteChanged;
         lock (_gate)
         {
             changed = _isOnBattery != snapshot.IsOnBattery ||
@@ -546,6 +552,7 @@ public sealed class PowerStateMonitor : IDisposable
 
             _isOnBattery = snapshot.IsOnBattery;
             _isBatterySaverActive = snapshot.IsBatterySaverActive;
+            remoteChanged = _isRemoteSession != snapshot.IsRemoteSession;
             _isRemoteSession = snapshot.IsRemoteSession;
         }
 
@@ -555,6 +562,7 @@ public sealed class PowerStateMonitor : IDisposable
         if (raiseEvent)
         {
             RaisePowerProfileChanged();
+            if (remoteChanged) RaiseStateChanged();
         }
     }
 
@@ -585,6 +593,7 @@ public sealed class PowerStateMonitor : IDisposable
 
     private void RaiseStateChanged()
     {
+        PowerSignal?.Invoke();
         var handler = StateChanged;
         if (handler is null)
         {

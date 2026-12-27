@@ -58,7 +58,7 @@
 
     <Style x:Key="AfSettingsRowTitleStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontSize" Value="14" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
@@ -598,7 +598,7 @@
         <Setter Property="TextAlignment" Value="Right" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="FontSize" Value="12.5" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
     </Style>
 
@@ -708,7 +708,7 @@
 
     <Style x:Key="AfSettingsPageTitleStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontSize" Value="22" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
     </Style>
 
@@ -724,14 +724,14 @@
 
     <Style x:Key="AfSettingsSectionTitleStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontSize" Value="14" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
     <Style x:Key="AfSettingsCardTitleStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontSize" Value="14" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
     </Style>
 
@@ -747,14 +747,14 @@
 
     <Style x:Key="AfSettingsFieldLabelStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontSize" Value="12" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
     <Style x:Key="AfSettingsFieldValueStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontSize" Value="12.5" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Right" />
@@ -941,7 +941,7 @@
 
     <ControlTemplate x:Key="AfSettingsChoiceTemplate" TargetType="{x:Type ToggleButton}">
         <Grid Cursor="Hand">
-            <Border
+            <Border Visibility="{DynamicResource AfPopupShadowVisibility}"
                 x:Name="ChoiceShadow"
                 Background="{DynamicResource AfSettingsSelectionBrush}"
                 CornerRadius="12"
@@ -1212,7 +1212,7 @@
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedBrush}" />
                             <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
-                            <Setter Property="FontWeight" Value="Medium" />
+                            <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
                             <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
                         </Trigger>
                         <Trigger Property="IsHighlighted" Value="True">
@@ -1300,7 +1300,7 @@
                             Data="M 0,0 L 3.8,3.8 L 7.6,0"
                             IsHitTestVisible="False"
                             RenderTransformOrigin="0.5,0.5"
-                            Stroke="{DynamicResource AfSettingsMutedTextBrush}"
+                            Stroke="{TemplateBinding Foreground}"
                             StrokeEndLineCap="Round"
                             StrokeLineJoin="Round"
                             StrokeStartLineCap="Round"
@@ -1319,7 +1319,7 @@
                             <Grid Margin="14,10,14,18"
                                   TextOptions.TextFormattingMode="Ideal"
                                   TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
-                                <Border
+                                <Border Visibility="{DynamicResource AfPopupShadowVisibility}"
                                     Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
                                     CornerRadius="12"
                                     SnapsToDevicePixels="False"
@@ -1346,10 +1346,10 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Chevron" Property="Stroke" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+
                         </Trigger>
                         <Trigger Property="IsDropDownOpen" Value="True">
-                            <Setter TargetName="Chevron" Property="Stroke" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+
                             <Setter TargetName="Chevron" Property="RenderTransform">
                                 <Setter.Value>
                                     <RotateTransform Angle="180" />
@@ -1450,7 +1450,7 @@
         <Setter Property="MinHeight" Value="32" />
         <Setter Property="Padding" Value="12,5" />
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
         <Setter Property="CornerRadius" Value="10" />
         <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
         <Setter Property="Cursor" Value="Hand" />
@@ -1554,10 +1554,11 @@
         <Setter Property="Height" Value="26" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Button}">
+                    <Grid>
                     <Border
                         x:Name="SwatchSurface"
                         Background="{TemplateBinding Background}"
@@ -1569,8 +1570,14 @@
                             <ScaleTransform ScaleX="1" ScaleY="1" />
                         </Border.RenderTransform>
                     </Border>
+                    <Grid x:Name="SelectionRing" Margin="2" Visibility="Collapsed" IsHitTestVisible="False">
+                        <Ellipse Stroke="Black" StrokeThickness="3" />
+                        <Ellipse Margin="1" Stroke="White" StrokeThickness="1" />
+                    </Grid>
+                    </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="Tag" Value="Selected">
+                        <Trigger Property="Selector.IsSelected" Value="True">
+                            <Setter TargetName="SelectionRing" Property="Visibility" Value="Visible" />
                             <Setter TargetName="SwatchSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
                             <Setter TargetName="SwatchSurface" Property="BorderThickness" Value="2.2" />
                         </Trigger>
@@ -1657,7 +1664,7 @@
                 <Setter Property="MouseOverBorderBrush" Value="Transparent" />
                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
                 <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
-                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />

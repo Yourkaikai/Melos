@@ -15,6 +15,19 @@ const githubHosts = ['github.com', 'release-assets.githubusercontent.com', 'obje
 const cnbHosts = ['cnb.cool', 'asset.cnb.cool'];
 
 class MirrorError extends Error {}
+
+async function retryTransient(send) {
+  for (let attempt = 0; ; ++attempt) {
+    try {
+      const response = await send();
+      if (attempt >= 2 || ![408, 429, 500, 502, 503, 504].includes(response.status)) return response;
+      await response.body?.cancel();
+    } catch (error) {
+      if (attempt >= 2 || !(error instanceof TypeError || error?.name === 'TimeoutError')) throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250 * 2 ** attempt));
+  }
+}
 function check(ok, message) {
   if (!ok) throw new MirrorError(message);
 }
@@ -61,9 +74,9 @@ async function readAsset(request, file, output = null) {
   let url = new URL(output ? file.original : file.url);
   for (let hop = 0; hop < 4; hop++) {
     check(safeHost(url, hosts), 'Unexpected release redirect.');
-    const response = await request(url.href, {
+    const response = await retryTransient(() => request(url.href, {
       headers: { 'Accept-Encoding': 'identity' }, redirect: 'manual', credentials: 'omit', signal,
-    });
+    }));
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       await response.body?.cancel();
       const location = response.headers.get('location');
@@ -94,8 +107,10 @@ async function jsonRequest(request, url, token, method = 'GET', body, statuses =
   const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = 'Bearer ' + token;
   if (body) headers['Content-Type'] = 'application/json';
-  const response = await request(url, { method, headers, body: body ? JSON.stringify(body) : undefined,
+  const send = () => request(url, { method, headers, body: body ? JSON.stringify(body) : undefined,
     redirect: 'error', signal: AbortSignal.timeout(30_000) });
+  // A create request might already have succeeded. Do not replay it blindly.
+  const response = method === 'POST' ? await send() : await retryTransient(send);
   check(statuses.includes(response.status), 'Release API ' + method + ' returned HTTP ' + response.status + '.');
   if (response.status === 404 || method === 'PATCH' || (method === 'POST' && !body)) {
     // Confirmation has no response schema. A 200 with a plain-text ack is valid.
@@ -131,15 +146,23 @@ async function upload(request, token, base, file) {
       (storage && safeHost(uploadUrl, [uploadUrl.hostname])), 'Unrecognized CNB upload host.');
     const headers = { 'Content-Length': String(file.size), 'Content-Type': 'application/octet-stream' };
     if (uploadUrl.origin === api) headers.Authorization = 'Bearer ' + token;
-    const stream = createReadStream(path);
-    try {
-      const result = await request(uploadUrl.href, { method: 'PUT', headers, body: stream,
-        duplex: 'half', redirect: 'error', signal: AbortSignal.timeout(240_000) });
-      await result.body?.cancel();
-      check([200, 201, 204].includes(result.status), 'Upload failed for ' + file.name + ' (HTTP ' + result.status + ').');
-    } finally {
-      stream.destroy();
-    }
+    const result = await retryTransient(async () => {
+      const stream = createReadStream(path);
+      const closed = new Promise(resolve => stream.once('close', resolve));
+      let failed;
+      stream.once('error', error => { failed = error; });
+      try {
+        const response = await request(uploadUrl.href, { method: 'PUT', headers, body: stream,
+          duplex: 'half', redirect: 'error', signal: AbortSignal.timeout(240_000) });
+        if (failed) throw new MirrorError('Could not read verified local package.');
+        return response;
+      } finally {
+        stream.destroy();
+        await closed;
+      }
+    });
+    await result.body?.cancel();
+    check([200, 201, 204].includes(result.status), 'Upload failed for ' + file.name + ' (HTTP ' + result.status + ').');
     await jsonRequest(request, confirmUrl.href, token, 'POST', null, [200, 201, 204]);
   } finally {
     await unlink(path).catch(error => { if (error.code !== 'ENOENT') throw error; });

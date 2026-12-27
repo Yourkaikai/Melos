@@ -82,6 +82,9 @@ internal static class LyricTextEncoding
             if (lead is < '\u00c2' or > '\u00f4') continue;
             if (lead == 'Ã' && i > 0 && char.IsUpper(text[i - 1]) &&
                 text[i + 1] is '\u00a0' or '…' or '’' or '”') continue;
+            if (text[i + 1] is '»' or '«' or '·' or '°' or '¡' or '¿' or '…' or '”' or '’' or '—' &&
+                (output is null || start != i && lead != 'Â') && (lead is not ('Ã' or 'Â') || i == 0 ||
+                 i + 2 == text.Length || !char.IsLetter(text[i + 2]))) continue;
             int count = lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
             if (i + count > text.Length) continue;
             bytes[0] = (byte)lead;

@@ -32,9 +32,10 @@ public partial class TaskbarFullPanelWindow
     internal void DismissPassivePanelOutside(int screenX, int screenY)
     {
         if (!CanDismissPassivePanel) return;
-        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        if (handle == 0 || !NativeMethods.GetWindowRect(handle, out var bounds)) return;
-        if (screenX >= bounds.Left && screenX < bounds.Right && screenY >= bounds.Top && screenY < bounds.Bottom)
+        if (PresentationSource.FromVisual(HeroDeck) is null) return;
+        var bounds = new Rect(HeroDeck.PointToScreen(new Point()),
+            HeroDeck.PointToScreen(new Point(HeroDeck.ActualWidth, HeroDeck.ActualHeight)));
+        if (bounds.Contains(screenX, screenY))
             return;
 
         // The capsule toggles on release. Its width can change without moving the panel anchor.

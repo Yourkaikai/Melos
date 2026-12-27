@@ -83,6 +83,15 @@ public sealed class UpdateAlbumCardTests
                 root.Arrange(new Rect(0, 0, card.Width, root.DesiredSize.Height));
                 root.UpdateLayout();
                 Assert.AreSame(surface, card.Resources["UpdatePaper"]);
+                var folder = Element("ReadyFolderButton");
+                if (phase == UpdatePhase.Ready && !service.IsIsolated)
+                {
+                    Assert.AreEqual(Visibility.Visible, folder.Visibility);
+                    var pathBounds = folder.TransformToAncestor(root).TransformBounds(new Rect(folder.RenderSize));
+                    var install = Element("CeremonyPrimaryActionButton");
+                    Assert.IsTrue(pathBounds.Width > 40 && pathBounds.Right <= install.TranslatePoint(new Point(), root).X);
+                }
+                else Assert.AreEqual(Visibility.Collapsed, folder.Visibility);
                 var action = Element(phase == UpdatePhase.Available ? "UpdateNowButton" : "CeremonySecondaryActionButton");
                 var bounds = action.TransformToAncestor(root).TransformBounds(new Rect(action.RenderSize));
                 Assert.IsTrue(bounds.Width > 70 && bounds.Right <= root.ActualWidth - 20

@@ -39,17 +39,7 @@ public sealed class UpdateManifestClient
 {
     internal const string ProductId = "melos";
 
-    /// <summary>
-    /// 仅用于测试与人工验收的覆盖变量：设置后**替换**整份端点列表。
-    ///
-    /// 它可以是本地文件的完整路径、HTTPS 地址或本机回环 HTTP 地址。
-    /// 因为它是"替换"而不是"追加"，验收结果与线上顺序完全一致，不会出现悄悄回退到真实端点的情况。
-    /// Override variable used only by tests and manual acceptance: when set it <b>replaces</b> the whole endpoint
-    /// list.
-    ///
-    /// It may be a full local file path, an HTTPS URL or a loopback HTTP URL. Because it replaces rather than appends, what is
-    /// verified matches the production order exactly and can never silently fall back to a real endpoint.
-    /// </summary>
+    /// <summary>Legacy key for compatibility. The updater no longer reads this environment variable.</summary>
     public const string ManifestUrlOverrideVariable = "AFMEDIABAR_UPDATE_MANIFEST_URL";
 
     private const string RepositoryApi = "https://api.github.com/repos/Yourkaikai/Melos/contents/docs/latest.json?ref=main";
@@ -67,16 +57,22 @@ public sealed class UpdateManifestClient
         MaxResponseContentBufferSize = MaxManifestBytes
     };
     private readonly HttpClient _http;
+    private readonly Func<string>? _testEndpoint;
 
     public UpdateManifestClient() : this(SharedClient) { }
 
     internal UpdateManifestClient(HttpClient http) => _http = http;
 
+    // Only the test assembly injects endpoints. An inherited environment or a
+    // temporary data directory must never change the production trust anchor.
+    internal UpdateManifestClient(Func<string> endpoint, HttpClient? http = null) : this(http ?? SharedClient) =>
+        _testEndpoint = endpoint;
+
     /// <summary>Prefer the repository's current manifest. If the API is unavailable or rate-limited,
     /// read both public copies and use the newer valid release while their caches converge.</summary>
     public async Task<UpdateManifestFetchResult> FetchAsync(string userAgent, CancellationToken cancellationToken)
     {
-        var endpoints = ResolveEndpoints();
+        IReadOnlyList<string> endpoints = _testEndpoint is null ? ResolveEndpoints() : [_testEndpoint().Trim()];
         var primary = await FetchEndpointAsync(endpoints[0], userAgent, cancellationToken).ConfigureAwait(false);
         if (primary.Succeeded || endpoints.Count == 1)
         {
@@ -147,12 +143,6 @@ public sealed class UpdateManifestClient
     /// <summary>Only project-owned repositories may supply the expected installer digest.</summary>
     public static IReadOnlyList<string> ResolveEndpoints()
     {
-        var overridden = Environment.GetEnvironmentVariable(ManifestUrlOverrideVariable);
-        if (!string.IsNullOrWhiteSpace(overridden))
-        {
-            return [overridden.Trim()];
-        }
-
         return
         [
             RepositoryApi,
@@ -169,11 +159,18 @@ public sealed class UpdateManifestClient
     {
         try
         {
-            if (File.Exists(endpoint))
+            // Classify before any filesystem access. UNC and device paths never
+            // enter File.Exists or a URI-to-file conversion, even in tests.
+            if (_testEndpoint is not null && endpoint.Length >= 3 && char.IsAsciiLetter(endpoint[0]) &&
+                endpoint[1] == ':' && endpoint[2] is '\\' or '/' && Path.IsPathFullyQualified(endpoint))
             {
-                if (new FileInfo(endpoint).Length > MaxManifestBytes)
+                if (new DriveInfo(endpoint[..3]).DriveType != DriveType.Fixed)
+                    return (null, new UpdateFailure("Update.Reason.ManifestEndpointInvalid"));
+                await using var file = new FileStream(endpoint, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true);
+                if (file.Length > MaxManifestBytes)
                     return (null, new UpdateFailure("Update.Reason.ManifestInvalidJson"));
-                return (await File.ReadAllTextAsync(endpoint, cancellationToken).ConfigureAwait(false), null);
+                using var reader = new StreamReader(file);
+                return (await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), null);
             }
 
             if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||

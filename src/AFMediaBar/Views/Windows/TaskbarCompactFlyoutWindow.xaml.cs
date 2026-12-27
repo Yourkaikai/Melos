@@ -41,6 +41,16 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     {
         _mouseInput = mouseInput;
         InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            Wpf.Ui.Appearance.ApplicationThemeManager.Changed += OnFlyoutThemeChanged;
+            SystemParameters.StaticPropertyChanged += OnFlyoutSystemChanged;
+        };
+        Unloaded += (_, _) =>
+        {
+            Wpf.Ui.Appearance.ApplicationThemeManager.Changed -= OnFlyoutThemeChanged;
+            SystemParameters.StaticPropertyChanged -= OnFlyoutSystemChanged;
+        };
         _preferredMaxHeight = MaxHeight;
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,
             new Action(() =>
@@ -156,6 +166,8 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     {
         QuickLaunchStatusText.Text = message;
         QuickLaunchStatusText.Visibility = Visibility.Visible;
+        if (IsVisible)
+            TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, _anchor, MaxWidth, _preferredMaxHeight, false, _taskbarEdge);
     }
 
     /// <summary>使用统一退出动效隐藏菜单。 / Hides the menu with the shared exit motion.</summary>
@@ -213,6 +225,7 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
 
     private void OutputDeviceComboBox_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if (OutputDeviceComboBox.IsDropDownOpen || e.Delta == 0) return;
         OutputDeviceWheelRequested?.Invoke(e.Delta);
         e.Handled = true;
     }
@@ -223,7 +236,7 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     /// </summary>
     private void OutputDevicePanel_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (e.Handled)
+        if (e.Handled || OutputDeviceComboBox.IsDropDownOpen || e.Delta == 0)
             return;
 
         e.Handled = true;
@@ -251,9 +264,8 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_isUpdating || !IsShowing(TaskbarCompactFlyoutMode.Volume) || !VolumeSlider.IsEnabled) return;
-        VolumeStatusText.Visibility = Visibility.Collapsed;
         var value = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
-        VolumePercentText.Text = $"{value}%";
+        SetVolumePreview(value);
         VolumeValueRequested?.Invoke(value);
     }
 
@@ -339,6 +351,20 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
         Resources.Clear();
         Content = null;
         Close();
+    }
+    private void OnFlyoutThemeChanged(Wpf.Ui.Appearance.ApplicationTheme theme, System.Windows.Media.Color accent) =>
+        Dispatcher.InvokeAsync(RefreshFlyoutEffects);
+
+    private void OnFlyoutSystemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SystemParameters.HighContrast) or nameof(SystemParameters.ClientAreaAnimation))
+            Dispatcher.InvokeAsync(RefreshFlyoutEffects);
+    }
+
+    private void RefreshFlyoutEffects()
+    {
+        if (!IsLoaded) return;
+        ApplyMotionEffects();
     }
 }
 

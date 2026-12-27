@@ -3,6 +3,7 @@ using AFMediaBar.Classes.Settings;
 using Microsoft.Win32;
 using System.IO;
 using System.Security;
+using System.Runtime.InteropServices;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -40,6 +41,31 @@ internal static class ConnectionLaunchPolicy
             .Any(name => string.Equals(Path.GetFileName(entry.Target), name + ".exe", StringComparison.OrdinalIgnoreCase));
     }
 
+    // Read metadata only. Never resolve arguments, run a shortcut, or use its editable label.
+    internal static string? ShortcutSource(string path)
+    {
+        if (!IsLocalTarget(path, Path.GetFileName(path)) || !path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(path)) return null;
+        object? shell = null, link = null;
+        try
+        {
+            if (Type.GetTypeFromProgID("WScript.Shell") is not { } type) return null;
+            shell = Activator.CreateInstance(type);
+            if (shell is null) return null;
+            link = ((dynamic)shell).CreateShortcut(path);
+            string? target = ((dynamic)link).TargetPath;
+            return target is not null && IsLocalTarget(target, Path.GetFileName(target)) &&
+                target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? Path.GetFileName(target) : null;
+        }
+        catch (Exception e) when (e is COMException or UnauthorizedAccessException or ArgumentException or
+            Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or System.Reflection.TargetInvocationException) { return null; }
+        finally
+        {
+            if (link is not null && Marshal.IsComObject(link)) Marshal.ReleaseComObject(link);
+            if (shell is not null && Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
+        }
+    }
+
     // Called only after choosing a player. Don't search the disk or execute uninstall commands.
     internal static IReadOnlyList<QuickLaunchEntry> FindInstalled(string player)
     {
@@ -69,10 +95,11 @@ internal static class ConnectionLaunchPolicy
                 var path = value?.Trim().Trim('"');
                 if (!IsLocalTarget(path, executable) || !File.Exists(path)) return;
                 path = Path.GetFullPath(path);
-                found.TryAdd(path, new QuickLaunchEntry(player, process, QuickLaunchTargetKind.Executable, path, executable));
+                found.TryAdd(path, new QuickLaunchEntry(path, MediaSourceNameFormatter.GetDisplayName(executable, process), QuickLaunchTargetKind.Executable, path, executable));
             }
         }
-        return found.Values.ToArray();
+        return found.Count < 2 ? found.Values.ToArray() : found.Values.Select(entry =>
+            entry with { DisplayName = $"{entry.DisplayName} ({Path.GetDirectoryName(entry.Target)})" }).ToArray();
     }
 
     internal static bool IsLocalTarget(string? path, string executable) =>

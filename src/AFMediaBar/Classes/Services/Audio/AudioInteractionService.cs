@@ -184,18 +184,25 @@ public sealed class AudioInteractionService
 
     // null 表示来源已变，false 表示循环回当前设备。 / null is stale, false is a full cycle to the current device.
     internal async Task<bool?> SwitchOutputIfNeededAsync(AudioDeviceOption device,
-        int? outputVersion = null, string? initialId = null, Func<bool>? stillCurrent = null)
+        int? outputVersion = null, string? initialId = null, Func<bool>? stillCurrent = null,
+        CancellationToken cancellation = default)
     {
-        if (stillCurrent?.Invoke() == false) return null;
+        if (stillCurrent?.Invoke() == false || string.IsNullOrWhiteSpace(device.PolicyId)) return null;
         var request = Interlocked.Increment(ref _outputRequest);
-        await OutputSwitch.WaitAsync();
+        if (!await OutputSwitch.WaitAsync(TimeSpan.FromSeconds(4), cancellation)) return null;
         try
         {
             if (request != Volatile.Read(ref _outputRequest) || stillCurrent?.Invoke() == false) return null;
+            // Only a completed switch from this command queue may rebase an explicit selection.
+            if (initialId is null && outputVersion == _lastSwitchFrom &&
+                _audioMonitorService.DefaultOutputVersion == _lastSwitchTo)
+                outputVersion = _lastSwitchTo;
             return await SwitchSerializedAsync(device, outputVersion, initialId, stillCurrent, request);
         }
         finally { OutputSwitch.Release(); }
     }
+
+    private int _lastSwitchFrom = -1, _lastSwitchTo = -1;
 
     private async Task<bool?> SwitchSerializedAsync(AudioDeviceOption device, int? outputVersion,
         string? initialId, Func<bool>? stillCurrent, long request)
@@ -222,10 +229,21 @@ public sealed class AudioInteractionService
                 if (!current) return false;
             }
             if (request != Volatile.Read(ref _outputRequest) || version != _audioMonitorService.DefaultOutputVersion) return false;
-            _deviceService.SetDefaultRenderDevice(device.PolicyId);
+            try { _deviceService.SetDefaultRenderDevice(device.PolicyId); }
+            catch
+            {
+                _audioMonitorService.ResetAfterEnvironmentChange();
+                throw;
+            }
             return true;
         })) return null;
         _audioMonitorService.ReportDefaultOutput(device.Id, version);
+        var currentOutput = _audioMonitorService.DefaultOutput;
+        if (string.Equals(currentOutput.Id, device.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSwitchFrom = version;
+            _lastSwitchTo = currentOutput.Version;
+        }
         _audioMonitorService.ResetAfterEnvironmentChange();
         return true;
     }

@@ -126,6 +126,7 @@ public static class UpdateManifestParser
         var result = new List<UpdatePackageAsset>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         UpdatePackageAsset? canonical = null;
+        long? canonicalSize = null;
         foreach (var item in packages.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object)
@@ -157,17 +158,22 @@ public static class UpdateManifestParser
             // install a file the manifest never vouched for.
             canonical ??= new UpdatePackageAsset(url, size, sha256.ToLowerInvariant());
             if (!string.Equals(canonical.Sha256, sha256, StringComparison.OrdinalIgnoreCase) ||
-                (canonical.Size is { } canonicalSize && size is { } declaredSize && canonicalSize != declaredSize))
+                (canonicalSize is { } known && size is { } declaredSize && known != declaredSize))
             {
                 continue;
             }
 
+            canonicalSize ??= size;
             if (seen.Add(url))
             {
                 result.Add(new UpdatePackageAsset(url, size, sha256.ToLowerInvariant()));
             }
         }
 
+        if (canonicalSize is not null)
+            for (var index = 0; index < result.Count; index++)
+                if (result[index].Size is null)
+                    result[index] = result[index] with { Size = canonicalSize };
         return result;
     }
 

@@ -75,10 +75,12 @@ public sealed class UpdatePackageDownloader
     internal static SocketsHttpHandler CreateDownloadHandler() => new()
     {
         UseProxy = false,
+        UseCookies = false,
+        AllowAutoRedirect = false,
         MaxResponseDrainSize = 0
     };
 
-    private static readonly HttpClient SharedClient = new(CreateDownloadHandler())
+    private static readonly HttpClient SharedClient = new(new UpdatePackageRedirectHandler(CreateDownloadHandler()))
     {
         Timeout = Timeout.InfiniteTimeSpan
     };
@@ -130,6 +132,7 @@ public sealed class UpdatePackageDownloader
         UpdateDownloadSource? first = null;
         UpdateDownloadSource? backup = null;
         UpdateDownloadSource? retryWhole = null;
+        bool mixedDigestMismatch = false;
         // Skip parallel route sampling in full screen. A slow transfer can later
         // request ranges using the same pacing budget.
         using (var start = _isFullscreen?.Invoke() == true ? null :
@@ -142,7 +145,8 @@ public sealed class UpdatePackageDownloader
                 onSource(first);
                 outcome = await DownloadCoreAsync(first, asset, version, progress, token, start, plan).ConfigureAwait(false);
                 if (outcome.Succeeded) return outcome;
-                if (start.YieldedToBackup || outcome.RangeDigestMismatch) retryWhole = first;
+                mixedDigestMismatch = outcome.RangeDigestMismatch;
+                if (start.YieldedToBackup || mixedDigestMismatch) retryWhole = first;
             }
         }
 
@@ -152,11 +156,16 @@ public sealed class UpdatePackageDownloader
             if (token.IsCancellationRequested) return UpdateDownloadOutcome.CanceledOutcome;
             if (source == first) continue;
             onSource(source);
-            // After a bad copy, retry independently without reusing another host's bytes.
+            // Yielding a slow route reserves its retry. Only a digest mismatch
+            // disables range sharing on later routes.
             outcome = await DownloadCoreAsync(source, asset, version, progress, token, null,
-                outcome is null ? plan : null, allowRanges: retryWhole is null).ConfigureAwait(false);
-            if (outcome.Succeeded) return outcome;
-            if (outcome.RangeDigestMismatch) retryWhole ??= source;
+                mixedDigestMismatch ? null : plan, allowRanges: !mixedDigestMismatch).ConfigureAwait(false);
+            if (outcome.Succeeded || outcome.Canceled) return outcome;
+            if (outcome.RangeDigestMismatch)
+            {
+                mixedDigestMismatch = true;
+                retryWhole = source;
+            }
         }
 
         // A bad suffix invalidates the assembled copy, not necessarily the primary URL.
@@ -165,8 +174,9 @@ public sealed class UpdatePackageDownloader
         if (retryWhole is not null)
         {
             onSource(retryWhole);
-            return await DownloadCoreAsync(retryWhole, asset, version, progress, token, null,
+            outcome = await DownloadCoreAsync(retryWhole, asset, version, progress, token, null,
                 allowRanges: false).ConfigureAwait(false);
+            if (outcome.Succeeded || outcome.Canceled) return outcome;
         }
         // Keep direct routes first. A proxy-only network may still allow the same verified package
         // through the system proxy already used for checking updates. Never mix the two byte streams.
@@ -176,10 +186,10 @@ public sealed class UpdatePackageDownloader
             {
                 if (token.IsCancellationRequested) return UpdateDownloadOutcome.CanceledOutcome;
                 if (!Uri.TryCreate(source.Url, UriKind.Absolute, out var uri) ||
-                    uri.Scheme != Uri.UriSchemeHttps || HttpClient.DefaultProxy.IsBypassed(uri)) continue;
+                    uri.Scheme != Uri.UriSchemeHttps || !HasProxyRoute(HttpClient.DefaultProxy, uri)) continue;
                 using var handler = CreateDownloadHandler();
                 handler.UseProxy = true;
-                using var proxyClient = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+                using var proxyClient = new HttpClient(new UpdatePackageRedirectHandler(handler)) { Timeout = Timeout.InfiniteTimeSpan };
                 var fallback = new UpdatePackageDownloader(_store, proxyClient, _idleTimeout, _isFullscreen);
                 onSource(source);
                 outcome = await fallback.DownloadCoreAsync(source, asset, version, progress, token, null,
@@ -188,6 +198,13 @@ public sealed class UpdatePackageDownloader
             }
         }
         return outcome ?? UpdateDownloadOutcome.Failure(new UpdateFailure("Update.Reason.NoUsableSource"), null);
+    }
+
+    internal static bool HasProxyRoute(System.Net.IWebProxy proxy, Uri target)
+    {
+        try { return !proxy.IsBypassed(target) && proxy.GetProxy(target) is { IsAbsoluteUri: true } route && route != target; }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException or System.Net.WebException or UriFormatException)
+        { return false; }
     }
 
     private async Task<UpdateDownloadOutcome> DownloadCoreAsync(

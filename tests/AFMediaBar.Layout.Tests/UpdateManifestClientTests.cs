@@ -90,21 +90,15 @@ public sealed class UpdateManifestClientTests
     [TestMethod]
     public async Task Bug613_CleartextRemoteOverrideCannotProvideARelease()
     {
-        var previous = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
-        try
+        var calls = 0;
+        using var client = new HttpClient(new ManifestResponses(_ =>
         {
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, "http://updates.example/latest.json");
-            var calls = 0;
-            using var client = new HttpClient(new ManifestResponses(_ =>
-            {
-                calls++;
-                return new HttpResponseMessage(HttpStatusCode.OK);
-            }));
-            var result = await new UpdateManifestClient(client).FetchAsync("Melos/2.0.13", default);
-            Assert.IsFalse(result.Succeeded);
-            Assert.AreEqual(0, calls);
-        }
-        finally { Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previous); }
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+        var result = await new UpdateManifestClient(() => "http://updates.example/latest.json", client).FetchAsync("Melos/2.0.13", default);
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(0, calls);
     }
 
     private sealed class ManifestResponses(Func<string, HttpResponseMessage> respond) : HttpMessageHandler
@@ -119,34 +113,28 @@ public sealed class UpdateManifestClientTests
     [DataRow("oversized")]
     public async Task Bug613_ProductionTransportReadsOnlyABoundedDirectManifest(string responseKind)
     {
-        var previous = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        try
-        {
-            var url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/latest.json";
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, url);
-            var check = new UpdateManifestClient().FetchAsync("Melos/2.0.13", stop.Token);
-            using var socket = await listener.AcceptTcpClientAsync(stop.Token);
-            using var stream = socket.GetStream();
-            using var reader = new StreamReader(stream);
-            while (!string.IsNullOrEmpty(await reader.ReadLineAsync(stop.Token))) { }
-            var body = "{\"product\":\"melos\",\"version\":\"3.1\"}";
-            if (responseKind == "oversized") body = body.PadRight(256 * 1024 + 1);
-            if (responseKind == "redirect") body = string.Empty;
-            var response = responseKind == "redirect"
-                ? "HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\n"
-                : "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n";
-            // No declared size on the 200 response. The bound must apply as bytes arrive.
-            await stream.WriteAsync(Encoding.ASCII.GetBytes(response + "Connection: close\r\n\r\n" + body), stop.Token);
-            socket.Client.Shutdown(SocketShutdown.Send);
-            listener.Stop();
-            var result = await check;
-            Assert.AreEqual(responseKind == "small", result.Succeeded);
-            if (responseKind == "redirect") StringAssert.Contains(result.FailureReason, "302");
-        }
-        finally { Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previous); }
+        var url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/latest.json";
+        var check = new UpdateManifestClient(() => url).FetchAsync("Melos/2.0.13", stop.Token);
+        using var socket = await listener.AcceptTcpClientAsync(stop.Token);
+        using var stream = socket.GetStream();
+        using var reader = new StreamReader(stream);
+        while (!string.IsNullOrEmpty(await reader.ReadLineAsync(stop.Token))) { }
+        var body = "{\"product\":\"melos\",\"version\":\"3.1\"}";
+        if (responseKind == "oversized") body = body.PadRight(256 * 1024 + 1);
+        if (responseKind == "redirect") body = string.Empty;
+        var response = responseKind == "redirect"
+            ? "HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\n"
+            : "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n";
+        // No declared size on the 200 response. The bound must apply as bytes arrive.
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(response + "Connection: close\r\n\r\n" + body), stop.Token);
+        socket.Client.Shutdown(SocketShutdown.Send);
+        listener.Stop();
+        var result = await check;
+        Assert.AreEqual(responseKind == "small", result.Succeeded);
+        if (responseKind == "redirect") StringAssert.Contains(result.FailureReason, "302");
     }
 
     [TestMethod]
@@ -212,9 +200,8 @@ public sealed class UpdateManifestClientTests
         }
     }
 
-    /// <summary>测试/验收覆盖变量仍完全替换默认端点列表，不会悄悄回退到线上地址。/ The override variable still replaces the entire endpoint list without falling back to live URLs.</summary>
     [TestMethod]
-    public void ResolveEndpoints_EnvironmentOverrideReplacesAllDefaults()
+    public void Bug986_ProductionNeverTrustsInheritedManifestOverrides()
     {
         var previous = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         try
@@ -225,12 +212,25 @@ public sealed class UpdateManifestClientTests
 
             var endpoints = UpdateManifestClient.ResolveEndpoints();
 
-            Assert.AreEqual(1, endpoints.Count);
-            Assert.AreEqual("http://127.0.0.1:8080/latest.json", endpoints[0]);
+            Assert.AreEqual(4, endpoints.Count);
+            Assert.IsTrue(endpoints.All(endpoint => endpoint.StartsWith("https://", StringComparison.Ordinal)));
         }
         finally
         {
             Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previous);
         }
+    }
+
+    [DataTestMethod]
+    [DataRow(@"\\offline.invalid\release\latest.json")]
+    [DataRow(@"\\?\C:\latest.json")]
+    [DataRow(@"\\.\C:\latest.json")]
+    [DataRow("file://offline.invalid/share/latest.json")]
+    public async Task Bug986_ExplicitFixturesCannotUseNetworkOrDevicePaths(string endpoint)
+    {
+        using var http = new HttpClient(new ManifestResponses(_ => throw new AssertFailedException("Unexpected request")));
+        var result = await new UpdateManifestClient(() => endpoint, http).FetchAsync("Melos/2.0", default);
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual("Update.Reason.ManifestEndpointInvalid", result.FailureDetail?.Key);
     }
 }

@@ -43,19 +43,39 @@ internal static class SpotifyAuthorization
         if (!(openBrowser ?? ExternalLinkLauncher.TryOpen)(url))
             throw new InvalidOperationException("Browser unavailable");
 
+        // Chromium may preconnect and leave a socket idle before redirecting.
+        // Keep a bounded number of independent readers and drain them on exit.
+        var readers = Enumerable.Range(0, 4).Select(_ => AcceptCallbackAsync(listener, uri, state, timeout.Token)).ToArray();
+        try
+        {
+            var first = await Task.WhenAny(readers).ConfigureAwait(false);
+            return (await first.ConfigureAwait(false), verifier);
+        }
+        finally
+        {
+            timeout.Cancel();
+            // The winning reader's success or error has already been observed.
+            await ((Task)Task.WhenAll(readers)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    private static async Task<string> AcceptCallbackAsync(TcpListener listener, Uri uri, string state, CancellationToken cancellation)
+    {
+        var expected = Encoding.ASCII.GetBytes(state);
         while (true)
         {
-            using var socket = await listener.AcceptTcpClientAsync(timeout.Token).ConfigureAwait(false);
-            using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            using var socket = await listener.AcceptTcpClientAsync(cancellation).ConfigureAwait(false);
+            using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             readTimeout.CancelAfter(TimeSpan.FromSeconds(3));
             using var stream = socket.GetStream();
             Uri? callback;
             try { callback = await ReadRequestAsync(stream, readTimeout.Token).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (readTimeout.IsCancellationRequested && !timeout.IsCancellationRequested) { continue; }
+            catch (OperationCanceledException) when (readTimeout.IsCancellationRequested && !cancellation.IsCancellationRequested) { continue; }
             catch (IOException) { continue; }
 
             var query = HttpUtility.ParseQueryString(callback?.Query ?? "");
-            bool valid = callback?.AbsolutePath == uri.AbsolutePath && query["state"] == state &&
+            bool valid = callback?.AbsolutePath == uri.AbsolutePath && query["state"] is { } supplied &&
+                CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(supplied), expected) &&
                 (!string.IsNullOrWhiteSpace(query["code"]) || !string.IsNullOrWhiteSpace(query["error"]));
             var callbackError = valid ? query["error"] : null;
             string? code = valid && callbackError is null ? query["code"] : null;
@@ -67,11 +87,11 @@ internal static class SpotifyAuthorization
             // informational; losing that socket must not discard a code or denial.
             try { await stream.WriteAsync(reply, readTimeout.Token).ConfigureAwait(false); }
             catch (IOException) { }
-            catch (OperationCanceledException) when (!timeout.IsCancellationRequested) { }
-            timeout.Token.ThrowIfCancellationRequested();
+            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { }
+            cancellation.ThrowIfCancellationRequested();
             if (callbackError == "access_denied") throw new OperationCanceledException("Spotify access declined");
             if (callbackError is not null) throw new InvalidOperationException("Spotify authorization failed");
-            if (!string.IsNullOrWhiteSpace(code)) return (code, verifier);
+            if (!string.IsNullOrWhiteSpace(code)) return code;
         }
     }
 
@@ -84,10 +104,11 @@ internal static class SpotifyAuthorization
         {
             int read = await stream.ReadAsync(bytes.AsMemory(length), cancellation).ConfigureAwait(false);
             if (read == 0) return null;
+            int start = Math.Max(0, length - 3);
             length += read;
-            string header = Encoding.ASCII.GetString(bytes, 0, length);
-            if (!header.Contains("\r\n\r\n", StringComparison.Ordinal)) continue;
-            var line = header[..header.IndexOf("\r\n", StringComparison.Ordinal)].Split(' ');
+            if (bytes.AsSpan(start, length - start).IndexOf("\r\n\r\n"u8) < 0) continue;
+            int lineEnd = bytes.AsSpan(0, length).IndexOf("\r\n"u8);
+            var line = Encoding.ASCII.GetString(bytes, 0, lineEnd).Split(' ');
             if (line.Length != 3 || line[0] != "GET" || !line[1].StartsWith("/spotify/callback?", StringComparison.Ordinal))
                 return null;
             return Uri.TryCreate(new Uri(RedirectUri), line[1], out var result) ? result : null;

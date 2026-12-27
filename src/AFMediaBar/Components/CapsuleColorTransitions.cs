@@ -31,7 +31,7 @@ internal sealed class CapsuleColorTransitions
         tint.SetValue(property, current);
         var fadeDuration = duration ?? TimeSpan.FromMilliseconds(460);
         ColorAnimationBase fade = easing is not null
-            ? new ColorAnimation(current, destination, fadeDuration) { EasingFunction = easing }
+            ? DisplayRefreshRatePolicy.AtCurrentRate(new ColorAnimation(current, destination, fadeDuration) { EasingFunction = easing })
             : PerceptualColorAnimation.CreateTimeline(current, destination, fadeDuration, easeInOut: true, FillBehavior.HoldEnd);
         _colors[tint] = (destination, fade);
         fade.Completed += (_, _) =>

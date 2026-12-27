@@ -138,15 +138,24 @@ public sealed class CapsuleKineticStage : FrameworkElement
             return;
         }
 
+        if (Vertical) dc.PushTransform(new MatrixTransform(0, 1, 1, 0, 0, 0));
         DrawOpticalLightTides(dc);
         DrawAmbientFrequencyPools(dc);
         DrawAdaptiveLyricScrim(dc);
+        if (Vertical) dc.Pop();
     }
+
+    private bool Vertical => ActualHeight > ActualWidth;
+    private double StageLength => Vertical ? ActualHeight : ActualWidth;
+    private double StageThickness => Vertical ? ActualWidth : ActualHeight;
+    private double DiscOrigin => Vertical ? _discCenter.Y : _discCenter.X;
+    private Rect ReadingZone => !Vertical || _readingRect.IsEmpty ? _readingRect :
+        new Rect(_readingRect.Y, _readingRect.X, _readingRect.Height, _readingRect.Width);
 
     private void DrawOpticalLightTides(DrawingContext dc)
     {
-        double startX = _discCenter.X + _discRadius * 0.45;
-        double maxTravel = Math.Max(ActualWidth * 0.72, 120.0);
+        double startX = DiscOrigin + _discRadius * 0.45;
+        double maxTravel = Math.Max(StageLength * 0.72, 120.0);
         double maxAlpha = _isDarkTheme ? 0.25 : 0.14;
         double intensityGain = Math.Clamp(0.75 + 0.25 * _intensity, 0.55, 1.15);
 
@@ -168,9 +177,9 @@ public sealed class CapsuleKineticStage : FrameworkElement
             }
 
             double xCenter = startX + eased * maxTravel;
-            double yCenter = ActualHeight * 0.54;
-            double rx = Math.Max(ActualHeight * 1.45, 58.0) * (0.90 + 0.28 * eased);
-            double ry = ActualHeight * 0.92;
+            double yCenter = StageThickness * 0.54;
+            double rx = Math.Max(StageThickness * 1.45, 58.0) * (0.90 + 0.28 * eased);
+            double ry = StageThickness * 0.92;
             Color tint = wave.IsSecondary ? Lerp(Secondary, Core, 0.14) : Lerp(Primary, Core, 0.22);
 
             DrawFeatheredPool(dc, _waveBrushes[i], new Point(xCenter, yCenter), rx, ry, tint, alpha);
@@ -190,31 +199,31 @@ public sealed class CapsuleKineticStage : FrameworkElement
 
         double maxAlpha = _isDarkTheme ? 0.16 : 0.09;
         double idleFloor = _snapshot.AudioPresent ? 0.06 * _snapshot.Energy : 0;
-        double y = ActualHeight + 2.0;
+        double y = StageThickness + 2.0;
 
         double aLow = Math.Min(maxAlpha, Math.Max(low, idleFloor) * maxAlpha) * _entrance;
         if (aLow > 0.004)
         {
-            double xLow = Math.Clamp(_discCenter.X + _discRadius + ActualWidth * 0.10, ActualWidth * 0.22, ActualWidth * 0.36);
-            DrawFeatheredPool(dc, _lowBrush, new Point(xLow, y), Math.Max(ActualWidth * 0.28, 72.0), ActualHeight * 0.72, Lerp(Primary, Core, 0.12), aLow);
+            double xLow = Math.Clamp(DiscOrigin + _discRadius + StageLength * 0.10, StageLength * 0.22, StageLength * 0.36);
+            DrawFeatheredPool(dc, _lowBrush, new Point(xLow, y), Math.Max(StageLength * 0.28, 72.0), StageThickness * 0.72, Lerp(Primary, Core, 0.12), aLow);
         }
 
         double aMid = Math.Min(maxAlpha, Math.Max(mid, idleFloor) * maxAlpha) * _entrance;
         if (aMid > 0.004)
         {
-            DrawFeatheredPool(dc, _midBrush, new Point(ActualWidth * 0.56, y), Math.Max(ActualWidth * 0.30, 76.0), ActualHeight * 0.68, Lerp(Primary, Secondary, 0.55), aMid);
+            DrawFeatheredPool(dc, _midBrush, new Point(StageLength * 0.56, y), Math.Max(StageLength * 0.30, 76.0), StageThickness * 0.68, Lerp(Primary, Secondary, 0.55), aMid);
         }
 
         double aHigh = Math.Min(maxAlpha, Math.Max(high, idleFloor * 0.85) * maxAlpha) * _entrance;
         if (aHigh > 0.004)
         {
-            DrawFeatheredPool(dc, _highBrush, new Point(ActualWidth * 0.82, y), Math.Max(ActualWidth * 0.26, 68.0), ActualHeight * 0.64, Lerp(Secondary, Core, 0.22), aHigh);
+            DrawFeatheredPool(dc, _highBrush, new Point(StageLength * 0.82, y), Math.Max(StageLength * 0.26, 68.0), StageThickness * 0.64, Lerp(Secondary, Core, 0.22), aHigh);
         }
     }
 
     private void DrawAdaptiveLyricScrim(DrawingContext dc)
     {
-        if (_readingRect.IsEmpty || _readingRect.Width <= 8 || _readingRect.Height <= 8)
+        if (ReadingZone.IsEmpty || ReadingZone.Width <= 8 || ReadingZone.Height <= 8)
         {
             return;
         }
@@ -226,9 +235,9 @@ public sealed class CapsuleKineticStage : FrameworkElement
             return;
         }
 
-        var center = new Point(_readingRect.Left + _readingRect.Width * 0.5, _readingRect.Top + _readingRect.Height * 0.5);
-        double rx = _readingRect.Width * 0.72;
-        double ry = Math.Max(ActualHeight * 0.68, _readingRect.Height * 1.15);
+        var center = new Point(ReadingZone.Left + ReadingZone.Width * 0.5, ReadingZone.Top + ReadingZone.Height * 0.5);
+        double rx = ReadingZone.Width * 0.72;
+        double ry = Math.Max(StageThickness * 0.68, ReadingZone.Height * 1.15);
 
         DrawFeatheredPool(dc, _scrimBrush, center, rx, ry, Scrim, alpha);
     }

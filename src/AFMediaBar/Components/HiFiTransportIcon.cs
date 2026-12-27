@@ -92,6 +92,8 @@ public sealed class HiFiTransportIcon : Control
     }
 
     private double PlaybackProgress => (double)GetValue(PlaybackProgressProperty);
+    private Pen? _stroke;
+    private MatrixTransform? _scaleTransform;
     private long _playbackAnimationVersion;
 
     private static void OnPlayingChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
@@ -116,6 +118,7 @@ public sealed class HiFiTransportIcon : Control
             icon.SetValue(PlaybackProgressProperty, target);
             icon.BeginAnimation(PlaybackProgressProperty, null);
         };
+        DisplayRefreshRatePolicy.ApplyDesiredFrameRate(animation);
         icon.BeginAnimation(PlaybackProgressProperty, animation, HandoffBehavior.SnapshotAndReplace);
     }
 
@@ -136,15 +139,21 @@ public sealed class HiFiTransportIcon : Control
     {
         base.OnRender(drawing);
         double scale = Math.Min(ActualWidth, ActualHeight) / 24;
-        if (scale <= 0) return;
-        drawing.PushTransform(new MatrixTransform(scale, 0, 0, scale,
-            (ActualWidth - 24 * scale) / 2, (ActualHeight - 24 * scale) / 2));
-        var pen = new Pen(Foreground, 1.85)
+        if (scale <= 0 || Foreground is null) return;
+        var matrix = new Matrix(scale, 0, 0, scale, (ActualWidth - 24 * scale) / 2, (ActualHeight - 24 * scale) / 2);
+        if (_scaleTransform?.Matrix != matrix)
+            _scaleTransform = FrozenDrawing.Value(new MatrixTransform(matrix));
+        drawing.PushTransform(_scaleTransform);
+        Pen? pen = null;
+        if (Glyph is not (HiFiTransportGlyph.Playback or HiFiTransportGlyph.Previous or HiFiTransportGlyph.Next))
         {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-            LineJoin = PenLineJoin.Round
-        };
+            if (_stroke?.Brush != Foreground)
+            {
+                _stroke = new Pen(Foreground, 1.85) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+                if (Foreground.IsFrozen) _stroke.Freeze();
+            }
+            pen = _stroke;
+        }
         switch (Glyph)
         {
             case HiFiTransportGlyph.Playback:
@@ -174,8 +183,9 @@ public sealed class HiFiTransportIcon : Control
                 drawing.DrawGeometry(null, pen, RepeatArrows);
                 if (IsRepeatOne)
                 {
-                    var numberPen = pen.Clone();
+                    var numberPen = pen!.Clone();
                     numberPen.Thickness = 1.45;
+                    if (numberPen.CanFreeze) numberPen.Freeze();
                     drawing.DrawGeometry(null, numberPen, RepeatOne);
                 }
                 break;
@@ -190,12 +200,12 @@ public sealed class HiFiTransportIcon : Control
                 break;
             case HiFiTransportGlyph.ShuffleAll:
             case HiFiTransportGlyph.ShuffleOne:
-                drawing.PushTransform(new ScaleTransform(0.78, 0.78, 2, 3));
+                drawing.PushTransform(FrozenDrawing.Value(new ScaleTransform(0.78, 0.78, 2, 3)));
                 drawing.DrawGeometry(null, pen, Shuffle);
                 drawing.Pop();
                 if (Glyph == HiFiTransportGlyph.ShuffleOne)
                 {
-                    drawing.PushTransform(new TranslateTransform(7.5, 6.8));
+                    drawing.PushTransform(FrozenDrawing.Value(new TranslateTransform(7.5, 6.8)));
                     drawing.DrawGeometry(null, pen, RepeatOne);
                     drawing.Pop();
                 }

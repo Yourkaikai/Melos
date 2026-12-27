@@ -22,6 +22,11 @@ public partial class TaskBarMediaControl
     /// <summary>当前胶囊是否处于最小化更新进度覆盖状态。 / Whether the capsule update progress overlay is currently active.</summary>
     internal bool IsUpdateOverlayActive => _updateBannerState.IsActive || CapsuleUpdateLayer?.IsUpdateActive == true;
 
+    internal void RestoreUpdateOverlay()
+    {
+        if (IsUpdateOverlayActive) UpdateOverlayRestoreRequested?.Invoke(this, EventArgs.Empty);
+    }
+
     private void InitializeCapsuleUpdateOverlay()
     {
         CapsuleUpdateLayer.RevealChanged += OnUpdateOverlayRevealChanged;

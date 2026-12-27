@@ -16,7 +16,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     private const string Player = "https://api.spotify.com/v1/me/player";
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private static readonly Lazy<SpotifyTransport> Shared = new(() => new(
-        new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) },
+        new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 4 * 1024 * 1024 },
         new SpotifyConnectionStore(SpotifyConnectionStore.DefaultPath), Environment.MachineName));
     internal static SpotifyTransport Current => Shared.Value;
 
@@ -25,6 +25,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     private string? _accessToken;
     private long _expiresAt, _rateLimitUntil;
     private bool _pendingSave;
+    private string? _pendingRefresh;
     private RecordingKey? _languageTrack;
     private sealed record LocalPlayback(RecordingKey Recording, SpotifyTrackState Track, long Until);
     private volatile LocalPlayback? _localPlayback;
@@ -109,7 +110,8 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
         try
         {
             using var response = await ReadAuthorizedAsync(Player + "/devices", false, cancellation).ConfigureAwait(false);
-            if (response?.IsSuccessStatusCode != true) return false;
+            if (response is null) throw new InvalidOperationException("Spotify authorization unavailable");
+            response.EnsureSuccessStatusCode();
             var devices = await response.Content.ReadFromJsonAsync<DeviceList>(Json, cancellation).ConfigureAwait(false);
             var matches = devices?.Devices?.Where(IsThisComputer).Take(2).ToArray();
             if (matches is not [{ Id: { Length: > 0 } id, IsActive: true, IsRestricted: false }]) return false;
@@ -143,16 +145,29 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
                 expectedTrack.ConnectionGeneration != _connectionGeneration)) return false;
             if (read.State is not { } playback)
             {
+                if (read.WindowsItem is { } local)
+                {
+                    if (!preferWindows || expectedTrack is not null ||
+                        local.Blocks(action switch
+                        {
+                            "next" => "skipping_next", "previous" => "skipping_prev",
+                            "play" => "resuming", "pause" => "pausing",
+                            _ => local.IsPlaying == true ? "pausing" : "resuming"
+                        })) return false;
+                    return LocalFallback;
+                }
                 // A paused desktop can drop out of Connect. No item is available to verify a skip.
                 if (snapshot is null) return LocalFallback;
                 // A 204 can outlast local playback recovery. Only an audible local
                 // Spotify process can back an enabled control on the selected desktop.
-                if (read.NoDevice && !_knownRemote && preferWindows && audibleHere is not null &&
+                if ((read.NoDevice || read.Unavailable) && !_knownRemote && preferWindows && audibleHere is not null &&
                     snapshot.IsConnected && snapshot.IsPlaying && action is ("next" or "previous" or "pause" or "toggle") &&
                     await audibleHere().ConfigureAwait(false) && stillSelected())
                     return LocalFallback;
                 bool resume = action == "play" || action == "toggle" && !snapshot.IsPlaying;
-                if (!read.Idle || !snapshot.IsConnected || !resume ||
+                bool pausedDesktop = read.Unavailable && preferWindows && !snapshot.IsPlaying &&
+                    IsDesktopSource(snapshot.SourceId);
+                if (!(read.Idle || pausedDesktop) || !snapshot.IsConnected || !resume ||
                     read.Track is not null && expectedTrack is not null && !read.Track.SameItem(expectedTrack))
                     return false;
                 return LocalFallback;
@@ -198,7 +213,27 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     private bool IsThisComputer(Device device) => string.Equals(device.Type, "Computer", StringComparison.OrdinalIgnoreCase)
         && string.Equals(device.Name, computerName, StringComparison.OrdinalIgnoreCase);
 
-    private readonly record struct PlayerRead(Playback? State, SpotifyTrackState? Track, bool Idle = false, bool NoDevice = false);
+    private readonly record struct PlayerRead(Playback? State, SpotifyTrackState? Track, bool Idle = false,
+        bool NoDevice = false, bool Unavailable = false, Playback? WindowsItem = null);
+
+    // Only a matching item on the active bound computer may use Windows instead
+    // of Connect. Never turn an ad, stale display or ordinary track mismatch into
+    // an implicit handoff. These items do not become library or repeat targets.
+    private static bool MatchesWindowsItem(MediaSnapshot snapshot, Playback state)
+    {
+        if (!snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId) ||
+            state.Device?.IsRestricted is null || state.IsPlaying != snapshot.IsPlaying ||
+            state.Item is not { Name: { Length: > 0 } name, Uri: { } uri } item ||
+            !SameText(name, snapshot.Title) ||
+            item.DurationMs is > 0 && snapshot.Duration > 0 && Math.Abs(item.DurationMs.Value / 1000d - snapshot.Duration) > 2)
+            return false;
+        if (state.CurrentlyPlayingType == "episode" && item.Type == "episode")
+            return uri.StartsWith("spotify:episode:", StringComparison.Ordinal);
+        return state.CurrentlyPlayingType == "track" && item is { Type: "track", IsLocal: true } &&
+            uri.StartsWith("spotify:local:", StringComparison.Ordinal) &&
+            (item.Artists is not { Length: > 0 } || string.IsNullOrWhiteSpace(snapshot.Artist) ||
+             MatchArtists(item.Artists, snapshot.Artist));
+    }
 
     // Caller owns _gate. Only the read can be retried. A translated response must still
     // identify the original recording, on the same bound desktop, before any write.
@@ -206,16 +241,26 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     {
         bool refreshed = false;
         string? retryUri = null;
-        _localPlayback = null;
         var language = snapshot is not null && _languageTrack?.Matches(snapshot) == true
             ? _playerLanguage : playerLanguage ?? CultureInfo.CurrentUICulture.Name;
         while (true)
         {
-            if (await AccessTokenAsync(default).ConfigureAwait(false) is not { } token ||
-                _connection?.DeviceId != pinned || stillSelected?.Invoke() == false) return default;
-            using var read = ApiRequest(HttpMethod.Get, Player, token);
-            if (language.Length != 0) read.Headers.AcceptLanguage.TryParseAdd(language);
-            using var response = await http.SendAsync(read).ConfigureAwait(false);
+            HttpResponseMessage status;
+            try
+            {
+                if (await AccessTokenAsync(default).ConfigureAwait(false) is not { } token ||
+                    _connection?.DeviceId != pinned || stillSelected?.Invoke() == false)
+                    return new(null, null, Unavailable: retryUri is null && _connection?.DeviceId == pinned);
+                using var read = ApiRequest(HttpMethod.Get, Player + "?additional_types=episode", token);
+                if (language.Length != 0) read.Headers.AcceptLanguage.TryParseAdd(language);
+                status = await http.SendAsync(read).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+            {
+                if (ex is not OperationCanceledException) ServiceFailureLog.Report("Spotify", ex);
+                return new(null, null, Unavailable: retryUri is null);
+            }
+            using var response = status;
             Observe(response);
             if (stillSelected?.Invoke() == false) return default;
             if (response.StatusCode == HttpStatusCode.Unauthorized && !refreshed)
@@ -224,11 +269,21 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
                 continue;
             }
             if (response.StatusCode == HttpStatusCode.NoContent)
+            {
+                _localPlayback = null;
+                _trackCacheUntil = default;
                 return new(null, null, Idle: retryUri is null, NoDevice: retryUri is null);
+            }
+            if (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
+                return new(null, null, Unavailable: retryUri is null);
             if (response.StatusCode != HttpStatusCode.OK) return default;
 
             var playback = await response.Content.ReadFromJsonAsync<Playback>(Json).ConfigureAwait(false);
             if (playback?.Device is not { } device) return default;
+            // Only an authoritative read invalidates existing proofs. A transient
+            // failure never extends, or prematurely erases, the five-second lease.
+            _localPlayback = null;
+            _trackCacheUntil = default;
             // The Windows media session can also control a remote Connect device.
             // An inconclusive response, including 204, must not forget that device.
             if (device.Id != pinned || !IsThisComputer(device))
@@ -248,6 +303,11 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             }
             _knownRemote = false;
             if (snapshot is null) return new(playback, null);
+            if (retryUri is null && MatchesWindowsItem(snapshot, playback))
+            {
+                _cachedTrack = null;
+                return new(null, null, WindowsItem: playback);
+            }
             var track = MatchTrack(snapshot, playback);
             if (track is not null)
             {
@@ -268,9 +328,15 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     private async Task<string?> AccessTokenAsync(CancellationToken cancellation)
     {
         if (_connection is not { } saved || _rateLimitUntil > Environment.TickCount64) return null;
-        if (_pendingSave) SaveRenewal(saved);
+        if (_pendingRefresh is { } pending && WindowsDataProtector.Protect(pending) is { } encrypted)
+        {
+            _pendingRefresh = null;
+            saved = saved with { ProtectedRefreshToken = encrypted };
+            SetConnection(saved, renewed: true);
+        }
+        else if (_pendingSave) SaveRenewal(saved);
         if (_accessToken is not null && _expiresAt > Environment.TickCount64) return _accessToken;
-        if (WindowsDataProtector.Unprotect(saved.ProtectedRefreshToken) is not { Length: > 0 } refresh)
+        if ((_pendingRefresh ?? WindowsDataProtector.Unprotect(saved.ProtectedRefreshToken)) is not { Length: > 0 } refresh)
         {
             // A transient DPAPI failure does not revoke the grant. Only invalid_grant or explicit disconnect can remove it.
             return null;
@@ -282,7 +348,15 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
         if (token?.AccessToken is not { Length: > 0 }) return null;
         var updated = saved with { Scope = token.Scope ?? saved.Scope };
         if (token.RefreshToken is { Length: > 0 } next && next != refresh)
-            updated = updated with { ProtectedRefreshToken = Protect(next) };
+        {
+            // Never persist a plaintext token or refresh again with the superseded grant.
+            if (WindowsDataProtector.Protect(next) is { } cipher)
+            {
+                _pendingRefresh = null;
+                updated = updated with { ProtectedRefreshToken = cipher };
+            }
+            else _pendingRefresh = next;
+        }
         if (updated != saved) SetConnection(updated, renewed: true);
         Cache(token);
         return _accessToken;
@@ -294,9 +368,15 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
         using var response = await http.PostAsync("https://accounts.spotify.com/api/token", body, cancellation).ConfigureAwait(false);
         if (response.IsSuccessStatusCode)
             return await response.Content.ReadFromJsonAsync<Token>(Json, cancellation).ConfigureAwait(false);
-        if (fields["grant_type"] == "refresh_token" && response.StatusCode == HttpStatusCode.BadRequest
-            && (await response.Content.ReadFromJsonAsync<TokenError>(Json, cancellation).ConfigureAwait(false))?.Error == "invalid_grant")
-            SetConnection(null);
+        if (fields["grant_type"] == "refresh_token" && response.StatusCode == HttpStatusCode.BadRequest)
+        {
+            try
+            {
+                if ((await response.Content.ReadFromJsonAsync<TokenError>(Json, cancellation).ConfigureAwait(false))?.Error == "invalid_grant")
+                    SetConnection(null);
+            }
+            catch (JsonException) { /* not an authoritative revocation */ }
+        }
         Observe(response);
         return null;
     }
@@ -311,7 +391,8 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     {
         if (!renewed)
         {
-            store.Save(value);
+            if (value is not null) store.Save(value);
+            if (value is null || value.ProtectedRefreshToken != _connection?.ProtectedRefreshToken) _pendingRefresh = null;
             _pendingSave = false;
             _languageTrack = null;
         }
@@ -329,6 +410,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             Interlocked.Increment(ref _connectionGeneration);
             ConnectionChanged?.Invoke();
         }
+        if (value is null) store.Save(null);
     }
 
     private void SaveRenewal(SpotifyConnection current)

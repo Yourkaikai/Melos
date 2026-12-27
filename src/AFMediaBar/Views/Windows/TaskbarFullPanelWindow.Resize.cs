@@ -84,6 +84,15 @@ internal static class FullPanelResizePolicy
             return new Size(workDip.Width, effectiveHeight);
         }
 
+        if (!anchorDip.IsEmpty)
+        {
+            if (edge == TaskbarEdge.Top)
+                return new Size(workDip.Width, Math.Clamp(workDip.Bottom - anchorDip.Bottom - PanelGap, 1, Math.Max(1, workDip.Height)));
+            if (edge == TaskbarEdge.Left)
+                return new Size(Math.Clamp(workDip.Right - anchorDip.Right - PanelGap, 1, Math.Max(1, workDip.Width)), workDip.Height);
+            if (edge == TaskbarEdge.Right)
+                return new Size(Math.Clamp(anchorDip.Left - workDip.Left - PanelGap, 1, Math.Max(1, workDip.Width)), workDip.Height);
+        }
         return new Size(workDip.Width, workDip.Height);
     }
 
@@ -281,7 +290,7 @@ internal static class FullPanelResizePolicy
     {
         double progress = EvaluateResetSpringProgress(normalizedTime);
         double candidate = fromScale + (targetScale - fromScale) * progress;
-        return Math.Clamp(candidate, FullPanelPresentationSettings.MinimumPanelScale, FullPanelPresentationSettings.MaximumPanelScale);
+        return Math.Clamp(candidate, MinimumFitScale, FullPanelPresentationSettings.MaximumPanelScale);
     }
 
     internal static double ComputeGaugeFillWidth(double scale)
@@ -960,8 +969,10 @@ public partial class TaskbarFullPanelWindow
     {
         // Disable taskbar-facing anchored edges (and bottom corners on bottom taskbar) so dragging never feels inverted and ProgressSlider stays 100% clear.
         if (PanelResizeGripBottom is not null) PanelResizeGripBottom.IsHitTestVisible = edge != TaskbarEdge.Bottom;
-        if (PanelResizeGripBottomLeft is not null) PanelResizeGripBottomLeft.IsHitTestVisible = edge != TaskbarEdge.Bottom;
-        if (PanelResizeGripBottomRight is not null) PanelResizeGripBottomRight.IsHitTestVisible = edge != TaskbarEdge.Bottom;
+        if (PanelResizeGripBottomLeft is not null) PanelResizeGripBottomLeft.IsHitTestVisible = edge is not (TaskbarEdge.Bottom or TaskbarEdge.Left);
+        if (PanelResizeGripBottomRight is not null) PanelResizeGripBottomRight.IsHitTestVisible = edge is not (TaskbarEdge.Bottom or TaskbarEdge.Right);
+        if (PanelResizeGripTopLeft is not null) PanelResizeGripTopLeft.IsHitTestVisible = edge is not (TaskbarEdge.Top or TaskbarEdge.Left);
+        if (PanelResizeGripTopRight is not null) PanelResizeGripTopRight.IsHitTestVisible = edge is not (TaskbarEdge.Top or TaskbarEdge.Right);
         if (PanelResizeGripTop is not null) PanelResizeGripTop.IsHitTestVisible = edge != TaskbarEdge.Top;
         if (PanelResizeGripLeft is not null) PanelResizeGripLeft.IsHitTestVisible = edge != TaskbarEdge.Left;
         if (PanelResizeGripRight is not null) PanelResizeGripRight.IsHitTestVisible = edge != TaskbarEdge.Right;
@@ -1513,7 +1524,7 @@ public partial class TaskbarFullPanelWindow
         _resizeWasAtDefaultDetent = Math.Abs(_effectivePanelScale - FullPanelPresentationSettings.DefaultPanelScale) < 0.002;
         // Escape-first detent: if starting at 100%, respond smoothly from pixel 1 with zero deadzone until escaping ±3.5%.
         _resizeDetentArmed = Math.Abs(_effectivePanelScale - FullPanelPresentationSettings.DefaultPanelScale) >= 0.005;
-        _resizeHorizontalSymmetry = ComputeHorizontalSymmetryFactor();
+        _resizeHorizontalSymmetry = 1.0;
         _lastLiveResizeCommitTicks = 0;
         _pendingLiveResizeScale = double.NaN;
 
@@ -1525,7 +1536,10 @@ public partial class TaskbarFullPanelWindow
         SetPanelResizeRimGlow(targetOpacity: 0.24, durationMs: 150);
 
         if (TryBeginGpuPanelResizeEnvelope(FullPanelPresentationSettings.MinimumPanelScale, FullPanelPresentationSettings.MaximumPanelScale, edge))
+        {
+            _resizeHorizontalSymmetry = ComputeHorizontalSymmetryFactor();
             SubscribeGpuPanelDragRendering();
+        }
     }
 
     private void PanelResizeGrip_MouseMove(object sender, MouseEventArgs e)
@@ -1562,6 +1576,15 @@ public partial class TaskbarFullPanelWindow
         double baseW = HeroDeck.Width > 0 ? HeroDeck.Width : 636.0;
         double baseH = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
         double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(baseW, baseH, GetSourceFollowStripExtraHeight(), ResolveEffectivePanelWorkAreaDip());
+
+        if (_gpuResizeHasAnchorPlacement && _gpuResizeResolvedEdge is TaskbarEdge.Left or TaskbarEdge.Right)
+        {
+            var (_, top, bottom) = FullPanelResizePolicy.ComputeShadowMargins(_gpuResizeMaxFit);
+            Rect card = ComputeStablePanelCardRectDip(_resizeStartScale);
+            if (card.Top > _gpuResizeWorkPhys.Top / _gpuResizeDpiY + top + 1.5 &&
+                card.Bottom < _gpuResizeWorkPhys.Bottom / _gpuResizeDpiY - bottom - 1.5)
+                dy *= 2;
+        }
 
         var (targetScale, snappedToDefault, nextArmed) = FullPanelResizePolicy.ComputeInteractiveDraggedScale(
             _resizeStartScale,
@@ -1730,7 +1753,7 @@ public partial class TaskbarFullPanelWindow
         }
 
         var motion = ResolvePanelMotion();
-        if (!motion.UseTransitions || !IsVisible)
+        if (!motion.UseTransitions || HardwarePerformanceTierPolicy.CurrentTier == HardwarePerformanceTier.Minimal || !IsVisible)
         {
             ApplyPanelLiveScale(FullPanelPresentationSettings.DefaultPanelScale);
             PersistPanelScale(FullPanelPresentationSettings.DefaultPanelScale);
@@ -1751,8 +1774,11 @@ public partial class TaskbarFullPanelWindow
         SyncPanelResizeOpticalBrushes();
         SetPanelResizeRimGlow(targetOpacity: 0.24, durationMs: 120);
         ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
+        _nextOnPanelResizeSpringResetTickTick = 0;
         CompositionTarget.Rendering += OnPanelResizeSpringResetTick;
     }
+
+    private long _nextOnPanelResizeSpringResetTickTick;
 
     private void OnPanelResizeSpringResetTick(object? sender, EventArgs e)
     {
@@ -1762,6 +1788,7 @@ public partial class TaskbarFullPanelWindow
             return;
         }
 
+        if (!AFMediaBar.Classes.Services.DisplayRefreshRatePolicy.AcceptAnimationFrame(ref _nextOnPanelResizeSpringResetTickTick, Stopwatch.GetTimestamp())) return;
         double elapsedMs = Stopwatch.GetElapsedTime(_springResetStartTicks).TotalMilliseconds;
         double normalized = elapsedMs / FullPanelResizePolicy.SpringResetDurationMs;
 

@@ -42,15 +42,32 @@ internal static class NetEaseTransport
         string.Equals(sourceId, NetEaseMediaProvider.MemoryPlayerSourceId, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(Path.GetFileName(sourceId), ExecutableName, StringComparison.OrdinalIgnoreCase);
 
+    private static readonly PlayerOperationGate SystemCommands = new();
+    private static readonly PlayerOperationGate SnapshotReads = new();
+
     internal static async Task<bool?> TrySendSystemAsync(string? selectedSourceId, string name, bool? expectedPlaying,
         Func<Session, Task<bool>> send, Func<bool> canDispatch, Func<Session, Task> publish)
     {
+        var result = await SystemCommands.RunAsync(ExecutableName, token => Task.Run(() =>
+            SendOnWorkerAsync(selectedSourceId, name, expectedPlaying, send,
+                () => !token.IsCancellationRequested && canDispatch()), token), TimeSpan.FromSeconds(5));
+        // A late write might already have reached the client. Never run a fallback after a timeout.
+        if (!result.Finished || !canDispatch()) return false;
+        if (result.Observed is { } observed) await publish(observed);
+        return result.Verdict;
+    }
+
+    private static async Task<(bool Finished, bool? Verdict, Session? Observed)> SendOnWorkerAsync(
+        string? selectedSourceId, string name, bool? expectedPlaying,
+        Func<Session, Task<bool>> send, Func<bool> canDispatch)
+    {
         // The catalog wrapper can continue reporting Paused after the player resumed.
         Session[] matches;
+        GlobalSystemMediaTransportControlsSessionManager manager;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            var manager = await MediaSessionGuard.WaitForReadAsync(
+            manager = await MediaSessionGuard.WaitForReadAsync(
                 GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), timeout.Token);
             matches = manager.GetSessions().Where(session => MediaSessionGuard.SourceId(session) is { } id && IsSource(id) &&
                 (selectedSourceId is null || string.Equals(id, selectedSourceId,
@@ -60,10 +77,10 @@ internal static class NetEaseTransport
         {
             // Discovery failed before any command. Preserve the existing-window fallback.
             AppLogService.Current?.Warn("Transport", $"NetEase session unavailable before dispatch ({ex.GetType().Name})");
-            return null;
+            return (true, null, null);
         }
         if (matches is not [var match])
-            return null;
+            return (true, null, null);
 
         bool dispatched = false;
         try
@@ -76,14 +93,14 @@ internal static class NetEaseTransport
                 return CanToggleSystemPlayback(target, playback?.PlaybackStatus,
                     (target ? controls?.IsPlayEnabled : controls?.IsPauseEnabled) == true,
                     controls?.IsPlayPauseToggleEnabled == true);
-            }, () => current.TryTogglePlayPauseAsync().AsTask(), canDispatch), canDispatch);
-            if (result.Confirmed && result.Observed is { } observed && canDispatch()) await publish(observed);
-            return ResolveSystemCommandResult(name, result.Accepted, result.Confirmed);
+            }, () => current.TryTogglePlayPauseAsync().AsTask(), canDispatch), canDispatch, manager);
+            return (true, ResolveSystemCommandResult(name, result.Accepted, result.Confirmed),
+                result.Confirmed ? result.Observed : null);
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or TimeoutException)
         {
             // A timed-out skip may already have reached the player. Never issue it twice.
-            return ResolveSystemCommandResult(name, dispatched, false);
+            return (true, ResolveSystemCommandResult(name, dispatched, false), null);
         }
     }
 
@@ -102,22 +119,27 @@ internal static class NetEaseTransport
     }
 
     // A manually pinned standalone provider can gain a native session without becoming the catalog selection.
-    internal static async Task<MediaSnapshot?> ReadSnapshotAsync(Session session)
+    internal static Task<MediaSnapshot?> ReadSnapshotAsync(Session session) =>
+        SnapshotReads.RunAsync(ExecutableName, token => Task.Run(() => ReadSnapshotCoreAsync(session, token), token),
+            TimeSpan.FromSeconds(3));
+
+    private static async Task<MediaSnapshot?> ReadSnapshotCoreAsync(Session session, CancellationToken token)
     {
-        var media = await MediaSessionGuard.ReadNativePropertiesAsync(session);
+        var media = await MediaSessionGuard.ReadNativePropertiesAsync(session).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
         var playback = session.GetPlaybackInfo();
         if (media is null || playback is null) return null;
         var time = session.GetTimelineProperties();
-        var duration = Math.Max(0, (time?.EndTime - time?.StartTime)?.TotalSeconds ?? 0);
+        var duration = time is null ? 0 : MediaSessionGuard.Duration(time.StartTime, time.EndTime);
         if (NetEaseMediaProvider.NeedsTrackRecovery(session.SourceAppUserModelId,
                 media.Title, media.Artist, media.AlbumTitle, duration)) return null;
-        var position = Math.Max(0, (time?.Position - time?.StartTime)?.TotalSeconds ?? 0);
+        var position = time is null ? 0 : MediaSessionGuard.Position(time.Position, time.StartTime, duration);
         var controls = playback.Controls;
         return MediaSnapshot.Disconnected with
         {
             IsConnected = true, SourceId = session.SourceAppUserModelId, Title = media.Title ?? "", Artist = media.Artist ?? "",
             IsPlaying = playback.PlaybackStatus == Status.Playing, Duration = duration, Position = position,
-            TimelineUpdatedAt = time?.LastUpdatedTime ?? default, PlaybackRate = playback.PlaybackRate is > 0 ? playback.PlaybackRate.Value : 1,
+            TimelineUpdatedAt = time?.LastUpdatedTime ?? default, PlaybackRate = MediaSessionGuard.Rate(playback.PlaybackRate),
             CanPlayPause = controls?.IsPlayPauseToggleEnabled == true || controls?.IsPlayEnabled == true || controls?.IsPauseEnabled == true,
             CanSkipPrevious = controls?.IsPreviousEnabled == true, CanSkipNext = controls?.IsNextEnabled == true,
             CanSeek = duration > 0 && controls?.IsPlaybackPositionEnabled == true
@@ -160,7 +182,7 @@ internal static class NetEaseTransport
 
     internal static bool CanSend(int playerId) => FindRunningClient(playerId) is not null;
 
-    internal static bool CanControlBackground(int playerId) => FindHostWindow(playerId) != 0;
+    internal static bool CanControlBackground(int playerId) => PlayerWindowAccess.CanControl(playerId) && FindHostWindow(playerId) != 0;
 
     internal static Task<bool?> TrySeekAsync(double positionSeconds, int playerId, Func<bool> canDispatch,
         bool allowPlayerWindow = false) =>
@@ -193,7 +215,7 @@ internal static class NetEaseTransport
         var cleanupRegistered = false;
         try
         {
-            if (!canDispatch()) return null;
+            if (!canDispatch() || !PlayerWindowAccess.CanControl(playerId)) return null;
             var workerTask = Task.Run(() => InvokeBackgroundTransportButton(command, playerId, canDispatch, token), token);
             var waitTask = workerTask.WaitAsync(token);
 
@@ -691,7 +713,9 @@ internal static class NetEaseTransport
 
             using var player = Process.GetProcessById(playerId);
             using var current = Process.GetCurrentProcess();
-            if (player.SessionId != current.SessionId || PlayerWindowAccess.Executable(player.Id) is not { } path ||
+            long created = PlayerWindowAccess.CreationTime(player.Id);
+            if (created == 0 || player.SessionId != current.SessionId || !PlayerWindowAccess.CanControl(player.Id) ||
+                PlayerWindowAccess.Executable(player.Id) is not { } path ||
                 !string.Equals(Path.GetFileName(path), ExecutableName, StringComparison.OrdinalIgnoreCase) ||
                 HasLocalGraphicsLoader(path))
                 return null;
@@ -706,7 +730,7 @@ internal static class NetEaseTransport
             return version.FileMajorPart == 3 &&
                    string.Equals(version.OriginalFilename, ExecutableName, StringComparison.OrdinalIgnoreCase) &&
                    string.Equals(version.CompanyName, "NetEase", StringComparison.OrdinalIgnoreCase) &&
-                   !player.HasExited ? path : null;
+                   PlayerWindowAccess.CreationTime(player.Id) == created ? path : null;
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException or
                                    UnauthorizedAccessException or ArgumentException or SecurityException or NotSupportedException)

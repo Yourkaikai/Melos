@@ -66,6 +66,7 @@ public partial class DynamicIslandWindow
         _sizeAnimationStart = current;
         _sizeAnimationTarget = target;
         _sizeAnimationProgress = 0;
+        _lastSizeTick = System.Diagnostics.Stopwatch.GetTimestamp();
         _sizeAnimationTimer.Start();
     }
 
@@ -96,6 +97,8 @@ public partial class DynamicIslandWindow
             : Math.Max(1, area.Height - 40);
     }
 
+    private long _lastSizeTick;
+
     private void AdvanceSizeAnimation()
     {
         if (_isClosing || _isDragging)
@@ -104,12 +107,14 @@ public partial class DynamicIslandWindow
             return;
         }
 
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
         var frame = MediaBarSizeAnimationCalculator.Advance(
             _sizeAnimationStart,
             _sizeAnimationTarget,
             _sizeAnimationProgress,
-            elapsedMilliseconds: 16,
+            elapsedMilliseconds: System.Diagnostics.Stopwatch.GetElapsedTime(_lastSizeTick, now).TotalMilliseconds,
             durationMilliseconds: MotionPolicy.ResolveCurrent().PositionDuration.TotalMilliseconds);
+        _lastSizeTick = now;
         _sizeAnimationProgress = frame.Progress;
         ApplyAnimatedSize(frame.Value, _appliedOrientation ?? LayoutOrientation.Horizontal);
         if (frame.IsCompleted)
@@ -211,22 +216,22 @@ public partial class DynamicIslandWindow
         var motion = MotionPolicy.ResolveCurrent();
         var easing = _isExpanded ? new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut }
             : new PowerEase { Power = 3, EasingMode = EasingMode.EaseInOut };
-        var leftAnimation = new DoubleAnimation
+        var leftAnimation = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
         {
             From = currentLeft,
             To = target.X,
             Duration = motion.PositionDuration,
             EasingFunction = easing,
             FillBehavior = FillBehavior.Stop
-        };
-        var topAnimation = new DoubleAnimation
+        });
+        var topAnimation = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation
         {
             From = currentTop,
             To = target.Y,
             Duration = motion.PositionDuration,
             EasingFunction = easing,
             FillBehavior = FillBehavior.Stop
-        };
+        });
         leftAnimation.Completed += (_, _) =>
         {
             if (_positionAnimationTarget is not { } completedTarget || !IsClose(completedTarget, target))

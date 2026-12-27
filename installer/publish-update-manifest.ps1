@@ -193,7 +193,8 @@ if ($LocalInstaller) {
     $ExpectedInstallerSize = $localFile.Length
 }
 if ($ExpectedInstallerSha256 -or $ExpectedInstallerSize) {
-    if ($ExpectedInstallerSha256 -ne $assetSha256 -or $ExpectedInstallerSize -ne [long]$asset.size) {
+    if (($ExpectedInstallerSha256 -and $ExpectedInstallerSha256 -ne $assetSha256) -or
+        ($ExpectedInstallerSize -and $ExpectedInstallerSize -ne [long]$asset.size)) {
         throw "GitHub's installer size or SHA-256 differs from the local release package for $Tag."
     }
 }
@@ -246,7 +247,9 @@ try {
     $json = ((ConvertTo-Json -InputObject $stage -Depth 10 -WarningAction Stop) + "`n").Replace("`r", '')
     [IO.File]::WriteAllText($manifestFile, $json)
     if ($OutputFile) {
-        Copy-Item -LiteralPath $manifestFile -Destination $OutputFile
+        $OutputFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($OutputFile))
+    Copy-Item -LiteralPath $manifestFile -Destination $OutputFile
     }
     Write-Host "Verified $assetName ($downloadedSize bytes, SHA-256 $assetSha256)."
     if ($Publish -and (Publish-Manifest $manifestFile $numericVersion $package)) {

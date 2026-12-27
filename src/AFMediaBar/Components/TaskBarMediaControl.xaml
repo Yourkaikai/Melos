@@ -1050,7 +1050,7 @@
                                              Style="{StaticResource TaskbarRestProgressBarStyle}"
                                              Visibility="Collapsed" />
                             </StackPanel>
-                            <Button x:Name="TaskbarFullPanelHandle"
+                            <Button x:Name="TaskbarFullPanelHandle" AutomationProperties.Name="{DynamicResource Loc.Common.OpenFullPanel}"
                                     Width="44"
                                     Height="8"
                                     Padding="0"
@@ -1071,7 +1071,7 @@
 
             <!-- 关闭悬停层但保留完整层时，在文字区顶部提供同款拉杆入口。 -->
             <!-- When Hover is disabled but Full remains enabled, expose the same pull handle over the text region. -->
-            <Button x:Name="TaskbarDirectFullPanelHandle"
+            <Button x:Name="TaskbarDirectFullPanelHandle" AutomationProperties.Name="{DynamicResource Loc.Common.OpenFullPanel}"
                     Panel.ZIndex="7"
                     Width="0"
                     Height="8"

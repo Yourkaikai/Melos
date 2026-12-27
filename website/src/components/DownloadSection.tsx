@@ -349,6 +349,7 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
   const copy = DOWNLOAD_COPY[locale];
   const mode = useDownloadMode();
   const embedded = mode === 'embedded';
+  const bridgeLabel = embedded ? (zh ? '内置浏览器' : 'In-app browser') : copy.mobileBridgeEyebrow;
   const copyOnly = embedded || mode === 'bridge';
   const controller = usePackageDownload();
   const [copyResult, setCopyResult] = useState<{ hash: string; success: boolean }>();
@@ -432,9 +433,9 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
           </div>
 
           {copyOnly && (
-            <aside className="dl-mobile-bridge" aria-label={copy.mobileBridgeEyebrow}>
+            <aside className="dl-mobile-bridge" aria-label={bridgeLabel}>
               <div className="dl-mobile-bridge__copy">
-                <p className="dl-mobile-bridge__eyebrow">{copy.mobileBridgeEyebrow}</p>
+                <p className="dl-mobile-bridge__eyebrow">{bridgeLabel}</p>
                 <h3>{embedded ? (zh ? '请在浏览器中打开' : 'Open in a browser') : copy.mobileBridgeTitle}</h3>
                 <p>{embedded ? (zh ? '复制下载页链接，在浏览器中粘贴并打开，再选择安装包。' : 'Copy the page link and open it in your browser to download Melos.') : copy.mobileBridgeDesc}</p>
               </div>
@@ -464,7 +465,7 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
                     target="_blank"
                     rel="noreferrer"
                   >
-                    <span>{copy.mobileBridgeMirrorBtn}</span>
+                    <span>{embedded ? (zh ? '夸克网盘下载' : 'Download from Quark Drive') : copy.mobileBridgeMirrorBtn}</span>
                     <DownloadArrow external />
                   </a>
                 )}

@@ -54,8 +54,8 @@ internal sealed class PlayerSketch : FrameworkElement
         double scale = IsCard
             ? Math.Min(ActualWidth / 80, ActualHeight / 48)
             : Math.Min(ActualWidth / 46, ActualHeight / 22);
-        dc.PushTransform(new TranslateTransform(ActualWidth / 2, ActualHeight / 2));
-        dc.PushTransform(new ScaleTransform(scale, scale));
+        dc.PushTransform(FrozenDrawing.Value(new TranslateTransform(ActualWidth / 2, ActualHeight / 2)));
+        dc.PushTransform(FrozenDrawing.Value(new ScaleTransform(scale, scale)));
 
         void Fill(double x, double y, double w, double h, double radius, double alpha)
         {
@@ -80,12 +80,12 @@ internal sealed class PlayerSketch : FrameworkElement
 
         void Transport(double x, double y)
         {
-            dc.PushTransform(new TranslateTransform(x, y));
+            dc.PushTransform(FrozenDrawing.Value(new TranslateTransform(x, y)));
             dc.DrawGeometry(ink, null, Play);
-            dc.PushTransform(new TranslateTransform(-13, 0));
+            dc.PushTransform(FrozenDrawing.Value(new TranslateTransform(-13, 0)));
             dc.DrawGeometry(ink, null, Back);
             dc.Pop();
-            dc.PushTransform(new TranslateTransform(13, 0));
+            dc.PushTransform(FrozenDrawing.Value(new TranslateTransform(13, 0)));
             dc.DrawGeometry(ink, null, Next);
             dc.Pop();
             dc.Pop();
@@ -103,10 +103,10 @@ internal sealed class PlayerSketch : FrameworkElement
                 Fill(0, 9, 10, 1.6, 0.8, 1);
                 break;
             case PlayerSketchKind.Panorama:
-                dc.PushClip(new RectangleGeometry(new Rect(-36, -16, 72, 32), 5, 5));
+                dc.PushClip(FrozenDrawing.Value(new RectangleGeometry(new Rect(-36, -16, 72, 32), 5, 5)));
                 Fill(-36, -16, 72, 32, 0, 0.1);
-                dc.PushTransform(new TranslateTransform(-36, -14));
-                dc.PushTransform(new ScaleTransform(1.15, 1));
+                dc.PushTransform(FrozenDrawing.Value(new TranslateTransform(-36, -14)));
+                dc.PushTransform(FrozenDrawing.Value(new ScaleTransform(1.15, 1)));
                 dc.PushOpacity(0.19);
                 dc.DrawGeometry(ink, null, Ridge);
                 dc.Pop();
@@ -141,7 +141,7 @@ internal sealed class PlayerSketch : FrameworkElement
                 dc.Pop();
                 if (Kind == PlayerSketchKind.AlbumColor)
                 {
-                    dc.PushClip(new RectangleGeometry(pill, 8, 8));
+                    dc.PushClip(FrozenDrawing.Value(new RectangleGeometry(pill, 8, 8)));
                     for (int i = 0; i < 3; i++)
                     {
                         dc.PushOpacity(0.26);

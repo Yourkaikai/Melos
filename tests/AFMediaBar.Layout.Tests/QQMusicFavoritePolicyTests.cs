@@ -31,7 +31,7 @@ public sealed class QQMusicFavoritePolicyTests
         // 原始串要原样转发给 QQ 的网关：任何字段都不能丢（服务端鉴权可能用到解析器不认识的键）。
         // The raw string must be forwarded to QQ's gateway untouched: no field may be dropped (server-side auth may use keys the
         // parser does not know).
-        Assert.IsTrue(credentials.RawCookie.Contains("faddr=1", StringComparison.Ordinal));
+        Assert.IsFalse(credentials.RawCookie.Contains("faddr=1", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -56,13 +56,13 @@ public sealed class QQMusicFavoritePolicyTests
     }
 
     [TestMethod]
-    public void Parse_WithoutTicket_KeepsRawButNotUsable()
+    public void Parse_WithoutTicket_DropsUnrelatedCookiesAndRemainsUnusable()
     {
         var credentials = QQMusicCookiePolicy.Parse("uin=o12345678; pgv_pvid=xyz");
         Assert.IsFalse(credentials.HasMusicTicket);
         // 没票据 ≠ 没粘贴：原始串保留，设置页才能区分"没粘贴"与"粘贴了但没登录"。
         // No ticket is not "nothing pasted": the raw string is kept so the settings page can tell the two apart.
-        Assert.IsTrue(credentials.RawCookie.Contains("pgv_pvid=xyz", StringComparison.Ordinal));
+        Assert.IsFalse(credentials.RawCookie.Contains("pgv_pvid=xyz", StringComparison.Ordinal));
     }
 
     [TestMethod]

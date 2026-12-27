@@ -108,6 +108,8 @@ namespace AFMediaBar.Components
 
             WireTransportPressFeedback();
             WireTransportClickFallback();
+            PreviewMouseLeftButtonDown += (_, e) => _pressedSurface = SurfaceOf(e.OriginalSource as DependencyObject);
+            MouseLeave += (_, _) => _pressedSurface = null;
 
 
 
@@ -204,10 +206,15 @@ namespace AFMediaBar.Components
             InitializeCapsuleVisualThemes();
             InitializeCapsuleVolumeWater();
             InitializeCapsuleUpdateOverlay();
+            SongImageBorder.IsVisibleChanged += (_, _) => UpdateArtworkSpin();
+            AmbientGlow.IsVisibleChanged += (_, _) => UpdateAmbientGlowFlow();
+            _feedbackDismiss.Tick += (_, _) => EndSeekFeedback();
             MainBorder.SizeChanged += (_, e) => CapsuleRimGlow.UpdateShellGeometry(e.NewSize);
             Loaded += (_, _) =>
             {
                 SystemParameters.StaticPropertyChanged += OnMotionPreferenceChanged;
+            Translations.LanguageChanged += RefreshTranslatedTooltips;
+            RefreshTranslatedTooltips(null, EventArgs.Empty);
                 SettingsManager.InteractionSettingsChanged += OnWheelHintSettingsChanged;
                 OnWheelHintSettingsChanged(this, EventArgs.Empty);
                 ResumeBackgroundTimers();
@@ -240,6 +247,7 @@ namespace AFMediaBar.Components
                 EndLift(false);
                 EndSpotifyCoverWait();
                 SystemParameters.StaticPropertyChanged -= OnMotionPreferenceChanged;
+            Translations.LanguageChanged -= RefreshTranslatedTooltips;
                 SettingsManager.InteractionSettingsChanged -= OnWheelHintSettingsChanged;
                 ApplyResizeExpression(0);
                 _progressTimer.Stop();
@@ -260,6 +268,7 @@ namespace AFMediaBar.Components
                 StopAmbientGlowFlowForUnload();
                 StopArtworkAuroraPulseForUnload();
                 DismissVolumeWater(immediate: true);
+                EndSeekFeedback();
                 DismissUpdateOverlayForUnload();
                 CapsuleRimGlow.StopColorTransition();
                 CapsuleRimGlow.StopSecondaryColorTransition();
@@ -302,7 +311,7 @@ namespace AFMediaBar.Components
         /// <summary>参与跑马灯的文本元素；没有任何一个在推进时计时器必须停止。/ Text elements taking part in the marquee; the timer must be stopped while none of them is advancing.</summary>
         private readonly List<MarqueeTextState> _marqueeTexts = [];
         private readonly DispatcherTimer _marqueeTimer;
-        private const double PreferredConnectedCapsuleLengthDip = 328;
+        internal const double PreferredConnectedCapsuleLengthDip = 328;
         private double _minimumPrimaryLength = 120;
         private readonly DispatcherTimer _progressTimer;
         private readonly DispatcherTimer _hoverOpenTimer;
@@ -373,7 +382,7 @@ namespace AFMediaBar.Components
         private (bool IsDark, bool HighContrast)? _appliedWidgetChipState;
         private bool _isDarkAppearance = true;
         private IReadOnlyList<QuickLaunchEntry> _quickLaunchEntries = Array.Empty<QuickLaunchEntry>();
-        private DateTime _suppressSurfaceClickUntilUtc;
+        private long _suppressSurfaceClickUntil;
 
         private const double TaskbarCoveredBlurRadius = 4;
         private const double TaskbarCoveredOpacity = 0.32;
@@ -475,6 +484,10 @@ namespace AFMediaBar.Components
         /// <summary>当前横向任务栏悬停层和固定组件所需的最小长度。 / Current minimum length required by the horizontal taskbar hover layer and fixed components.</summary>
         public double MinimumPrimaryLength => _minimumPrimaryLength;
 
+        private double _measuredArtworkFootprint;
+        internal double CornerMinimumPrimaryLength(double availableHeightDip) =>
+            TaskbarRestMetrics.CornerMinimum(_minimumPrimaryLength, _measuredArtworkFootprint, availableHeightDip);
+
         /// <summary>
         /// 返回当前可见文字表面的物理屏幕像素矩形，供宿主采样实际背景。
         /// Returns the physical screen-pixel rectangle of the visible text surface for host background sampling.
@@ -554,7 +567,12 @@ namespace AFMediaBar.Components
             _artworkWheelTooltip.Placement = placement;
             _quickLaunchTooltip.Placement = placement;
             if (_currentMode == WindowMode.Taskbar && !_isVertical)
-                TaskbarDirectFullPanelHandle.VerticalAlignment = edge == TaskbarEdge.Top ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+            {
+                TaskbarFullPanelHandle.VerticalAlignment = TaskbarDirectFullPanelHandle.VerticalAlignment =
+                    edge == TaskbarEdge.Top ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+                TaskbarFullPanelHandle.Margin = edge == TaskbarEdge.Top ? new Thickness(0, 0, 0, -5) : new Thickness(0, -5, 0, 0);
+                System.Windows.Controls.Panel.SetZIndex(TaskbarDirectFullPanelHandle, edge == TaskbarEdge.Top ? 9 : 7);
+            }
         }
 
         private bool _compactVerticalCover;
@@ -996,6 +1014,27 @@ namespace AFMediaBar.Components
                 RefreshIdleArtworkTooltip();
         }
 
+        private AudioDeviceOption? _previewDevice;
+        private int? _previewVolume;
+
+        private void RefreshTranslatedTooltips(object? sender, EventArgs e)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.InvokeAsync(() => RefreshTranslatedTooltips(null, EventArgs.Empty));
+                return;
+            }
+            RefreshIdleArtworkTooltip();
+            RefreshFavoritePresentation();
+            if (_outputDeviceSurface.ToolTip != null)
+                _outputDeviceSurface.ToolTip = AudioTooltipPolicy.BuildOutputDevice(_previewDevice);
+            if (_volumeSurface.ToolTip != null)
+            {
+                if (_previewVolume is { } volume) SetVolumePreview(volume);
+                else SetVolumeUnavailable();
+            }
+        }
+
         private void RefreshIdleArtworkTooltip()
         {
             if (_isConnected)
@@ -1077,11 +1116,11 @@ namespace AFMediaBar.Components
         /// preview from a rest-layer wheel appears under the pointer.
         /// </summary>
         public void SetOutputDevicePreview(AudioDeviceOption device) =>
-            _outputDeviceSurface.ToolTip = AudioTooltipPolicy.BuildOutputDevice(device);
+            _outputDeviceSurface.ToolTip = AudioTooltipPolicy.BuildOutputDevice(_previewDevice = device);
 
         /// <summary>提示当前没有可用输出设备。 / Indicates that no output device is available.</summary>
         public void SetOutputDeviceUnavailable() =>
-            _outputDeviceSurface.ToolTip = AudioTooltipPolicy.BuildOutputDevice(null);
+            _outputDeviceSurface.ToolTip = AudioTooltipPolicy.BuildOutputDevice(_previewDevice = null);
 
         /// <summary>
         /// 刷新音量按钮提示；滚轮预览的候选值也走这里，因此提示总是先于延迟应用更新。
@@ -1096,12 +1135,13 @@ namespace AFMediaBar.Components
             var sourceName = string.IsNullOrWhiteSpace(_snapshot.SourceName)
                 ? Translations.Get("Panel.Volume.CurrentMedia")
                 : _snapshot.SourceName;
+            _previewVolume = volume;
             _volumeSurface.ToolTip = AudioTooltipPolicy.BuildMediaVolume(sourceName, volume);
         }
 
         /// <summary>提示当前媒体没有可匹配音频会话。 / Indicates that the current media has no matching audio session.</summary>
         public void SetVolumeUnavailable() =>
-            _volumeSurface.ToolTip = AudioTooltipPolicy.BuildMediaVolume(null, null);
+            _volumeSurface.ToolTip = AudioTooltipPolicy.BuildMediaVolume(null, _previewVolume = null);
 
         /// <summary>返回快速启动菜单的物理屏幕锚点。 / Returns the physical screen anchor for the quick-launch menu.</summary>
         public TrayIconBounds GetQuickLaunchAnchor() => GetScreenBounds(SongImageBorder);
@@ -1190,7 +1230,7 @@ namespace AFMediaBar.Components
         /// Briefly suppresses the trailing surface click after dragging so releasing the mouse does not trigger artwork or text clicks.
         /// </summary>
         public void SuppressNextSurfaceClick() =>
-            _suppressSurfaceClickUntilUtc = DateTime.UtcNow.AddMilliseconds(250);
+            _suppressSurfaceClickUntil = Environment.TickCount64 + 250;
 
         /// <summary>
         /// 请求宿主打开任务管理器。抬起事件会被宿主的拖动预览处理器标记为已处理，因此组件自身声明的 MouseLeftButtonUp
@@ -1983,6 +2023,9 @@ namespace AFMediaBar.Components
                 : (double.IsFinite(MainBorder.Height) && MainBorder.Height > 0 ? MainBorder.Height : MainBorder.ActualHeight);
             if (double.IsFinite(width) && width > 0 && double.IsFinite(height) && height > 0)
             {
+                double radius = ResolveCapsuleCornerRadius().TopLeft;
+                CapsuleRimGlow.HostCornerRadius = CapsuleGradFlow.HostCornerRadius =
+                    CapsuleUpdateLayer.HostCornerRadius = CapsuleVolumeWaterLayer.HostCornerRadius = radius;
                 CapsuleRimGlow.UpdateShellGeometry(new Size(width, height));
             }
         }
@@ -2131,7 +2174,7 @@ namespace AFMediaBar.Components
             double handleWidth = Math.Max(18, innerWidth - 12);
             TaskbarDirectFullPanelHandle.Width = handleWidth;
             TaskbarDirectFullPanelHandle.Height = 8;
-            TaskbarDirectFullPanelHandle.VerticalAlignment = VerticalAlignment.Top;
+            TaskbarDirectFullPanelHandle.VerticalAlignment = _taskbarEdge == TaskbarEdge.Top ? VerticalAlignment.Bottom : VerticalAlignment.Top;
             TaskbarDirectFullPanelHandle.Margin = new Thickness(Math.Max(0, (innerWidth - handleWidth) / 2.0), 0, 0, 0);
             UpdateDirectFullPanelHandle();
 
@@ -2141,6 +2184,7 @@ namespace AFMediaBar.Components
                 ? new Rect(textSideInset + border.Left, textTop + border.Top, textWidth, textHeight)
                 : Rect.Empty;
             CapsuleKineticStageLayer.SetStageGeometry(stageDiscCenter, discRadius, stageReadingRect);
+            CapsuleRimGlow.ReadingDimRect = stageReadingRect;
             UpdateTaskbarProgress(advanceLyrics: false);
         }
 
@@ -2813,6 +2857,7 @@ namespace AFMediaBar.Components
 
         private void MainBorder_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            if (!OwnsSurfaceRelease(sender, e)) return;
             if (IsUpdateOverlayActive)
             {
                 if (!ShouldSuppressSurfaceClick())
@@ -2831,6 +2876,7 @@ namespace AFMediaBar.Components
             SyncUpdateOverlaySuspension();
             if (IsAdvancePruned)
             {
+                EndSeekFeedback();
                 EndLift(false);
                 if (_isTaskbarHoverVisible || HoverRevealHost.Visibility == Visibility.Visible || _isProgressScrubbing)
                     SettleTaskbarPointerVisuals();
@@ -2982,7 +3028,15 @@ namespace AFMediaBar.Components
                 StopArtworkSwap();
             else if (!motion.UseDecorativeEffects || _currentMode != WindowMode.Taskbar)
                 ClearArtworkReflection();
-            ApplyCapsuleTypography();
+            // A font-only change (including Reset appearance) has no experience
+            // notification. Refit the same way on docked, floating and game bars.
+            if (ApplyCapsuleTypography() && _layoutEngine?.CurrentLayout is not null)
+            {
+                ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
+                RaiseDesiredSizeChanged();
+                if (_currentMode == WindowMode.Taskbar && !_isVertical)
+                    ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
+            }
             var appTheme = ApplicationThemeManager.GetAppTheme();
             bool isDark = appTheme == ApplicationTheme.Dark;
             if (appTheme == ApplicationTheme.Unknown || (_currentMode == WindowMode.Taskbar && _adaptiveForegroundDecision is null))
@@ -3011,7 +3065,6 @@ namespace AFMediaBar.Components
                 if (_currentMode != WindowMode.Taskbar || !_isConnected)
                     DismissVolumeWater(immediate: true);
             }
-            SyncVolumeWaterPalette();
             var appearance = SettingsManager.Current.Appearance.Normalize();
             var taskbarExperience = SurfaceExperience.Normalize();
             bool isSolidCapsule = _currentMode == WindowMode.Taskbar &&
@@ -3027,7 +3080,7 @@ namespace AFMediaBar.Components
                     taskbarExperience.CapsuleSolidColor,
                     taskbarExperience.CapsuleSolidOpacityPercent,
                     BelievedPlaying,
-                    isHovered: false)
+                    isHovered: false, contrastBackdrop: SolidCapsuleBackdrop)
                 : null;
             var presentation = PlayerForegroundPolicy.ResolveForHost(
                 _currentMode, isDark, _taskbarBackdropIsDark,
@@ -3104,6 +3157,7 @@ namespace AFMediaBar.Components
             TaskbarOutputDeviceGlyph.Foreground = foreground;
             TaskbarVolumeGlyph.Foreground = foreground;
             _isDarkAppearance = presentation.UsesLightText;
+            SyncVolumeWaterPalette();
             CapsuleRimGlow.IsDarkTheme = solidStyle is { } activeSolid
                 ? !activeSolid.IsLightSurface
                 : taskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null
@@ -3906,7 +3960,7 @@ namespace AFMediaBar.Components
         internal Color GetEffectiveAccentColor()
         {
             var visualPreferences = SettingsManager.Current.FullPanelPresentation;
-            if (visualPreferences.VisualTheme != PlayerVisualTheme.Default && !visualPreferences.GetMaterial().FollowArtwork)
+            if (visualPreferences.HasShaderMaterial && !visualPreferences.GetMaterial().FollowArtwork)
                 return GradFlowMaterialSettings.ParseColor(visualPreferences.GetMaterial().Color1);
             // The capsule and expanded panel sample the same current artwork. The legacy global
             // cache may belong to another cover or choose a different hue on multicolour sleeves.
@@ -3938,7 +3992,7 @@ namespace AFMediaBar.Components
         /// Syncs the current effective accent colour into the ambient glow and artwork aurora gradient stops.
         /// </summary>
         private Color GetEffectiveLightColor() =>
-            (SettingsManager.Current.FullPanelPresentation.VisualTheme != PlayerVisualTheme.Default &&
+            (SettingsManager.Current.FullPanelPresentation.HasShaderMaterial &&
                 !SettingsManager.Current.FullPanelPresentation.GetMaterial().FollowArtwork ||
                 BitmapHelper.UseAlbumArtAsAccentColor && _snapshot.Artwork is not null)
                 ? PanelArtworkPalettePolicy.ResolveAmbient(GetEffectiveAccentColor(), _isDarkAppearance).Primary
@@ -3968,7 +4022,7 @@ namespace AFMediaBar.Components
             else
             {
                 var preferences = SettingsManager.Current.FullPanelPresentation;
-                bool manual = preferences.VisualTheme != PlayerVisualTheme.Default && !preferences.GetMaterial().FollowArtwork;
+                bool manual = preferences.HasShaderMaterial && !preferences.GetMaterial().FollowArtwork;
                 var art = !manual && BitmapHelper.UseAlbumArtAsAccentColor ? _displayArtworkProgressColors : null;
                 bool chromatic = art?.IsChromatic ?? !OpticalColorCurve.IsNeutralChroma(OklchColor.FromColor(c).C);
                 light = GetEffectiveLightColor();
@@ -4017,7 +4071,7 @@ namespace AFMediaBar.Components
             bool albumCapsuleBg = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor &&
                 _snapshot.Artwork is not null;
             bool useArtwork = albumCapsuleBg || (BitmapHelper.UseAlbumArtAsAccentColor &&
-                (preferences.VisualTheme == PlayerVisualTheme.Default || preferences.GetMaterial().FollowArtwork));
+                (!preferences.HasShaderMaterial || preferences.GetMaterial().FollowArtwork));
             var palette = useArtwork && _displayArtworkProgressColors is { } artwork
                 ? CapsuleGlowPolicy.ResolveProgressRailPalette(artwork.Primary, artwork.Secondary, _isDarkAppearance, artwork.IsChromatic, focus)
                 : CapsuleGlowPolicy.ResolveProgressRailPalette(accent, null, _isDarkAppearance,
@@ -4243,6 +4297,8 @@ namespace AFMediaBar.Components
                     visibleComponents.Contains(TaskbarRestComponent.MediaText))
                     contentWidth = Math.Max(contentWidth, PreferredConnectedCapsuleLengthDip);
                 _minimumPrimaryLength = ContentWidth(0);
+                _measuredArtworkFootprint = artworkVisible
+                    ? GetTaskbarLeadingInset(true) + metrics.WidthOf(TaskbarRestComponent.Artwork) : 0;
                 // Keep the full line request. Only the host knows the live safe slot and can
                 // restore the requested width when taskbar icons move out of the way.
                 request = request with
@@ -4262,6 +4318,7 @@ namespace AFMediaBar.Components
 
         private void SongImageBorder_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            if (!OwnsSurfaceRelease(sender, e)) return;
             if (e.ChangedButton != MouseButton.Left || ShouldSuppressSurfaceClick())
                 return;
 
@@ -4474,21 +4531,29 @@ namespace AFMediaBar.Components
                 return;
             }
 
-            if (_currentMode == WindowMode.Taskbar)
-            {
-                if (TryDispatchTaskbarSurfaceWheel(e.Delta, IsShiftKeyDown()))
-                    e.Handled = true;
-            }
-            else if (e.Delta > 0 && _canSkipPrevious)
-            {
-                SkipPreviousRequested?.Invoke(this, EventArgs.Empty);
+            if (TryDispatchTaskbarSurfaceWheel(e.Delta, IsShiftKeyDown(), corner: _currentMode == WindowMode.DynamicIsland))
                 e.Handled = true;
-            }
-            else if (e.Delta < 0 && _canSkipNext)
+        }
+
+        private DependencyObject? _pressedSurface;
+
+        private DependencyObject? SurfaceOf(DependencyObject? source)
+        {
+            while (source is not null && source != this)
             {
-                SkipNextRequested?.Invoke(this, EventArgs.Empty);
-                e.Handled = true;
+                if (source is ButtonBase || source == MainBorder || source == SongImageBorder || source == SongInfoSurface ||
+                    source == SongTitleContainer || source == SongLyricsContainer || source == SongLyricsSecondaryContainer ||
+                    source == TaskbarOutputDeviceSurface || source == TaskbarVolumeSurface) return source;
+                source = AFMediaBar.Classes.Utils.WindowHelper.GetInputParent(source);
             }
+            return null;
+        }
+
+        private bool OwnsSurfaceRelease(object sender, MouseButtonEventArgs e)
+        {
+            var pressed = _pressedSurface;
+            _pressedSurface = null;
+            return ReferenceEquals(pressed, sender) && ReferenceEquals(sender, SurfaceOf(e.OriginalSource as DependencyObject));
         }
 
         private ButtonBase? _uncapturedTransport;
@@ -4498,7 +4563,9 @@ namespace AFMediaBar.Components
         private void WireTransportClickFallback()
         {
             foreach (var button in new[] { TaskbarRestPreviousButton, TaskbarRestPlayPauseButton,
-                         TaskbarRestNextButton, TaskbarPreviousButton, TaskbarPlayPauseButton, TaskbarNextButton })
+                         TaskbarRestNextButton, TaskbarPreviousButton, TaskbarPlayPauseButton, TaskbarNextButton,
+                         TaskbarFavoriteButton, TaskbarDeviceButton, TaskbarVolumeButton, TaskbarFullPanelHandle,
+                         TaskbarDirectFullPanelHandle })
             {
                 void Cancel()
                 {
@@ -4582,6 +4649,7 @@ namespace AFMediaBar.Components
         /// </summary>
         private void TaskbarOutputDeviceSurface_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            if (!OwnsSurfaceRelease(sender, e)) return;
             if (e.ChangedButton != MouseButton.Left || ShouldSuppressSurfaceClick())
             {
                 return;
@@ -4595,6 +4663,7 @@ namespace AFMediaBar.Components
         /// <summary>静置层音量钮被点击：与悬停层的同名按钮走同一条请求，锚点换成这个小组件自己。/ The rest-layer volume button was clicked; it raises the same request as the hover layer's button of the same name, with this widget as the anchor.</summary>
         private void TaskbarVolumeSurface_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            if (!OwnsSurfaceRelease(sender, e)) return;
             if (e.ChangedButton != MouseButton.Left || ShouldSuppressSurfaceClick())
             {
                 return;
@@ -4699,6 +4768,7 @@ namespace AFMediaBar.Components
         {
             UpdateProgressTimerState();
             ApplySpectrumPerformanceTier();
+            SyncUpdateOverlaySuspension();
             SyncCapsuleContinuousRenderSubscription();
             ReapplyLyricMarquee();
             UpdateArtworkSpin();
@@ -4963,6 +5033,7 @@ namespace AFMediaBar.Components
             if (!string.Equals(_progressSeekTooltip.Content as string, tipText, StringComparison.Ordinal))
                 _progressSeekTooltip.Content = tipText;
 
+            _feedbackDismiss.Stop();
             _progressSeekTooltip.PlacementTarget = TaskbarRestProgressHitRail;
             _progressSeekTooltip.HorizontalOffset = Math.Clamp(clampedX - 36.0, -8.0, Math.Max(0.0, railWidth - 56.0));
             _progressSeekTooltip.VerticalOffset = _taskbarEdge == TaskbarEdge.Top ? 12.0 : -28.0;
@@ -5154,25 +5225,32 @@ namespace AFMediaBar.Components
             return request;
         }
 
+        private readonly DispatcherTimer _feedbackDismiss = new() { Interval = TimeSpan.FromSeconds(2) };
+
+        private void EndSeekFeedback()
+        {
+            _feedbackDismiss.Stop();
+            _progressSeekTooltip.IsOpen = false;
+        }
+
         private void ShowSeekFeedback(string key)
         {
             if (IsAdvancePruned || !IsVisible || IsUpdateOverlayActive || IsVolumeWaterActive || _isFullscreenGameFocused) return;
-            var message = Translations.Get(key);
-            _progressSeekTooltip.Content = message;
+            _feedbackDismiss.Stop();
+            _progressSeekTooltip.Content = Translations.Get(key);
             if (_isProgressRailHovered && _progressSeekTooltip.IsOpen) return;
             _progressSeekTooltip.PlacementTarget = TaskbarRestProgressHitRail;
+            _progressSeekTooltip.VerticalOffset = _taskbarEdge == TaskbarEdge.Top ||
+                TaskbarRestProgressHitRail.PointToScreen(new Point()).Y < SystemParameters.VirtualScreenTop + 40 ? 12 : -28;
             _progressSeekTooltip.IsOpen = true;
-            var dismiss = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-            dismiss.Tick += (_, _) =>
-            {
-                dismiss.Stop();
-                if (ReferenceEquals(_progressSeekTooltip.Content, message)) _progressSeekTooltip.IsOpen = false;
-            };
-            dismiss.Start();
+            _feedbackDismiss.Start();
         }
 
-        internal void CompleteProgressSeek(long request, SeekDispatchResult result)
+        internal void CompleteProgressSeek(long request, SeekDispatchResult result, MediaSnapshot? verified = null)
         {
+            if (result == SeekDispatchResult.Verified && verified is { IsConnected: true } &&
+                PanelSeekConfirmation.SameTrack(_snapshot, verified) && _capsuleSeek.AcceptVerified(request, verified))
+                UpdateSongInfo(verified);
             // A verified snapshot can still be waiting for its dispatcher callback.
             // Failed replies may retire only their own preview, never a more recent click.
             if (result is SeekDispatchResult.Failed or SeekDispatchResult.NetEaseWindowRequired or SeekDispatchResult.NetEasePromotionBlocked)
@@ -5278,7 +5356,8 @@ namespace AFMediaBar.Components
                     fillColor = rest;
             }
 
-            bool isLightSurface = ComputeRelativeLuminance(baseColor) >= 0.42;
+            bool isLightSurface = CapsuleContrastPolicy.SolidInk(fillColor, contrastBackdrop ?? baseColor,
+                PlayerForegroundMode.Automatic) != Colors.White;
             Color strokeRgb = isLightSurface ? Color.FromRgb(0x18, 0x18, 0x18) : Color.FromRgb(0xFF, 0xFF, 0xFF);
             byte topAlpha, midAlpha, endAlpha;
             if (isLightSurface)
@@ -5383,6 +5462,7 @@ namespace AFMediaBar.Components
 
         private void SongTitleContainer_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            if (!OwnsSurfaceRelease(sender, e)) return;
             if (!_isConnected || e.ChangedButton != MouseButton.Left || ShouldSuppressSurfaceClick())
                 return;
 
@@ -5403,7 +5483,7 @@ namespace AFMediaBar.Components
         private bool ShouldSuppressSurfaceClick()
         {
             var chordWheelClick = SuppressedClickSource?.Invoke() ?? false;
-            return chordWheelClick || DateTime.UtcNow < _suppressSurfaceClickUntilUtc;
+            return chordWheelClick || Environment.TickCount64 < _suppressSurfaceClickUntil;
         }
     }
 }

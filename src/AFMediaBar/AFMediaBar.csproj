@@ -23,8 +23,8 @@
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
     <Description>Music controls, synchronized lyrics and audio visualization for the Windows taskbar.</Description>
-    <Version>2.0.22</Version>
-    <ReleaseDisplayVersion>V2.0.22</ReleaseDisplayVersion>
+    <Version>2.0.23</Version>
+    <ReleaseDisplayVersion>V2.0.23</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>Yourkaikai</Authors>
@@ -63,7 +63,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Dubya.WindowsMediaController" Version="2.5.6" />
+    <ProjectReference Include="..\Melos.ChineseConversion\Melos.ChineseConversion.csproj" />
     <PackageReference Include="Lyricify.Lyrics.Helper" Version="0.2.1" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" GeneratePathProperty="true" />
     <PackageReference Include="TagLibSharp" Version="2.3.0" />
@@ -125,6 +125,10 @@
     <None Include="..\..\LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="Resources\Shaders\GradFlow-LICENSE.txt" Link="THIRD-PARTY-NOTICES-GradFlow.txt"
           CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Update="Resources\Dependency-LICENSES.txt" Link="Licenses\Dependency-LICENSES.txt"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Update="Resources\Lyricify-LICENSE.txt" Link="Licenses\Lyricify-LICENSE.txt"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="Resources\Fonts\OFL-*.txt" Link="Licenses\%(Filename)%(Extension)"
           CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="Assets\Focus\**\*" CopyToOutputDirectory="PreserveNewest"
@@ -180,6 +184,17 @@
           AfterTargets="Publish"
           Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == 'win-x64' and Exists('$(PublishDir)WebView2Loader.dll') and Exists('$(PublishDir)runtimes')">
     <RemoveDir Directories="$(PublishDir)runtimes" />
+  </Target>
+
+  <!-- Do not silently fall back to a similarly named binary in the NuGet cache. -->
+  <Target Name="VerifyMelosConversionAdapter" AfterTargets="ResolveReferences"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_MelosConverter Include="@(ReferenceCopyLocalPaths)"
+                       Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'ChineseConverter.dll'" />
+    </ItemGroup>
+    <Error Condition="'@(_MelosConverter->Count())' != '1' or '@(_MelosConverter->'%(ReferenceSourceTarget)')' != 'ProjectReference'"
+           Text="Melos must use the local Windows conversion adapter. Check the project reference." />
   </Target>
 
 </Project>

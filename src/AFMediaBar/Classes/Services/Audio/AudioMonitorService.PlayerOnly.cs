@@ -26,7 +26,10 @@ public sealed partial class AudioMonitorService
 
     internal static bool CanFollowPlayer(string? source) =>
         !string.IsNullOrWhiteSpace(source) && MediaSourceKindPolicy.IsSupportedMusicSource(source) &&
-        !MediaSourceKindPolicy.IsBrowser(source);
+        !MediaSourceKindPolicy.IsBrowser(source) &&
+        !source.Contains("_crx_", StringComparison.OrdinalIgnoreCase) &&
+        !source.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("://", StringComparison.Ordinal);
 
     // Called on the Focus dispatcher. Reset invalidates both published frames
     // and in-flight samples before a new player can use the same pump slot.

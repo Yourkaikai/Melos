@@ -29,7 +29,7 @@ internal sealed class QQMusicTrackPreview
 
     public Track? Begin(string key, MediaSnapshot smtc, DateTimeOffset now, Func<Track?>? read)
     {
-        var continuing = Active && key == _sessionKey && now - _started < Window;
+        var continuing = Active && key == _sessionKey && now >= _started && now - _started < Window;
         // On a rapid reverse the daemon caption can still trail the main window.
         // The previously verified HWND continues to check its owning PID on every read.
         read ??= continuing ? _read : null;
@@ -51,7 +51,7 @@ internal sealed class QQMusicTrackPreview
     public bool Poll(string? key, bool unique, DateTimeOffset now)
     {
         if (!Active) return false;
-        if (key != _sessionKey || !unique || now - _started >= Window)
+        if (key != _sessionKey || !unique || now < _started || now - _started >= Window)
         {
             Clear();
             return true;

@@ -103,7 +103,13 @@ public partial class DesktopMusicCardWindow
     {
         var spec = DesktopCardLayoutPolicy.Resolve(style, scale, lyricsVisible, hideArtwork);
         if (!_isAutoSecondarySession)
-            return spec;
+        {
+            if (!IsLoaded || IsCardPullActive) return spec;
+            var current = MonitorUtil.GetMonitor(new WindowInteropHelper(this).Handle);
+            if (current.dpiX == 0 || current.dpiY == 0) return spec;
+            return DesktopCardLayoutPolicy.FitToWorkArea(spec, current.workArea.Width * 96 / current.dpiX,
+                current.workArea.Height * 96 / current.dpiY);
+        }
         if (_autoSecondaryMonitor is { } monitor)
             return DesktopCardLayoutPolicy.FitToWorkArea(spec,
                 monitor.WorkArea.Width * 96 / (monitor.DpiX == 0 ? 96 : monitor.DpiX),
@@ -349,7 +355,7 @@ public partial class DesktopMusicCardWindow
     {
         bool drumEnabled = SettingsManager.Current.FullPanelPresentation.LyricDrumEnabled &&
                            !SystemParameters.HighContrast &&
-                           SystemParameters.ClientAreaAnimation;
+                           DesktopMotion.UseTransitions;
         var seekMask = drumEnabled && _snapshot.CanSeek && LyricsFadeHost is not null
             ? (Brush)Resources["CardSeekLyricFade"]
             : null;
@@ -410,6 +416,7 @@ public partial class DesktopMusicCardWindow
 
     private void SyncStandbyContrast(bool highContrast)
     {
+        _desktopMelody?.SetHighContrastMode(highContrast);
         StandbySleeveVisual.HighContrastMode = highContrast;
         WideStandbySleeve.HighContrastMode = highContrast;
         SquareStandbySleeve.HighContrastMode = highContrast;
@@ -442,7 +449,9 @@ public partial class DesktopMusicCardWindow
         WideArtworkPlaybackButton.IsEnabled = WidePlayButton.IsEnabled;
         WidePrevButton.IsEnabled = connected && snapshot.CanSkipPrevious;
         WideNextButton.IsEnabled = connected && snapshot.CanSkipNext;
-        WideRepeatButton.IsEnabled = connected && snapshot.CanChangeRepeat;
+        WideRepeatButton.IsEnabled = connected && CanRepeat(snapshot);
+        WideRepeatButton.Visibility = connected && !CanRepeat(snapshot) && MediaRepeatAvailability.ShouldHideWhenUnavailable(snapshot.SourceId)
+            ? Visibility.Collapsed : Visibility.Visible;
         WideProgressSlider.IsEnabled = CanSeekProgress(snapshot, hairline: false);
 
         // Minimal Lyric Bar
@@ -821,7 +830,22 @@ public partial class DesktopMusicCardWindow
     private void SyncStyleSwitcherPopoverPalette(PanelColorFieldPolicy.ColorFieldPalette field)
     {
         bool light = field.IsLightSurface;
-        void Tint(string key, Color color) => TintResourceSolid(key, _activeColorField.UsesNeutralSolidInk ? NeutralInk(color) : color);
+        void Tint(string key, Color color)
+        {
+            if (SystemParameters.HighContrast)
+            {
+                color = key switch
+                {
+                    "CardPopoverSurfaceBrush" or "CardPopoverTileBgBrush" => SystemColors.WindowColor,
+                    "CardPopoverTileActiveBgBrush" => SystemColors.HighlightColor,
+                    _ => SystemColors.WindowTextColor
+                };
+            }
+            else if (_activeColorField.UsesNeutralSolidInk)
+                color = NeutralInk(color);
+            TintResourceSolid(key, color);
+        }
+        TintResourceSolid("CardJacketLabelInk", SystemParameters.HighContrast ? SystemColors.WindowTextColor : Color.FromRgb(247,249,253));
         Tint("CardPopoverSurfaceBrush", Mix(light ? Color.FromRgb(249,248,245) : Color.FromRgb(20,21,23), field.Orb1Core, .10));
         Tint("CardPopoverBorderBrush", light ? Color.FromArgb(0x28, 0x18, 0x16, 0x14) : Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
         Tint("CardPopoverTileBgBrush", light ? Color.FromArgb(0x10, 0x18, 0x16, 0x14) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
@@ -844,7 +868,7 @@ public partial class DesktopMusicCardWindow
         {
             bool selected = _activeStyle == target;
             btn.Background = selected ? activeBg : normalBg;
-            btn.Foreground = selected ? strongInk : mutedInk;
+            btn.Foreground = selected && SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : selected ? strongInk : mutedInk;
             if (selected) SelectedStyleHint.SetResourceReference(TextBlock.TextProperty, $"Loc.DesktopCard.Style.{target}.Hint");
             btn.BorderBrush = selected ? activeBorder : Brushes.Transparent;
         }
@@ -862,8 +886,10 @@ public partial class DesktopMusicCardWindow
             dot.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         }
         PopLyricsToggleButton.Foreground = PopHideArtworkToggleButton.Foreground = strongInk;
+        PopLyricsToggleButton.IsChecked = _lyricsVisible;
         SyncSwitch(PopLyricsTrack, PopLyricsDot, _lyricsVisible);
         bool hideArtSupported = _activeStyle != DesktopCardStyle.SquareSleeve;
+        PopHideArtworkToggleButton.IsChecked = hideArtSupported && _hideArtwork;
         PopHideArtworkToggleButton.IsEnabled = hideArtSupported;
         PopHideArtworkToggleButton.Opacity = hideArtSupported ? 1.0 : .46;
         SyncSwitch(PopHideArtworkTrack, PopHideArtworkDot, hideArtSupported && _hideArtwork);
@@ -885,7 +911,13 @@ public partial class DesktopMusicCardWindow
         StyleSwitcherPopup.HorizontalOffset = _activeStyle == DesktopCardStyle.Turntable
             ? Math.Max(0, CardDeck.ActualWidth * _activeScale - 376) : -272;
         StyleSwitcherPopup.VerticalOffset = _activeStyle == DesktopCardStyle.MinimalLyricBar ? -8 : 8;
+        StyleSwitcherPopup.PopupAnimation = !SystemParameters.HighContrast && DesktopMotion.UseTransitions ?
+            PopupAnimation.Fade : PopupAnimation.None;
         StyleSwitcherPopup.IsOpen = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (StyleSwitcherPopup.IsOpen) PopStyleTurntable.Focus();
+        }, DispatcherPriority.Input);
     }
 
     private void StyleChoice_Click(object sender, RoutedEventArgs e)
@@ -896,6 +928,8 @@ public partial class DesktopMusicCardWindow
 
         CancelScaleResetAnimation();
         ApplyStyleAndScaleGeometry(chosen, _activeScale, _lyricsVisible, _hideArtwork, reposition: false);
+        RefreshAccent();
+        SyncAmbientMotionSubscription();
         if (_isAutoSecondarySession)
             PlaceForAutoSecondarySession(showWindow: false);
         UpdateTimingAndLyrics(forceLyricUpdate: true);
@@ -944,6 +978,18 @@ public partial class DesktopMusicCardWindow
     {
         base.OnDpiChanged(oldDpi, newDpi);
         RefreshDesktopResizeCursors();
+        if (_secondaryDpiRefreshPending || !_isAutoSecondarySession || _isClosing) return;
+        _secondaryDpiRefreshPending = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            _secondaryDpiRefreshPending = false;
+            if (!_isAutoSecondarySession || _isClosing || !IsVisible || _autoSecondaryMonitor is not { } target) return;
+            var screen = MonitorUtil.GetMonitors().FirstOrDefault(m =>
+                string.Equals(m.deviceId, target.DeviceId, StringComparison.OrdinalIgnoreCase));
+            if (screen.workArea.Width <= 0 || screen.workArea.Height <= 0) return;
+            RefreshAutoSecondaryMonitor(target with { WorkArea = screen.workArea, MonitorArea = screen.monitorArea,
+                DpiX = screen.dpiX, DpiY = screen.dpiY });
+        }, DispatcherPriority.Loaded);
     }
 
     private void EnsureDesktopResizeCursors()
@@ -969,7 +1015,7 @@ public partial class DesktopMusicCardWindow
     }
 
     private static bool CanUseResizeTransitions() =>
-        SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+        DesktopMotion.UseTransitions && !SystemParameters.HighContrast;
 
     private void SyncResizeIndicatorBrushes(DesktopCardStyle style) =>
         SyncDesktopResizeOpticalBrushes(style, force: true);
@@ -1831,13 +1877,13 @@ public partial class DesktopMusicCardWindow
         }
 
         double finalScale = double.IsFinite(pendingScale) ? pendingScale : _activeScale;
+        ReleaseCaptureAfterCommit();
         if (_gpuDesktopResizeActive)
         {
             double commitScale = persist && wasCommitted && !_isClosing ? finalScale : _resizeStartScale;
             bool showSettledBadge = persist && wasCommitted && !_isClosing;
             EndGpuDesktopResizeEnvelope(commitScale, finishedEdge, clampToWorkArea: false, onCommitted: () =>
             {
-                ReleaseCaptureAfterCommit();
                 if (showSettledBadge && !_isClosing && !_isResizing && !_scaleResetSubscribed &&
                     releaseSessionVersion == _desktopResizeSessionVersion)
                 {
@@ -1855,7 +1901,6 @@ public partial class DesktopMusicCardWindow
             }
             if (wasResizing && !persist && !_isClosing && wasCommitted)
                 ApplyAnchoredLiveDesktopResize(_resizeStartScale, finishedEdge);
-            ReleaseCaptureAfterCommit();
         }
 
         bool allowTransition = persist && !_isClosing && CanUseResizeTransitions();
@@ -1941,7 +1986,7 @@ public partial class DesktopMusicCardWindow
         double centerY = Top + (ActualHeight > 1 ? ActualHeight : _activeSpec.WindowHeight) * 0.5;
 
         bool animateReset = IsVisible && DesktopCardResizePolicy.ShouldAnimateScaleReset(
-            SystemParameters.ClientAreaAnimation,
+            DesktopMotion.UseTransitions,
             SystemParameters.HighContrast,
             HardwarePerformanceTierPolicy.CurrentTier);
 
@@ -1968,9 +2013,12 @@ public partial class DesktopMusicCardWindow
         GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.24, TimeSpan.FromMilliseconds(120), CanUseResizeTransitions(), easing: EaseOutCubic);
         if (!_gpuDesktopResizeActive)
             ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
+        _nextOnScaleResetRenderingTick = 0;
         CompositionTarget.Rendering += OnScaleResetRendering;
         _scaleResetSubscribed = true;
     }
+
+    private long _nextOnScaleResetRenderingTick;
 
     private void OnScaleResetRendering(object? sender, EventArgs e)
     {
@@ -1980,6 +2028,7 @@ public partial class DesktopMusicCardWindow
             return;
         }
 
+        if (!AFMediaBar.Classes.Services.DisplayRefreshRatePolicy.AcceptAnimationFrame(ref _nextOnScaleResetRenderingTick, Stopwatch.GetTimestamp())) return;
         double elapsedMs = Stopwatch.GetElapsedTime(_scaleResetStartTicks, Stopwatch.GetTimestamp()).TotalMilliseconds;
         double progress = elapsedMs / DesktopCardResizePolicy.ResetAnimationDurationMs;
         double nextScale = DesktopCardResizePolicy.EvaluateSpringResetScale(
@@ -1987,7 +2036,7 @@ public partial class DesktopMusicCardWindow
             DesktopCardSettings.DefaultScale,
             progress);
 
-        bool finished = progress >= 1.0 || Math.Abs(nextScale - DesktopCardSettings.DefaultScale) < 0.0005;
+        bool finished = progress >= 1.0;
         double appliedScale = finished ? DesktopCardSettings.DefaultScale : nextScale;
 
         if (finished)
@@ -2286,7 +2335,7 @@ public partial class DesktopMusicCardWindow
     private void UpdateWideArtworkHover()
     {
         bool show = WideArtworkPlaybackButton.IsEnabled && WideArtworkPlaybackButton.IsMouseOver;
-        GlassControlMotion.Animate(WideArtworkHoverOverlay, OpacityProperty, show ? 1.0 : 0.0, TimeSpan.FromMilliseconds(160), SystemParameters.ClientAreaAnimation);
+        GlassControlMotion.Animate(WideArtworkHoverOverlay, OpacityProperty, show ? 1.0 : 0.0, TimeSpan.FromMilliseconds(160), DesktopMotion.UseTransitions);
     }
 
     private void BarArtworkHoverChanged(object sender, MouseEventArgs e) => UpdateBarArtworkHover();
@@ -2296,7 +2345,7 @@ public partial class DesktopMusicCardWindow
     private void UpdateBarArtworkHover()
     {
         bool show = BarArtworkPlaybackButton.IsEnabled && BarArtworkPlaybackButton.IsMouseOver;
-        GlassControlMotion.Animate(BarArtworkHoverOverlay, OpacityProperty, show ? 1.0 : 0.0, TimeSpan.FromMilliseconds(140), SystemParameters.ClientAreaAnimation);
+        GlassControlMotion.Animate(BarArtworkHoverOverlay, OpacityProperty, show ? 1.0 : 0.0, TimeSpan.FromMilliseconds(140), DesktopMotion.UseTransitions);
     }
 
     private static bool CanSeekProgress(MediaSnapshot snapshot, bool hairline) =>

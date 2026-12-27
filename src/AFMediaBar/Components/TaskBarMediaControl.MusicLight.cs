@@ -51,7 +51,7 @@ public partial class TaskBarMediaControl
             };
             brush.Freeze();
             line.Stroke = brush;
-            var pulse = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+            var pulse = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop });
             pulse.KeyFrames.Add(new LinearDoubleKeyFrame(line.Opacity, TimeSpan.Zero));
             pulse.KeyFrames.Add(new SplineDoubleKeyFrame(peak, TimeSpan.FromMilliseconds(delay), new KeySpline(.2, .65, .32, 1)));
             pulse.KeyFrames.Add(new SplineDoubleKeyFrame(0, TimeSpan.FromMilliseconds(release), new KeySpline(.25, 0, .25, 1)));

@@ -38,7 +38,7 @@ internal static partial class NetEaseProgress
     private const int ReadbackPollIntervalMs = 20;
     private const int ReadbackPollAttempts = 50;
     private const int CachedBarFastPollAttempts = 10;
-    private static readonly SemaphoreSlim Gate = new(1);
+    internal static readonly SemaphoreSlim Gate = new(1, 1);
     private static readonly object BarCacheGate = new();
     private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan PrewarmCooldown = TimeSpan.FromSeconds(5);
@@ -211,7 +211,7 @@ internal static partial class NetEaseProgress
         Func<bool> stillSelected,
         NetEaseLiveClockReader readClock,
         bool canSendTransport,
-        bool allowPlayerWindow, bool dismissPromotion = false)
+        bool allowPlayerWindow, bool dismissPromotion = false, CancellationToken token = default)
     {
         if (allowPlayerWindow && dismissPromotion) return NetEaseSeekResult.Skipped;
         if (!double.IsFinite(targetSeconds) || !double.IsFinite(durationSeconds) || durationSeconds <= 0 || !stillSelected())
@@ -225,12 +225,14 @@ internal static partial class NetEaseProgress
 #else
         const bool forceProtocol = false;
 #endif
-        await Gate.WaitAsync().ConfigureAwait(false);
+        if (!PlayerWindowAccess.CanControl(processId) || !BackgroundPlayerWindow.Responsive(original.Host, processId) ||
+            !await Gate.WaitAsync(TimeSpan.FromMilliseconds(1200), token).ConfigureAwait(false))
+            return NetEaseSeekResult.Skipped;
         try
         {
             return await Task.Run(async () =>
             {
-                if (!stillSelected())
+                if (token.IsCancellationRequested || !stillSelected())
                     return NetEaseSeekResult.Skipped;
 
                 var result = allowPlayerWindow || forceProtocol ? NetEaseSeekResult.Skipped :

@@ -130,6 +130,10 @@ window.focusGoldMusic = (() => {
       reset();
       track = media.trackId;
     }
+    if (media.canFollowAudio === false) {
+      if (waiting || sample || pose !== quiet) reset();
+      return quiet;
+    }
     if (!media.isPlaying) return pose;
     if (now - previous > 500 || Math.abs(position - lastPosition) > 1.5) {
       pose = quiet;

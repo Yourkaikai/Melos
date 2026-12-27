@@ -97,6 +97,9 @@ internal static class StringsEn
         table.Add("Panel.Preferences.Material.ExportFailed", "Export failed. Try another location.");
         table.Add("Panel.Preferences.Material.NotReady", "The light effect is still loading. Try again shortly.");
         table.Add("Panel.Preferences.Material.InvalidHex", "Enter a color in #RRGGBB format.");
+        table.Add("Panel.Preferences.Material.Channel.R", "Red channel");
+        table.Add("Panel.Preferences.Material.Channel.G", "Green channel");
+        table.Add("Panel.Preferences.Material.Channel.B", "Blue channel");
         table.Add("Panel.Preferences.Material.Hex", "Hexadecimal color");
         table.Add("Panel.Preferences.Material.ApplyColor", "Apply");
         table.Add("Panel.Preferences.VisualTheme", "Visual design");
@@ -334,6 +337,7 @@ internal static class StringsEn
         table.Add("Appearance.Row.LatinFont.Title", "Latin font");
         table.Add("Appearance.Row.CustomPlayerFont.Title", "Custom player font");
         table.Add("Appearance.Row.CustomPlayerFont.Description", "Use an installed font first. Missing characters use your presets.");
+        table.Add("Appearance.PlayerFont.Unavailable", "Unavailable");
         table.Add("Appearance.PlayerFont.Presets", "Use presets");
         table.Add("Appearance.Row.MediaFontSize.Description", "Scale titles, artists and lyrics in the taskbar capsule from 80% to 300%. Text adapts to the available space.");
         table.Add("Appearance.Row.MediaFontSize.Title", "Media text size");
@@ -694,7 +698,7 @@ internal static class StringsEn
         table.Add("DisplayModes.Placement.Row.Monitor.Description", "Keep at least one screen selected.");
         table.Add("DisplayModes.Placement.Row.Offset.Description", "Adjust the distance from the edge of the taskbar.");
         table.Add("DisplayModes.Placement.Row.Offset.Title", "Edge offset");
-        table.Add("DisplayModes.Placement.Row.Orientation.Description", "Auto follows the taskbar.");
+        table.Add("DisplayModes.Placement.Row.Orientation.Description", "Docked capsules follow the taskbar. This option sets the orientation of the independent window.");
         table.Add("DisplayModes.Placement.Row.Orientation.Title", "Orientation");
         table.Add("DisplayModes.Placement.Row.Position.Description", "Auto picks a spot based on the taskbar layout.");
         table.Add("DisplayModes.Placement.Row.Position.Title", "Dock position");
@@ -936,6 +940,12 @@ internal static class StringsEn
         table.Add("Lyrics.Source.Kugou", "Kugou Music");
         table.Add("Lyrics.Source.LRCLIB", "LRCLIB");
         table.Add("Lyrics.Source.LocalEmbedded", "Embedded lyrics");
+        table.Add("Lyrics.Folder.Title", "Local lyrics");
+        table.Add("Lyrics.Folder.Description", "Look for matching LRC files in this folder and its subfolders before searching the sources below.");
+        table.Add("Lyrics.Folder.Select", "Choose folder");
+        table.Add("Lyrics.Folder.Remove", "Remove");
+        table.Add("Lyrics.Folder.ForgetHint", "Keep the files on disk");
+        table.Add("Lyrics.Folder.Error", "Choose a local folder. Network paths and links are not supported.");
         table.Add("Lyrics.Source.LocalSidecar", "Local LRC");
         table.Add("Lyrics.Source.LocalText", "Local text · estimated timing");
         table.Add("Lyrics.Source.Netease", "NetEase Cloud Music");
@@ -977,6 +987,7 @@ internal static class StringsEn
         table.Add("Media.Diagnostic.Description", "Check each player’s status and next steps.");
         table.Add("Media.Diagnostic.Guide.Aimp", "Melos supports AIMP natively via its Remote API — start playing any track in AIMP and it will connect automatically without plugins.");
         table.Add("Media.Diagnostic.Guide.AnyListen", "Start playing a track in AnyListen and ensure system media controls (SMTC) are enabled, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.AppleMusicPlaying", "Apple Music audio is active, but Windows has not shared track details. Change tracks, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.AppleMusic", "Start playing a song in Apple Music, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.Bodian", "Start playback in Bodian Music (keep media hotkeys enabled in Bodian Settings for tray-safe playback controls), avoid running it as Administrator, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "Allow this player in Source list, or turn off the source allow list.");
@@ -1138,6 +1149,11 @@ internal static class StringsEn
         table.Add("Media.SourceList.Allow", "Allow");
         table.Add("Media.SourceList.Available", "{0} detected");
         table.Add("Media.SourceList.Selected", "{1} detected · {0} selected");
+        table.Add("Media.Accounts.ReadQQ", "Sign in to QQ Music again");
+        table.Add("Media.Accounts.ReadNetEase", "Sign in to NetEase Music again");
+        table.Add("Media.Accounts.ReadBoth", "Sign in to QQ Music and NetEase Music again");
+        table.Add("Lyrics.Choose.NeedSong", "Play a song before choosing lyrics.");
+        table.Add("Media.Spotify.Disconnecting", "Disconnecting Spotify…");
         table.Add("Media.Accounts.Off", "Heart off · QQ Music and NetEase");
         table.Add("Media.Accounts.SignIn", "Sign in to QQ Music or NetEase with a QR code");
         table.Add("Media.Accounts.QQ", "QQ Music saved · Sign in to NetEase");
@@ -1259,6 +1275,7 @@ internal static class StringsEn
         table.Add("Panel.FullPanel.Favorite.ClientUnavailable", "Open {0} and check the heart for the current song.");
         table.Add("Panel.FullPanel.Favorite.KugouClientUnavailable", "Open Kugou to check this song. If Kugou asks you to verify your identity, complete the prompt there.");
         table.Add("Panel.FullPanel.Favorite.NetEaseClientUnavailable", "NetEase window unavailable — click to open Media & alerts and scan QR for cloud sync");
+        table.Add("Panel.FullPanel.Favorite.NetEaseUnconfigured", "Click to open Media & alerts and scan the QR code to sign in to NetEase");
         table.Add("Panel.FullPanel.Favorite.NetEaseLoginExpired", "NetEase sign-in expired — click to open Media & alerts and scan QR code again");
         table.Add("Panel.FullPanel.Favorite.NetEaseNoMatch", "No trusted NetEase match for this track");
         table.Add("Panel.FullPanel.Favorite.Error", "Couldn’t check favorites. Click to retry without changing your favorites.");
@@ -1575,6 +1592,10 @@ internal static class StringsEn
         table.Add("Update.Card.Action.CancelDownload", "Cancel download");
         table.Add("Update.Card.Action.InstallLater", "Install later");
         table.Add("Update.Card.Action.InstallNextLaunch", "Next launch");
+        table.Add("Update.Install.Folder", "Install location");
+        table.Add("Update.Action.ChooseFolder", "Change location");
+        table.Add("Update.Install.FolderHint", "Updates use {0} by default. To switch drives, Setup will ask you to uninstall the old copy first. Your settings are kept.");
+        table.Add("Update.Install.OpeningWizard", "Opening Setup. Choose a folder for Melos.");
         table.Add("Update.Card.Action.InstallNow", "Restart & install");
         table.Add("Update.Card.Action.Minimize", "Minimize to taskbar capsule");
         table.Add("Update.Card.Action.OpenDownloadPage", "Download page");

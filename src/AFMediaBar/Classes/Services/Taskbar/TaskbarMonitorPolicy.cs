@@ -25,7 +25,7 @@ internal static class TaskbarMonitorPolicy
 
         bool horizontal = PhysicalOrientation(tray) == LayoutOrientation.Horizontal;
         DisplayMonitorInfo? owner = null;
-        (bool Span, bool Shell, bool Trigger, double Area) best = default;
+        (bool Shell, bool Span, bool Trigger, double Area) best = default;
         foreach (var monitor in monitors)
         {
             var bounds = monitor.MonitorArea;
@@ -37,8 +37,8 @@ internal static class TaskbarMonitorPolicy
             bool spansEdge = horizontal
                 ? tray.Left == bounds.Left && tray.Right == bounds.Right
                 : tray.Top == bounds.Top && tray.Bottom == bounds.Bottom;
-            bool trigger = spansEdge && (horizontal ? height : width) <= TaskbarMotionPolicy.HiddenEdgePixels;
-            var rank = (spansEdge, mainTaskbar == monitor.IsPrimary, trigger, width * height);
+            bool trigger = (horizontal ? height : width) <= TaskbarMotionPolicy.HiddenEdgePixels;
+            var rank = (mainTaskbar == monitor.IsPrimary, spansEdge, trigger, width * height);
             if (owner is not null && rank.CompareTo(best) <= 0)
                 continue;
             best = rank;

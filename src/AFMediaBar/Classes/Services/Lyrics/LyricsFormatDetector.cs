@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
+using System.IO;
 using Lyricify.Lyrics.Models;
 
 namespace AFMediaBar.Classes.Services.Lyrics;
@@ -86,6 +88,7 @@ public static partial class LyricsFormatDetector
             return LyricsRawTypes.Unknown;
         }
 
+        text = TrimBom(text);
         char firstNonWhitespace = '\0';
         for (int i = 0; i < text.Length; i++)
         {
@@ -111,6 +114,7 @@ public static partial class LyricsFormatDetector
         }
         else if (firstNonWhitespace == '<')
         {
+            if (RejectMarkup(text)) return LyricsRawTypes.Unknown;
             var markupType = DetectMarkup(text);
             if (markupType != LyricsRawTypes.Unknown)
             {
@@ -160,6 +164,8 @@ public static partial class LyricsFormatDetector
             return null;
         }
 
+        text = TrimBom(text);
+        if (rawType is LyricsRawTypes.QrcFull or LyricsRawTypes.Ttml && RejectMarkup(text)) return null;
         return rawType switch
         {
             LyricsRawTypes.QrcFull => ExtractQrcContent(text),
@@ -168,12 +174,43 @@ public static partial class LyricsFormatDetector
         };
     }
 
+    private static string TrimBom(string text)
+    {
+        int i = 0;
+        bool bom = false;
+        while (i < text.Length && (text[i] == '\uFEFF' || char.IsWhiteSpace(text[i])))
+            bom |= text[i++] == '\uFEFF';
+        return bom ? text[i..] : text;
+    }
+
+    private const int MaxXmlCharacters = 2 * 1024 * 1024;
+
+    private static bool RejectMarkup(string text) =>
+        text.Length > MaxXmlCharacters || text.Contains("<!DOCTYPE", StringComparison.OrdinalIgnoreCase);
+
+    internal static XDocument? ReadMarkup(string text)
+    {
+        if (RejectMarkup(text)) return null;
+        var settings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersInDocument = MaxXmlCharacters
+        };
+        // Validate depth before building a tree or passing TTML to Lyricify.
+        using (var inspect = XmlReader.Create(new StringReader(text), settings))
+            while (inspect.Read())
+                if (inspect.Depth > 64) return null;
+        using var reader = XmlReader.Create(new StringReader(text), settings);
+        return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+    }
+
     private static LyricsRawTypes DetectMarkup(string text)
     {
         try
         {
-            var document = XDocument.Parse(text, LoadOptions.PreserveWhitespace);
-            var root = document.Root;
+            var document = ReadMarkup(text);
+            var root = document?.Root;
             if (root is null)
             {
                 return LyricsRawTypes.Unknown;
@@ -193,7 +230,7 @@ public static partial class LyricsFormatDetector
                 return LyricsRawTypes.Ttml;
             }
         }
-        catch
+        catch (XmlException)
         {
             if (QrcFullFallbackRegex().IsMatch(text))
             {
@@ -225,8 +262,8 @@ public static partial class LyricsFormatDetector
     {
         try
         {
-            var document = XDocument.Parse(text, LoadOptions.PreserveWhitespace);
-            var content = document.Root?
+            var document = ReadMarkup(text);
+            var content = document?.Root?
                 .DescendantsAndSelf()
                 .Where(element => element.Name.LocalName.Equals("Lyric_1", StringComparison.OrdinalIgnoreCase))
                 .SelectMany(static element => element.Attributes())
@@ -242,15 +279,22 @@ public static partial class LyricsFormatDetector
             if (!start.Success) return null;
             var tail = text.AsSpan(start.Index + start.Length).TrimStart();
             if (tail.Length < 3 || tail[0] is not ('"' or '\'')) return null;
-            int close = tail.IndexOf("/>", StringComparison.Ordinal);
-            if (close < 0) close = tail.IndexOf("></Lyric_1>", StringComparison.OrdinalIgnoreCase);
-            if (close < 2) return null;
-            var attr = tail[..close].TrimEnd();
-            if (attr.Length < 3 || attr[^1] != attr[0]) return null;
-            string raw = System.Net.WebUtility.HtmlDecode(attr[1..^1].ToString());
-            return QrcLineRegex().IsMatch(raw) ? raw : null;
+            // The lyric itself may contain literal quotes or "/>". Accept the
+            // matching quote only when followed by the actual tag terminator or
+            // valid trailing attributes, which must never become part of the text.
+            for (int end = 1; end < tail.Length; end++)
+            {
+                if (tail[end] != tail[0] || !QrcAttributeSuffix().IsMatch(tail[(end + 1)..])) continue;
+                string raw = System.Net.WebUtility.HtmlDecode(tail[1..end].ToString());
+                return QrcLineRegex().IsMatch(raw) ? raw : null;
+            }
+            return null;
         }
     }
+
+    [GeneratedRegex("""^\s*(?:[\w.:-]+\s*=\s*(?:"[^"]*"|'[^']*')\s*)*(?:/>|>\s*</Lyric_1\s*>)\s*(?:</[\w.:-]+\s*>\s*)*\z""",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex QrcAttributeSuffix();
 
     private static string? ExtractYrcContent(string text)
     {
@@ -265,7 +309,7 @@ public static partial class LyricsFormatDetector
                 return string.IsNullOrWhiteSpace(content) ? null : content;
             }
         }
-        catch (JsonException)
+        catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
         {
             return null;
         }

@@ -9,7 +9,7 @@ public static class TrackPresentationPolicy
         ? default
         : new(
             previous.IsConnected != next.IsConnected || previous.Title != next.Title || previous.Artist != next.Artist ||
-            previous.SourceId != next.SourceId || previous.SourceName != next.SourceName,
+            previous.SourceId != next.SourceId || previous.SourceName != next.SourceName || !PlaybackIdentity.Matches(previous, next),
             !ReferenceEquals(previous.Artwork, next.Artwork));
 
     public static bool ShouldAnimate(bool initialized, bool visible, bool connected, bool closing, MotionProfile motion, double strength) =>

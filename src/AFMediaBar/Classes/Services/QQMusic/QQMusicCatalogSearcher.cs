@@ -64,7 +64,7 @@ internal static class QQMusicCatalogSearcher
             primarySearch: (query, ct) => QueryDirectMobileSearchAsync(http, query, ct),
             secondarySearch: (query, existingMids, ct) => QuerySmartboxHydratedAsync(http, query, request, existingMids, ct),
             fallbackSearch: QueryLyricifyFallbackAsync,
-            budget.Token, requireTrackNumber).ConfigureAwait(false);
+            budget.Token, requireTrackNumber, cancellationToken).ConfigureAwait(false);
     }
 
     internal static async Task<QQMusicCatalogSearchReport> ExecuteWaterfallAsync(
@@ -76,7 +76,8 @@ internal static class QQMusicCatalogSearcher
         Func<string, IReadOnlySet<string>, CancellationToken, Task<IReadOnlyList<QQMusicTrackCandidate>>> secondarySearch,
         Func<string, CancellationToken, Task<IReadOnlyList<QQMusicTrackCandidate>>>? fallbackSearch,
         CancellationToken cancellationToken,
-        bool requireTrackNumber = false)
+        bool requireTrackNumber = false,
+        CancellationToken? callerToken = null)
     {
         var edition = playingFromQqMusic ? QQMusicFavoriteEdition.For(request, requireTrackNumber) : default;
         var queries = QQMusicTrackMatchScorer.BuildSearchQueries(request.Title, request.Artist, request.ArtistSeparators);
@@ -131,79 +132,11 @@ internal static class QQMusicCatalogSearcher
                 preferredLikedMids,
                 preferredLikedIds);
 
-        // Stage 1A: Primary channel (Direct DoSearchForQQMusicMobile) waterfall with instant early exit on Exact.
-        var primaryLimit = Math.Min(queries.Count, 4);
-        for (var i = 0; i < primaryLimit; i++)
+        try
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                break;
-            }
-
-            var query = queries[i];
-            tried.Add(query);
-            var incoming = await SafeCallAsync(() => primarySearch(query, cancellationToken), cancellationToken).ConfigureAwait(false);
-            if (incoming.Count > 0)
-            {
-                AddCandidates(incoming, "musicu");
-                var current = EvaluatePool();
-                if (current.Best is not null && !current.IsAmbiguous)
-                {
-                    if (current.BestScore!.Confidence == QQMusicTrackMatchConfidence.Exact)
-                    {
-                        return new QQMusicCatalogSearchReport(current, tried, pool.Count, "musicu");
-                    }
-
-                    // Once we have tried at least 2 passes (raw + cleaned/split) and already hold a solid High hit,
-                    // avoid extra round-trips.
-                    if (i >= 1 && current.BestScore.Confidence >= QQMusicTrackMatchConfidence.High)
-                    {
-                        return new QQMusicCatalogSearchReport(current, tried, pool.Count, "musicu");
-                    }
-                }
-            }
-        }
-
-        // Stage 1B: Secondary channel (Smartbox + GetSong hydration) if we haven't locked onto an Exact match yet.
-        var afterPrimary = EvaluatePool();
-        if (!cancellationToken.IsCancellationRequested &&
-            (afterPrimary.Best is null || afterPrimary.BestScore?.Confidence < QQMusicTrackMatchConfidence.Exact))
-        {
-            var smartboxQueries = SelectSmartboxQueries(queries);
-            foreach (var query in smartboxQueries)
-            {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    break;
-                }
-
-                if (!tried.Contains(query, StringComparer.OrdinalIgnoreCase))
-                {
-                    tried.Add(query);
-                }
-
-                var hydrated = await SafeCallAsync(
-                    () => secondarySearch(query, pool.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), cancellationToken),
-                    cancellationToken).ConfigureAwait(false);
-                if (hydrated.Count > 0)
-                {
-                    AddCandidates(hydrated, "smartbox");
-                    var current = EvaluatePool();
-                    if (current.Best is not null && !current.IsAmbiguous &&
-                        current.BestScore!.Confidence == QQMusicTrackMatchConfidence.Exact)
-                    {
-                        return new QQMusicCatalogSearchReport(current, tried, pool.Count, "smartbox");
-                    }
-                }
-            }
-        }
-
-        // Stage 1C: Remaining waterfall queries on primary channel (e.g., punctuation-stripped / title-only fallback)
-        // when we still have no acceptable match.
-        var afterSecondary = EvaluatePool();
-        if (!cancellationToken.IsCancellationRequested && afterSecondary.Best is null && queries.Count > primaryLimit)
-        {
-            for (var i = primaryLimit; i < queries.Count; i++)
+            // Stage 1A: Primary channel (Direct DoSearchForQQMusicMobile) waterfall with instant early exit on Exact.
+            var primaryLimit = Math.Min(queries.Count, 4);
+            for (var i = 0; i < primaryLimit; i++)
             {
                 if (cancellationToken.IsCancellationRequested)
                 {
@@ -219,46 +152,95 @@ internal static class QQMusicCatalogSearcher
                     var current = EvaluatePool();
                     if (current.Best is not null && !current.IsAmbiguous)
                     {
-                        return new QQMusicCatalogSearchReport(current, tried, pool.Count, "musicu");
+                        if (current.BestScore!.Confidence == QQMusicTrackMatchConfidence.Exact)
+                        {
+                            return new QQMusicCatalogSearchReport(current, tried, pool.Count, "musicu");
+                        }
+
+                        // Once we have tried at least 2 passes (raw + cleaned/split) and already hold a solid High hit,
+                        // avoid extra round-trips.
+                        if (i >= 1 && current.BestScore.Confidence >= QQMusicTrackMatchConfidence.High)
+                        {
+                            return new QQMusicCatalogSearchReport(current, tried, pool.Count, "musicu");
+                        }
                     }
                 }
             }
-        }
 
-        // Stage 1D: If BOTH direct channels yielded zero candidates (transient blip or schema shift),
-        // retry once after a short pause, and invoke the Lyricify SDK fallback if provided.
-        if (!cancellationToken.IsCancellationRequested && pool.Count == 0)
-        {
-            try
+            // Stage 1B: Secondary channel (Smartbox + GetSong hydration) if we haven't locked onto an Exact match yet.
+            var afterPrimary = EvaluatePool();
+            if (!cancellationToken.IsCancellationRequested &&
+                (afterPrimary.Best is null || afterPrimary.BestScore?.Confidence < QQMusicTrackMatchConfidence.Exact))
             {
-                await Task.Delay(TransientRetryDelay, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return new QQMusicCatalogSearchReport(EvaluatePool(), tried, pool.Count, winningChannel);
-            }
-
-            foreach (var query in queries.Take(2))
-            {
-                if (cancellationToken.IsCancellationRequested)
+                var smartboxQueries = SelectSmartboxQueries(queries);
+                foreach (var query in smartboxQueries)
                 {
-                    break;
-                }
-
-                var retried = await SafeCallAsync(() => primarySearch(query, cancellationToken), cancellationToken).ConfigureAwait(false);
-                if (retried.Count > 0)
-                {
-                    AddCandidates(retried, "musicu-retry");
-                    var current = EvaluatePool();
-                    if (current.Best is not null && !current.IsAmbiguous)
+                    if (cancellationToken.IsCancellationRequested)
                     {
-                        return new QQMusicCatalogSearchReport(current, tried, pool.Count, "musicu-retry");
+                        break;
+                    }
+
+                    if (!tried.Contains(query, StringComparer.OrdinalIgnoreCase))
+                    {
+                        tried.Add(query);
+                    }
+
+                    var hydrated = await SafeCallAsync(
+                        () => secondarySearch(query, pool.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), cancellationToken),
+                        cancellationToken).ConfigureAwait(false);
+                    if (hydrated.Count > 0)
+                    {
+                        AddCandidates(hydrated, "smartbox");
+                        var current = EvaluatePool();
+                        if (current.Best is not null && !current.IsAmbiguous &&
+                            current.BestScore!.Confidence == QQMusicTrackMatchConfidence.Exact)
+                        {
+                            return new QQMusicCatalogSearchReport(current, tried, pool.Count, "smartbox");
+                        }
                     }
                 }
             }
 
-            if (pool.Count == 0 && fallbackSearch is not null && !cancellationToken.IsCancellationRequested)
+            // Stage 1C: Remaining waterfall queries on primary channel (e.g., punctuation-stripped / title-only fallback)
+            // when we still have no acceptable match.
+            var afterSecondary = EvaluatePool();
+            if (!cancellationToken.IsCancellationRequested && afterSecondary.Best is null && queries.Count > primaryLimit)
             {
+                for (var i = primaryLimit; i < queries.Count; i++)
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    var query = queries[i];
+                    tried.Add(query);
+                    var incoming = await SafeCallAsync(() => primarySearch(query, cancellationToken), cancellationToken).ConfigureAwait(false);
+                    if (incoming.Count > 0)
+                    {
+                        AddCandidates(incoming, "musicu");
+                        var current = EvaluatePool();
+                        if (current.Best is not null && !current.IsAmbiguous)
+                        {
+                            return new QQMusicCatalogSearchReport(current, tried, pool.Count, "musicu");
+                        }
+                    }
+                }
+            }
+
+            // Stage 1D: If BOTH direct channels yielded zero candidates (transient blip or schema shift),
+            // retry once after a short pause, and invoke the Lyricify SDK fallback if provided.
+            if (!cancellationToken.IsCancellationRequested && pool.Count == 0)
+            {
+                try
+                {
+                    await Task.Delay(TransientRetryDelay, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return new QQMusicCatalogSearchReport(EvaluatePool(), tried, pool.Count, winningChannel);
+                }
+
                 foreach (var query in queries.Take(2))
                 {
                     if (cancellationToken.IsCancellationRequested)
@@ -266,20 +248,48 @@ internal static class QQMusicCatalogSearcher
                         break;
                     }
 
-                    var sdkCandidates = await SafeCallAsync(() => fallbackSearch(query, cancellationToken), cancellationToken).ConfigureAwait(false);
-                    if (sdkCandidates.Count > 0)
+                    var retried = await SafeCallAsync(() => primarySearch(query, cancellationToken), cancellationToken).ConfigureAwait(false);
+                    if (retried.Count > 0)
                     {
-                        AddCandidates(sdkCandidates, "lyricify");
+                        AddCandidates(retried, "musicu-retry");
                         var current = EvaluatePool();
                         if (current.Best is not null && !current.IsAmbiguous)
                         {
-                            return new QQMusicCatalogSearchReport(current, tried, pool.Count, "lyricify");
+                            return new QQMusicCatalogSearchReport(current, tried, pool.Count, "musicu-retry");
+                        }
+                    }
+                }
+
+                if (pool.Count == 0 && fallbackSearch is not null && !cancellationToken.IsCancellationRequested)
+                {
+                    foreach (var query in queries.Take(2))
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            break;
+                        }
+
+                        var sdkCandidates = await SafeCallAsync(() => fallbackSearch(query, cancellationToken), cancellationToken).ConfigureAwait(false);
+                        if (sdkCandidates.Count > 0)
+                        {
+                            AddCandidates(sdkCandidates, "lyricify");
+                            var current = EvaluatePool();
+                            if (current.Best is not null && !current.IsAmbiguous)
+                            {
+                                return new QQMusicCatalogSearchReport(current, tried, pool.Count, "lyricify");
+                            }
                         }
                     }
                 }
             }
-        }
 
+        }
+        catch (OperationCanceledException) when (callerToken is { IsCancellationRequested: false } &&
+                                                 cancellationToken.IsCancellationRequested)
+        {
+            // The internal time budget ended. Keep candidates from completed channels.
+        }
+        callerToken?.ThrowIfCancellationRequested();
         var finalSelection = EvaluatePool();
         return new QQMusicCatalogSearchReport(finalSelection, tried, pool.Count, winningChannel);
     }

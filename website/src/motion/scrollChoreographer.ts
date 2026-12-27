@@ -10,7 +10,7 @@ type ScrollListener = (state: ScrollState) => void;
 
 class ScrollChoreographer {
   private listeners = new Set<ScrollListener>();
-  private stages: { id: string; top: number; toneAt: number }[] = [];
+  private stages: { id: string; top: number; toneAt: number; headerAt: number }[] = [];
   private frame = 0;
   private lastScroll = -Infinity;
 
@@ -59,12 +59,15 @@ class ScrollChoreographer {
     this.viewHeight = window.innerHeight;
     this.maxScroll = Math.max(1, document.documentElement.scrollHeight - this.viewHeight);
     const scrollY = window.scrollY;
+    const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
     this.stages = Array.from(document.querySelectorAll<HTMLElement>('[data-scroll-stage]'), (element) => {
       const { top, height } = element.getBoundingClientRect();
       const start = top + scrollY;
       // The surface goes dark halfway through the volume demonstration.
       const toneAt = element.id === 'water-studio' ? start + height * .48 : start;
-      return { id: element.id, top: start, toneAt };
+      const margin = parseFloat(getComputedStyle(element).scrollMarginTop) || 0;
+      const headerAt = toneAt - (element.id === 'water-studio' ? 32 : padding + margin);
+      return { id: element.id, top: start, toneAt, headerAt };
     });
     this.schedule();
   };
@@ -81,7 +84,7 @@ class ScrollChoreographer {
       let dockChapter = 'top';
       for (const stage of this.stages) {
         if (focusLine >= stage.top) activeChapter = stage.id;
-        if (y + 32 >= stage.toneAt) headerChapter = stage.id;
+        if (y + 1 >= stage.headerAt) headerChapter = stage.id;
         if (y + this.viewHeight - 32 >= stage.toneAt) dockChapter = stage.id;
       }
       this.state = {

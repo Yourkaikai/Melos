@@ -9,6 +9,7 @@ namespace AFMediaBar.Views.Pages;
 public partial class ExtraFeaturesPage
 {
     private CancellationTokenSource? _spotifyOperation;
+    private string? _spotifyMessage;
 
     private void SpotifySettings_Loaded(object sender, RoutedEventArgs e)
     {
@@ -24,7 +25,7 @@ public partial class ExtraFeaturesPage
             SpotifySetup.SetResourceReference(SettingsRow.TitleProperty, "Loc.Media.Spotify.AuthorizeAndBind");
             SpotifySetup.SetResourceReference(SettingsRow.DescriptionProperty, "Loc.Media.Spotify.BundledHelp");
         }
-        ShowSpotifyState();
+        ShowSpotifyState(_spotifyMessage);
     }
 
     private void SpotifySettings_Unloaded(object sender, RoutedEventArgs e)
@@ -34,14 +35,16 @@ public partial class ExtraFeaturesPage
         _spotifyOperation?.Cancel();
     }
 
-    private void OnSpotifyLanguageChanged(object? sender, EventArgs e) => OnSpotifyStateChanged();
+    private void OnSpotifyLanguageChanged(object? sender, EventArgs e) => ShowSpotifyState(_spotifyMessage);
 
     private void OnSpotifyStateChanged()
     {
         if (Dispatcher.HasShutdownStarted) return;
         _ = Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (IsLoaded && _spotifyOperation is null) ShowSpotifyState();
+            if (!IsLoaded || _spotifyOperation != null) return;
+            SpotifyClientId.Text = SpotifyTransport.Current.Connection?.ClientId ?? SpotifyAuthorization.BundledClientId ?? "";
+            ShowSpotifyState(_spotifyMessage is "Waiting" or "Checking" or "Disconnecting" ? null : _spotifyMessage);
         }));
     }
 
@@ -74,7 +77,7 @@ public partial class ExtraFeaturesPage
             pending.Cancel();
             return;
         }
-        await RunSpotifySettingsAsync(null, async _ =>
+        await RunSpotifySettingsAsync("Disconnecting", async _ =>
         {
             await SpotifyTransport.Current.DisconnectAsync();
             return null;
@@ -93,11 +96,14 @@ public partial class ExtraFeaturesPage
         catch (SocketException) { result = "PortBusy"; }
         catch (Exception) { result = "Error"; }
         finally { _spotifyOperation = null; }
+        if (result is null)
+            SpotifyClientId.Text = SpotifyTransport.Current.Connection?.ClientId ?? SpotifyAuthorization.BundledClientId ?? "";
         ShowSpotifyState(result);
     }
 
     private void ShowSpotifyState(string? message = null)
     {
+        _spotifyMessage = message;
         var saved = SpotifyTransport.Current.Connection;
         bool idle = _spotifyOperation is null;
         SpotifyClientId.IsReadOnly = !idle || saved is not null;
@@ -110,7 +116,7 @@ public partial class ExtraFeaturesPage
         SpotifyBind.IsEnabled = idle && saved is not null;
         SpotifyDisconnect.IsEnabled = idle ? saved is not null : message is "Waiting" or "Checking";
         SpotifyDisconnect.SetResourceReference(System.Windows.Controls.ContentControl.ContentProperty,
-            idle ? "Loc.Media.Spotify.Disconnect" : "Loc.Media.Spotify.Cancel");
+            idle || message == "Disconnecting" ? "Loc.Media.Spotify.Disconnect" : "Loc.Media.Spotify.Cancel");
         string status = message ?? (saved is null ? "Offline" : !saved.HasLibraryScopes ? "NeedsConsent" :
             saved.DeviceId is null ? "NeedsBinding" : "Bound");
         SpotifyStatus.Text = Translations.Format("Media.Spotify." + status, Environment.MachineName);

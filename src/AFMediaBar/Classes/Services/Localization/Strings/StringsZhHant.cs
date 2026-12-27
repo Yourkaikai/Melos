@@ -97,6 +97,9 @@ internal static class StringsZhHant
         table.Add("Panel.Preferences.Material.ExportFailed", "匯出失敗，請換一個儲存位置。");
         table.Add("Panel.Preferences.Material.NotReady", "光效正在載入，請稍後重試。");
         table.Add("Panel.Preferences.Material.InvalidHex", "請輸入 #RRGGBB 格式的顏色。");
+        table.Add("Panel.Preferences.Material.Channel.R", "紅色通道");
+        table.Add("Panel.Preferences.Material.Channel.G", "綠色通道");
+        table.Add("Panel.Preferences.Material.Channel.B", "藍色通道");
         table.Add("Panel.Preferences.Material.Hex", "十六進位色碼");
         table.Add("Panel.Preferences.Material.ApplyColor", "套用");
         table.Add("Panel.Preferences.VisualTheme", "視覺設計");
@@ -334,6 +337,7 @@ internal static class StringsZhHant
         table.Add("Appearance.Row.LatinFont.Title", "西文字型");
         table.Add("Appearance.Row.CustomPlayerFont.Title", "自訂播放字型");
         table.Add("Appearance.Row.CustomPlayerFont.Description", "優先使用電腦上已安裝的字型，缺字時沿用預設。");
+        table.Add("Appearance.PlayerFont.Unavailable", "未安裝");
         table.Add("Appearance.PlayerFont.Presets", "沿用預設");
         table.Add("Appearance.Row.MediaFontSize.Description", "膠囊內的歌名、歌手與歌詞可調至 80%–300%，空間不足時自動調整。");
         table.Add("Appearance.Row.MediaFontSize.Title", "媒體文字大小");
@@ -694,7 +698,7 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Placement.Row.Monitor.Description", "至少保留一個螢幕。");
         table.Add("DisplayModes.Placement.Row.Offset.Description", "微調膠囊與工作列邊緣的距離。");
         table.Add("DisplayModes.Placement.Row.Offset.Title", "邊緣位移");
-        table.Add("DisplayModes.Placement.Row.Orientation.Description", "通常跟隨工作列即可。");
+        table.Add("DisplayModes.Placement.Row.Orientation.Description", "工作列膠囊沿工作列排列。在這裡調整獨立視窗的方向。");
         table.Add("DisplayModes.Placement.Row.Orientation.Title", "排列方向");
         table.Add("DisplayModes.Placement.Row.Position.Description", "依工作列配置自動選擇位置。");
         table.Add("DisplayModes.Placement.Row.Position.Title", "停靠位置");
@@ -936,6 +940,12 @@ internal static class StringsZhHant
         table.Add("Lyrics.Source.Kugou", "酷狗音樂");
         table.Add("Lyrics.Source.LRCLIB", "LRCLIB");
         table.Add("Lyrics.Source.LocalEmbedded", "內嵌歌詞");
+        table.Add("Lyrics.Folder.Title", "本機歌詞");
+        table.Add("Lyrics.Folder.Description", "優先比對資料夾及子資料夾中的 LRC，找不到時再依下方順序搜尋。");
+        table.Add("Lyrics.Folder.Select", "選擇資料夾");
+        table.Add("Lyrics.Folder.Remove", "移除");
+        table.Add("Lyrics.Folder.ForgetHint", "僅取消關聯，保留本機檔案");
+        table.Add("Lyrics.Folder.Error", "請選擇本機資料夾，無法使用網路路徑或連結。");
         table.Add("Lyrics.Source.LocalSidecar", "本機 LRC");
         table.Add("Lyrics.Source.LocalText", "本機歌詞 · 估算時間");
         table.Add("Lyrics.Source.Netease", "網易雲音樂");
@@ -977,6 +987,7 @@ internal static class StringsZhHant
         table.Add("Media.Diagnostic.Description", "查看連線狀態與下一步操作。");
         table.Add("Media.Diagnostic.Guide.Aimp", "Melos 已原生支援 AIMP 遠端介面，請先在 AIMP 中開始播放任意歌曲，無需額外外掛即可自動顯示歌名與進度。");
         table.Add("Media.Diagnostic.Guide.AnyListen", "請先在 AnyListen 中播放歌曲，並確認版本已啟用系統媒體控制，隨後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.AppleMusicPlaying", "已偵測到 Apple Music 的聲音，但 Windows 尚未提供曲目資訊。請切換一首歌，再點「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.AppleMusic", "請先在 Apple Music 中開始播放歌曲，然後點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.Bodian", "請先在波點音樂中開始播放歌曲（在波點設定中保持媒體快捷鍵開啟即可支援系統匣背景播控），確認未以系統管理員身分執行，再點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "請在「來源清單」中允許這個播放器，或關閉「來源允許清單」。");
@@ -1138,6 +1149,11 @@ internal static class StringsZhHant
         table.Add("Media.SourceList.Allow", "允許");
         table.Add("Media.SourceList.Available", "偵測到 {0} 個來源。");
         table.Add("Media.SourceList.Selected", "偵測到 {1} 個來源，已選 {0} 個。");
+        table.Add("Media.Accounts.ReadQQ", "請重新登入 QQ 音樂");
+        table.Add("Media.Accounts.ReadNetEase", "請重新登入網易雲音樂");
+        table.Add("Media.Accounts.ReadBoth", "請重新登入 QQ 音樂和網易雲音樂");
+        table.Add("Lyrics.Choose.NeedSong", "請先播放一首歌，再選擇歌詞。");
+        table.Add("Media.Spotify.Disconnecting", "正在中斷 Spotify 連線…");
         table.Add("Media.Accounts.Off", "愛心已關閉 · QQ 音樂、網易雲音樂");
         table.Add("Media.Accounts.SignIn", "QQ 音樂、網易雲音樂可掃碼登入");
         table.Add("Media.Accounts.QQ", "QQ 音樂已儲存 · 網易雲音樂可登入");
@@ -1259,6 +1275,7 @@ internal static class StringsZhHant
         table.Add("Panel.FullPanel.Favorite.ClientUnavailable", "請開啟{0}，查看目前歌曲的愛心狀態");
         table.Add("Panel.FullPanel.Favorite.KugouClientUnavailable", "請開啟酷狗查看這首歌。如彈出安全驗證，請在酷狗裡完成。");
         table.Add("Panel.FullPanel.Favorite.NetEaseClientUnavailable", "網易雲視窗未就緒 · 點擊前往「媒體與通知」掃碼綁定，縮進系統匣也能同步愛心");
+        table.Add("Panel.FullPanel.Favorite.NetEaseUnconfigured", "點擊前往「媒體與通知」掃碼登入網易雲音樂");
         table.Add("Panel.FullPanel.Favorite.NetEaseLoginExpired", "網易雲登入已過期 · 點擊前往「媒體與通知」重新掃碼登入");
         table.Add("Panel.FullPanel.Favorite.NetEaseNoMatch", "未在網易雲曲庫辨識到此曲目");
         table.Add("Panel.FullPanel.Favorite.Error", "無法讀取收藏狀態，點一下重試。重試不會變更收藏。");
@@ -1575,6 +1592,10 @@ internal static class StringsZhHant
         table.Add("Update.Card.Action.CancelDownload", "取消下載");
         table.Add("Update.Card.Action.InstallLater", "稍後安裝");
         table.Add("Update.Card.Action.InstallNextLaunch", "下次啟動安裝");
+        table.Add("Update.Install.Folder", "安裝位置");
+        table.Add("Update.Action.ChooseFolder", "變更安裝位置");
+        table.Add("Update.Install.FolderHint", "預設更新到 {0}。更換磁碟時，安裝精靈會提示你先解除安裝舊版。個人設定會保留。");
+        table.Add("Update.Install.OpeningWizard", "正在開啟安裝精靈，請選擇安裝位置。");
         table.Add("Update.Card.Action.InstallNow", "立即重啟並安裝");
         table.Add("Update.Card.Action.Minimize", "最小化到工作列膠囊");
         table.Add("Update.Card.Action.OpenDownloadPage", "前往下載頁");

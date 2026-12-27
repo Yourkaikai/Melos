@@ -22,7 +22,11 @@ public static class MediaSourceFilterPolicy
     {
         if (entries.Contains(sourceId, StringComparer.OrdinalIgnoreCase)) return true;
         var family = MediaSourceKindPolicy.TryResolveCanonicalFamily(sourceId);
-        return family is not null && entries.Any(entry =>
+        if (family is not null) return entries.Any(entry =>
             string.Equals(MediaSourceKindPolicy.TryResolveCanonicalFamily(entry), family, StringComparison.Ordinal));
+        // Browser profiles can rotate their AUMID. Never extend that permission to
+        // unknown PWAs, dedicated music apps or substring lookalikes.
+        return MediaSourceKindPolicy.BrowserPermissionFamily(sourceId) is { } browser &&
+            entries.Any(entry => MediaSourceKindPolicy.BrowserPermissionFamily(entry) == browser);
     }
 }

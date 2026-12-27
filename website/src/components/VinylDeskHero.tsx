@@ -223,7 +223,7 @@ export function RecordShelf({ locale, player, ambientPaused, onDragTrackState }:
             <span className="lp-disc__runout" aria-hidden="true" />
             <span className="lp-disc__specular" aria-hidden="true" />
             <span className="lp-disc__label">
-              <img src={track.cover} width={140} height={140} alt="" />
+              <img loading="lazy" src={track.cover} width={140} height={140} alt="" />
               <span className="lp-disc__ring" aria-hidden="true" />
               <span className="lp-disc__spindle" aria-hidden="true" />
             </span>
@@ -312,8 +312,8 @@ export function RecordShelf({ locale, player, ambientPaused, onDragTrackState }:
             <i /><i /><i />
           </span>
           <div className="record-caption__text">
-            <strong>{track.title[locale]}</strong>
-            <span>{track.artist}</span>
+            <strong lang={track.id === 'ordinary-girl' && locale === 'en' ? 'en' : 'zh'}>{track.title[locale]}</strong>
+            <span lang="zh">{track.artist}</span>
           </div>
         </div>
         <div
@@ -340,7 +340,7 @@ export function RecordShelf({ locale, player, ambientPaused, onDragTrackState }:
                 onDragEnd={() => onDragTrackState(false)}
                 onClick={() => triggerSleevePick(item.id)}
               >
-                <img src={item.cover} width={44} height={44} alt="" />
+                <img loading="lazy" src={item.cover} width={44} height={44} alt="" />
               </button>
             );
           })}

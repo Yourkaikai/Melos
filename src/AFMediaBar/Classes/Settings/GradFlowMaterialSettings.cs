@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Windows.Media;
 
 namespace AFMediaBar.Classes.Settings;
@@ -30,7 +29,7 @@ public readonly record struct GradFlowMaterialSettings
     public static string NormalizeHex(string? text,string fallback)
     {
         string s=(text??"").Trim().TrimStart('#');
-        return s.Length==6 && uint.TryParse(s,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out _) ? "#"+s.ToUpperInvariant() : fallback;
+        return s.Length==6 && s.All(char.IsAsciiHexDigit) ? "#"+s.ToUpperInvariant() : fallback;
     }
     public static Color ParseColor(string hex) => (Color)ColorConverter.ConvertFromString(NormalizeHex(hex,"#808080"));
 }

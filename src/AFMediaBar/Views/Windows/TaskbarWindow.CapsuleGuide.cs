@@ -12,6 +12,7 @@ namespace AFMediaBar.Views.Windows;
 public partial class TaskbarWindow
 {
     internal Func<bool>? CanTeachCapsule { get; set; }
+    internal Func<bool>? OtherFlyoutOpen { get; set; }
     private Window? _capsuleGuide;
     private DispatcherTimer? _guideTimer;
     private long _guideStart;
@@ -21,6 +22,7 @@ public partial class TaskbarWindow
     private bool _guideAutomatic;
 
     private bool CanPresentGuide => CanAnchorPanel && !_fullscreenGameFocused && !_isDragging &&
+        !IsCompactFlyoutVisible && OtherFlyoutOpen?.Invoke() != true &&
         _cardPhase == CardPhase.Idle && !PlayerMenu.IsOpen && !MediaControl.IsUpdateOverlayActive &&
         !FocusFlightTransitionWindow.IsFlightActive && !FocusLyricsWindow.IsOpen &&
         !UpdateCeremonyCardWindow.IsCurrentlyOpen && HasOpenPanel?.Invoke() != true;
@@ -83,6 +85,7 @@ public partial class TaskbarWindow
             if (window != _capsuleGuide) return;
             TaskbarPopupPlacement.PositionFlyout(window, guide, bounds, guide.Width, guide.Height, false, CurrentTaskbarEdge);
             _guideStart = Environment.TickCount64;
+            _ = GetAsyncKeyState(0x1B);
             _nextGuideCheck = 0;
             _guideTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
                 { Interval = TimeSpan.FromMilliseconds(reduced ? 120 : 33) };
@@ -101,10 +104,10 @@ public partial class TaskbarWindow
     {
         if (sender != _guideTimer || _capsuleGuide?.Content is not CapsuleGestureGuide guide) return;
         long elapsed = Environment.TickCount64 - _guideStart;
-        if (EscapeHeld || elapsed >= guide.Duration)
+        if ((GetAsyncKeyState(0x1B) & 0x8001) != 0 || elapsed >= guide.Duration)
         {
             DismissCapsuleGuide();
-            MarkCapsuleGuideSeen();
+            if (elapsed >= 2300) MarkCapsuleGuideSeen();
             return;
         }
         if (elapsed >= _nextGuideCheck)
@@ -137,7 +140,7 @@ public partial class TaskbarWindow
             SettingsManager.SetUpdateSettings(current with { CapsulePullGuideSeen = true });
     }
 
-    private void DismissCapsuleGuide()
+    internal void DismissCapsuleGuide()
     {
         if (_guideTimer != null)
         {

@@ -333,7 +333,7 @@
                                         Content="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.SignOut}"
                                         Icon="{ui:SymbolIcon SignOut24}"
                                         Style="{StaticResource AfSettingsButtonStyle}"
-                                        Visibility="{Binding ViewModel.HasQQMusicCredential, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                                        Visibility="{Binding ViewModel.CanRemoveQQMusic, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
                                 </WrapPanel>
                                 <Border Margin="0,4,0,0" HorizontalAlignment="Left" Padding="9,4" CornerRadius="10" BorderThickness="1">
                                     <Border.Style>
@@ -362,7 +362,7 @@
                                                     <Setter Property="Opacity" Value="0.85" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding ViewModel.HasQQMusicCredential}" Value="True">
-                                                            <Setter Property="Fill" Value="{DynamicResource AfSettingsAccentIndicatorBrush}" />
+                                                            <Setter Property="Fill" Value="{DynamicResource AfSettingsCredentialBrush}" />
                                                             <Setter Property="Opacity" Value="1" />
                                                         </DataTrigger>
                                                     </Style.Triggers>
@@ -518,7 +518,7 @@
                                         Content="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.SignOut}"
                                         Icon="{ui:SymbolIcon SignOut24}"
                                         Style="{StaticResource AfSettingsButtonStyle}"
-                                        Visibility="{Binding ViewModel.HasNetEaseCredential, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                                        Visibility="{Binding ViewModel.CanRemoveNetEase, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
                                 </WrapPanel>
                                 <Border Margin="0,4,0,0" HorizontalAlignment="Left" Padding="9,4" CornerRadius="10" BorderThickness="1">
                                     <Border.Style>
@@ -544,7 +544,7 @@
                                                     <Setter Property="Opacity" Value="0.85" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding ViewModel.HasNetEaseCredential}" Value="True">
-                                                            <Setter Property="Fill" Value="{DynamicResource AfSettingsAccentIndicatorBrush}" />
+                                                            <Setter Property="Fill" Value="{DynamicResource AfSettingsCredentialBrush}" />
                                                             <Setter Property="Opacity" Value="1" />
                                                         </DataTrigger>
                                                     </Style.Triggers>
@@ -889,11 +889,11 @@
                         </components:SettingsRow>
                         <components:SettingsRow Title="{DynamicResource Loc.Media.Spotify.RedirectUri}" Stacked="True">
                             <TextBox x:Name="SpotifyRedirectUri" IsReadOnly="True"
-                                     AutomationProperties.Name="Spotify Redirect URI" />
+                                     AutomationProperties.Name="{DynamicResource Loc.Media.Spotify.RedirectUri}" />
                         </components:SettingsRow>
                         <components:SettingsRow x:Name="SpotifyClientIdRow" Title="{DynamicResource Loc.Media.Spotify.ClientId}" Stacked="True">
-                            <TextBox x:Name="SpotifyClientId" MaxLength="32"
-                                     AutomationProperties.Name="Spotify Client ID"
+                            <TextBox x:Name="SpotifyClientId" MaxLength="128"
+                                     AutomationProperties.Name="{DynamicResource Loc.Media.Spotify.ClientId}"
                                      AutomationProperties.HelpText="{Binding Description, ElementName=SpotifyClientIdRow}" />
                         </components:SettingsRow>
                         <WrapPanel>

@@ -191,12 +191,13 @@ public sealed class ApplicationThemeCoordinator : IDisposable
         // Skip everything when neither the accent, the theme, nor the appearance settings changed: DWM and system-preference
         // messages arrive in bursts. The appearance settings must take part in that comparison, because the typeface only ever
         // reaches the interface through this one resource callback.
-        if (_publishedAccent == palette && _publishedTheme == theme && _publishedAppearance == appearance)
+        if (_publishedAccent == palette && _publishedTheme == theme && _publishedAppearance == appearance && !SystemParameters.HighContrast)
             return;
 
         // 先记录本次结果，再调用可能同步回调的库方法，避免 ApplySystemAccent 触发的主题事件把流程递归回来。
         // Record the result first, then call the library method: it can raise the theme event synchronously, and the
         // re-entrant call must already see the new state.
+        bool themeChanged = _publishedTheme != theme;
         _publishedAccent = palette;
         _publishedTheme = theme;
         _publishedAppearance = appearance;
@@ -215,7 +216,7 @@ public sealed class ApplicationThemeCoordinator : IDisposable
         // The theme application must not touch the accent as well (`updateAccent: false`): with `true` it put a just-written
         // custom colour back to the system one (#7C3AED -> #5378B1), while `false` kept the custom colour together with the
         // Primary/Secondary shades derived from it, and the system path has just refreshed itself one step above.
-        ApplicationThemeManager.Apply(theme, WindowBackdropType.None, updateAccent: false);
+        if (themeChanged) ApplicationThemeManager.Apply(theme, WindowBackdropType.None, updateAccent: false);
 
         _updateResources(appearance, theme, palette);
     }
@@ -308,7 +309,9 @@ public sealed class ApplicationThemeCoordinator : IDisposable
                 _systemThemeRefreshTimer!.Stop();
                 var changed = _highContrast != SystemParameters.HighContrast;
                 ObserveTaskbarTheme(WindowsThemeDetector.ReadTaskbarTheme(), SystemParameters.HighContrast);
-                if (changed || SettingsManager.Current.Appearance.ApplicationThemeMode == ApplicationThemeMode.Automatic)
+                if (changed || SystemParameters.HighContrast ||
+                    SettingsManager.Current.Appearance.AccentColorMode == AccentColorMode.System ||
+                    SettingsManager.Current.Appearance.ApplicationThemeMode == ApplicationThemeMode.Automatic)
                     Apply(SettingsManager.Current.Appearance);
             },
             _dispatcher);

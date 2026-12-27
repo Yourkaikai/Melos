@@ -121,6 +121,14 @@ internal sealed class BackgroundPlayerWindow(
     internal static bool Owns(nint window, int processId) => window != 0 && processId > 0 &&
         NativeMethods.GetWindowThreadProcessId(window, out var owner) != 0 && owner == processId;
 
+    // WM_NULL probes responsiveness without toggling, activating or showing a client.
+    internal static bool Responsive(nint window) =>
+        window != 0 && NativeMethods.GetWindowThreadProcessId(window, out var pid) != 0 && Responsive(window, pid);
+
+    internal static bool Responsive(nint window, int pid) =>
+        Owns(window, pid) && SendMessageTimeoutW(window, 0, 0, 0, 0x2 | 0x20, 120, out _) != 0 &&
+        Owns(window, pid);
+
     internal static bool SendPointer(nint window, uint message, nint buttons, int x, int y)
     {
         nint point = (ushort)x | (y << 16);

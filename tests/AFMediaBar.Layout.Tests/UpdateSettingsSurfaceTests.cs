@@ -49,14 +49,12 @@ public sealed class UpdateSettingsSurfaceTests
     public void ProductionAboutCommandCanRetryAndReopenWithTheCurrentResult()
     {
         using var scope = App.Services.CreateScope();
-        var updates = scope.ServiceProvider.GetRequiredService<UpdateService>();
-        var about = scope.ServiceProvider.GetRequiredService<AboutViewModel>();
         var previousSettings = SettingsManager.Current.Update;
-        var previousEndpoint = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         var manifest = Path.Combine(Path.GetTempPath(), $"melos-about-{Guid.NewGuid():N}.json");
+        using var updates = ActivatorUtilities.CreateInstance<UpdateService>(scope.ServiceProvider, new UpdateManifestClient(() => manifest));
+        var about = ActivatorUtilities.CreateInstance<AboutViewModel>(scope.ServiceProvider, updates);
         try
         {
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, manifest);
             about.Activate();
             // An isolated preview suppresses automatic checks without overwriting the saved preference.
             Assert.AreEqual(about.HistoryVersions.First(), about.SelectedVersion);
@@ -94,7 +92,6 @@ public sealed class UpdateSettingsSurfaceTests
         {
             about.Deactivate();
             SettingsManager.Current.Update = previousSettings;
-            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previousEndpoint);
             File.Delete(manifest);
         }
     }

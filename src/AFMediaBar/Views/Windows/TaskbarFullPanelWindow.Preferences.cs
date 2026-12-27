@@ -148,6 +148,7 @@ public partial class TaskbarFullPanelWindow
                 if (paletteChanged)
                 {
                     _hasArtworkPalette = false;
+                    RefreshPanelResizeCursors();
                     ApplyCapsuleGlassAppearance();
                 }
                 ApplyPlayerVisualTheme();
@@ -405,6 +406,7 @@ public partial class TaskbarFullPanelWindow
 
         if (_panelPreferencesWindow is { } previous)
         {
+            if (previous.MaterialDialogActive) return;
             if (ReferenceEquals(previous.Owner, this))
             {
                 previous.ReactivateSheet();
@@ -450,7 +452,7 @@ public partial class TaskbarFullPanelWindow
 
     private void CloseOwnedPanelPreferences()
     {
-        if (_panelPreferencesWindow is not { } settings || !ReferenceEquals(settings.Owner, this)) return;
+        if (_panelPreferencesWindow is not { MaterialDialogActive: false } settings || !ReferenceEquals(settings.Owner, this)) return;
 
         _panelPreferencesWindow = null;
         settings.NavigateToAboutUpdateRequested -= PreferencesWindow_NavigateToAboutUpdateRequested;
@@ -460,6 +462,7 @@ public partial class TaskbarFullPanelWindow
         settings.Closed -= PreferencesWindow_Closed;
         settings.Close();
         UpdateGearVisibility();
+        ReviewPanelFocusAfterPopup();
     }
 
     private void PreferencesWindow_Closing(object? sender, CancelEventArgs e) =>
@@ -490,7 +493,7 @@ public partial class TaskbarFullPanelWindow
         bool active = IsActive || (restoreFocus && await ActivatePanelAsync());
         if (!Current()) return;
         if (active && IsActive) PanelMoreButton.Focus();
-        else if (!IsActive && !IsMouseOver && !KeepsPanelOpen) RequestClose();
+        else if (!_passiveForeground.HasValue) ReviewPanelFocusAfterPopup();
     }
 
     private void UpdatePanelPreferenceButtons()
@@ -599,7 +602,10 @@ public partial class TaskbarFullPanelWindow
     {
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
-            if (!_preferencesDisposed && !_isClosing && !IsActive && !IsMouseOver && !KeepsPanelOpen)
+            if (_preferencesDisposed || _isClosing || !IsVisible || IsActive || KeepsPanelOpen || _quickLaunchMenuOpen) return;
+            if (IsMouseOver)
+                _passiveForeground ??= Classes.Interop.NativeMethods.GetForegroundWindow();
+            else
                 RequestClose();
         }));
     }
@@ -619,6 +625,7 @@ public partial class TaskbarFullPanelWindow
                 if (!_preferencesDisposed && !_isClosing)
                 {
                     _hasArtworkPalette = false;
+                    RefreshPanelResizeCursors();
                     ApplyCapsuleGlassAppearance();
                     ApplyQQMusicLegacyStripTheme();
                     RefreshCardPopupGlass();

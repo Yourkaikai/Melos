@@ -21,6 +21,9 @@ public sealed class GradFlowColorPicker : Button
     private readonly Border _swatch = new() { Width = 14, Height = 14, CornerRadius = new(4), BorderThickness = new(1), Margin = new(0, 0, 6, 0) };
     private readonly TextBlock _label = new() { FontSize = 11.5, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center };
     private Popup? _popup;
+    internal bool IsEditing => _popup?.IsOpen == true;
+    internal event Action? EditingStarted;
+    internal event Action? EditingCanceled;
     private TextBox? _hex;
     private Slider[]? _channels;
     private Border? _preview;
@@ -45,7 +48,8 @@ public sealed class GradFlowColorPicker : Button
     public GradFlowColorPicker()
     {
         _swatch.SetResourceReference(Border.BorderBrushProperty, "AfSettingsButtonHoverStrokeBrush");
-        _label.SetResourceReference(TextBlock.ForegroundProperty, "AfSettingsPrimaryTextBrush");
+        Loaded += (_, _) => Translations.LanguageChanged += OnLanguageChanged;
+        Unloaded += (_, _) => Translations.LanguageChanged -= OnLanguageChanged;
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
         row.Children.Add(_swatch);
         row.Children.Add(_label);
@@ -57,6 +61,12 @@ public sealed class GradFlowColorPicker : Button
         IsEnabledChanged += (_, _) => { if (!IsEnabled) DismissPopup(); };
         IsVisibleChanged += (_, _) => { if (!IsVisible) DismissPopup(); };
     }
+
+    private void OnLanguageChanged(object? sender, EventArgs e) => Dispatcher.InvokeAsync(() =>
+    {
+        if (_validation?.Visibility == Visibility.Visible)
+            SetHexValidation(Translations.Get("Panel.Preferences.Material.InvalidHex"));
+    });
 
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
@@ -85,6 +95,7 @@ public sealed class GradFlowColorPicker : Button
         if (_popup!.IsOpen) return;
 
         _openingHex = Hex;
+        EditingStarted?.Invoke();
         RefreshPopup();
         var motion = MotionPolicy.ResolveCurrent();
         if (UseSettingsPalette)
@@ -114,7 +125,11 @@ public sealed class GradFlowColorPicker : Button
 
         var openingHex = _openingHex;
         DismissPopup();
-        if (openingHex is not null) SetEditedColor(openingHex);
+        if (openingHex is not null)
+        {
+            if (EditingCanceled is null) SetEditedColor(openingHex);
+            else EditingCanceled();
+        }
         Focus();
         return true;
     }
@@ -166,7 +181,7 @@ public sealed class GradFlowColorPicker : Button
         body.Children.Add(input);
 
         _validation = new TextBlock { Margin = new(0, 5, 0, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
-        _validation.SetResourceReference(TextBlock.ForegroundProperty, "SystemFillColorCautionBrush");
+        _validation.SetResourceReference(TextBlock.ForegroundProperty, "AfSettingsValidationBrush");
         AutomationProperties.SetLiveSetting(_validation, AutomationLiveSetting.Polite);
         body.Children.Add(_validation);
 
@@ -183,7 +198,7 @@ public sealed class GradFlowColorPicker : Button
 
             var slider = new Slider { Minimum = 0, Maximum = 255, TickFrequency = 1, IsSnapToTickEnabled = true, Height = 26 };
             slider.SetResourceReference(StyleProperty, settingsOwner is null ? "HiFiSlider" : "PrefsSlider");
-            AutomationProperties.SetName(slider, ChannelNames[i]);
+            slider.SetResourceReference(AutomationProperties.NameProperty, "Loc.Panel.Preferences.Material.Channel." + ChannelNames[i]);
             Grid.SetColumn(slider, 1);
             row.Children.Add(slider);
             _channels[i] = slider;
@@ -213,7 +228,7 @@ public sealed class GradFlowColorPicker : Button
             CornerRadius = new(settingsOwner is null ? 12 : 14),
             SnapsToDevicePixels = false,
             IsHitTestVisible = false,
-            Effect = new DropShadowEffect
+            Effect = SystemParameters.HighContrast ? null : new DropShadowEffect
             {
                 BlurRadius = settingsOwner is null ? 20 : 24,
                 Direction = 270,
@@ -222,6 +237,7 @@ public sealed class GradFlowColorPicker : Button
                 Color = Colors.Black
             }
         };
+        shadow.SetResourceReference(VisibilityProperty, "AfPopupShadowVisibility");
         shadow.SetResourceReference(Border.BackgroundProperty, "AfSettingsPlayerMenuSurfaceBrush");
 
         var border = new Border
@@ -371,7 +387,7 @@ public sealed class GradFlowColorPicker : Button
         _hex.ToolTip = message;
         AutomationProperties.SetHelpText(_hex, message ?? string.Empty);
         if (UseSettingsPalette)
-            _hex.SetResourceReference(BorderBrushProperty, message is null ? "AfSettingsStrokeBrush" : "SystemFillColorCautionBrush");
+            _hex.SetResourceReference(BorderBrushProperty, message is null ? "AfSettingsStrokeBrush" : "AfSettingsValidationBrush");
         _validation.Text = message ?? string.Empty;
         _validation.Visibility = message is null ? Visibility.Collapsed : Visibility.Visible;
     }

@@ -51,6 +51,7 @@ internal sealed partial class GameCapsuleWindow
         // A reset in the main settings can also restore the detached capsule.
         if (_closed || !_landed || _preferences != null || _route != null || _resizeEdge != 0 || _returning || _inFlight) return;
         var settings = SettingsManager.Current.TaskbarExperience;
+        if (_desktopAnchor != settings.FloatingCapsulePosition) RecoverDesktopPosition();
         ApplyFloatingAppearance(settings.FloatingCapsuleWidth, settings.FloatingCapsuleOpacityPercent,
             new(_position.X + ActualWidth * _dpi / 2, _position.Y + ActualHeight * _dpi / 2));
         if (_desktopAnchor != settings.FloatingCapsulePosition)
@@ -90,6 +91,11 @@ internal sealed partial class GameCapsuleWindow
         if (point.X <= 12) return -1;
         return point.X >= ActualWidth - 12 ? 1 : 0;
     }
+
+    private void RefreshResizeTooltip(object? sender, EventArgs e) => Dispatcher.InvokeAsync(() =>
+    {
+        if (!_closed && _back.ToolTip is not null) _back.ToolTip = Translations.Get("FloatingCapsule.Resize");
+    });
 
     private void ShowResizeCursor(bool resize)
     {

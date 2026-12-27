@@ -29,3 +29,8 @@ test('rename requires renewed consent, removal only needs verified identity', ()
   assert.throws(() => change(next, remove));
   assert.deepEqual(change(next, { ...remove, verified: true }), []);
 });
+
+test('BUG-1347: a directory must be sorted and fit the desktop reader', () => {
+  assert.throws(() => validate(['Zulu', 'Alpha']));
+  assert.throws(() => validate(Array.from({ length: 2001 }, (_, i) => 'Name' + String(i).padStart(4, '0'))));
+});

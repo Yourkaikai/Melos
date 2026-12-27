@@ -48,7 +48,7 @@ public partial class TaskBarMediaControl
     private void TaskbarFavoriteButton_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        if (_isConnected && TaskbarFavoriteHoverSurface.IsHitTestVisible && TaskbarFavoriteButton.IsEnabled &&
+        if (_isConnected && (TaskbarFavoriteHoverSurface.IsHitTestVisible || Window.GetWindow(this) is GameCapsuleWindow) && TaskbarFavoriteButton.IsEnabled &&
             SettingsManager.Current.TaskbarExperience.FavoriteVisible && SettingsManager.Current.QQMusicFavorite.Enabled &&
             !ShouldSuppressSurfaceClick())
             FavoriteRequested?.Invoke(this, _favoriteState);

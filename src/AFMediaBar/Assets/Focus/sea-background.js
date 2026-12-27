@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 'calm3';
+  const VERSION = '20261227-focus';
   const { poster: posterPath, swatch } = window.focusCatalog.STAGE_MAP.sea;
   const hd = { poster: posterPath, video: `sea/water.mp4?v=${VERSION}` };
   const uhd = { poster: `sea/water-4k.webp?v=${VERSION}`, video: `sea/water-4k.mp4?v=${VERSION}` };
@@ -77,6 +77,7 @@
 
   function clearBridge() {
     if (bridgeCanvas) {
+      bridgeCanvas.width = bridgeCanvas.height = 1;
       bridgeCanvas.remove();
       bridgeCanvas = null;
     }
@@ -214,6 +215,7 @@
     clearBridge();
     reflection?.remove();
     reflection = null;
+    if (caustics) caustics.width = caustics.height = 1;
     caustics?.remove();
     caustics = null;
     gleam = 0;

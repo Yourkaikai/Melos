@@ -17,6 +17,8 @@ public sealed class LyricsService
     private static readonly TimeSpan QqDesktopHeadStart = TimeSpan.FromMilliseconds(650);
 
     internal MusicPlayer2LocalLyrics LocalLyrics { get; init; } = new();
+    private volatile LocalLyricsFolder _folder = new();
+    internal void RefreshLocalFolder() => _folder = new();
     private readonly IReadOnlyList<ILyricsProvider> _providers;
     private readonly TimeSpan _perSourceBudget;
     private readonly TimeSpan _totalBudget;
@@ -73,10 +75,12 @@ public sealed class LyricsService
         var settings = SettingsManager.Current;
         request = Prepare(request, settings);
         var providers = Sources(request, settings, out _).DistinctBy(p => p.SourceName).ToArray();
+        var folder = _folder.FindAsync(settings.LyricsFolder, request, cancellationToken, refresh: true);
         var results = await Task.WhenAll(providers.Select(p =>
             TryProviderAsync(p, request, ProviderBudget(p, _totalBudget), cancellationToken))).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        var choices = new List<LyricsAlternative>();
+        var choices = (await folder.ConfigureAwait(false)).ToList();
+        cancellationToken.ThrowIfCancellationRequested();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < results.Length; i++)
         {
@@ -112,6 +116,16 @@ public sealed class LyricsService
             var chosen = await chosenLookup;
             cancellationToken.ThrowIfCancellationRequested();
             if (chosen?.TimingKey == choice!.Entry && LyricsAlternative.CanDisplay(chosen)) return chosen;
+        }
+        // An explicit recording choice wins. Otherwise try the user's folder before any online search.
+        if (settings.LyricsFolder is { } path)
+        {
+            var localFiles = await _folder.FindAsync(path, request, cancellationToken, refresh: false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (choice?.Provider == LocalLyricsFolder.Provider &&
+                localFiles.FirstOrDefault(item => item.Lyrics.TimingKey == choice.Entry) is { } saved) return saved.Lyrics;
+            if (localFiles.Count == 1 || (localFiles.Count > 1 && localFiles[0].ArtistConfirmed && !localFiles[1].ArtistConfirmed))
+                return localFiles[0].Lyrics;
         }
         // Local lyrics still work with every online catalog disabled.
         if (MusicPlayer2LocalLyrics.Supports(request.SourceAppId))

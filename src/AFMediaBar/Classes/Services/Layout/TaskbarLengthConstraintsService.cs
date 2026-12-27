@@ -69,10 +69,7 @@ public sealed class TaskbarLengthConstraintsService
             foreach (var host in _directions.Values)
             {
                 if (!string.Equals(host.DeviceId, target, StringComparison.OrdinalIgnoreCase)) continue;
-                var direction = requested == LayoutOrientationMode.Auto ? host.Layout.Orientation : requested;
-                return direction == LayoutOrientationMode.Vertical
-                    ? host.Layout with { Orientation = direction }
-                    : new(direction, false, false, false);
+                return host.Layout;
             }
         }
         return new(requested == LayoutOrientationMode.Auto ? LayoutOrientationMode.Horizontal : requested, false, false, false);

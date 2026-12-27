@@ -138,6 +138,9 @@ internal static partial class SettingsGlassPalette
         Put("Stroke", paneBevel, SystemColors.WindowTextBrush);
         Put("StrokeHover", controlBevel, SystemColors.HighlightBrush);
         Put("Divider", subtleLine, SystemColors.GrayTextBrush);
+        Put("Validation", Tone("#FFADB7", "#922037"), SystemColors.WindowTextBrush);
+        Put("Credential", Tone("#DCF0F4FA", "#484D56"), SystemColors.ControlTextBrush);
+        palette["AfPopupShadowVisibility"] = highContrast ? Visibility.Collapsed : Visibility.Visible;
         Put("PrimaryText", Tone("#F3F6FC", "#181A1F"), SystemColors.WindowTextBrush);
         Put("MutedText", Tone("#C4CEDF", "#464B55"), SystemColors.WindowTextBrush);
         Put("SubtleText", Tone("#9DA8BA", "#5B616C"), SystemColors.WindowTextBrush);

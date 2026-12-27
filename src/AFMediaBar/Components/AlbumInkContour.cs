@@ -1,4 +1,5 @@
 using System.Windows;
+using AFMediaBar.Classes.Services;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 
@@ -11,6 +12,10 @@ internal sealed class AlbumInkContour : ShaderEffect
         RegisterPixelShaderSamplerProperty("Input", typeof(AlbumInkContour), 0);
     private static readonly DependencyProperty InkProperty = DependencyProperty.Register(
         "Ink", typeof(Color), typeof(AlbumInkContour), new UIPropertyMetadata(Colors.Black, PixelShaderConstantCallback(1)));
+
+    internal static AlbumInkContour? Resolve(Visual target, bool cloudPink, Color ink) =>
+        cloudPink && HardwarePerformanceTierPolicy.CurrentBudget.AllowBlueNoiseDither &&
+            MotionPolicy.SupportsPixelShader3(target) ? new AlbumInkContour(ink) : null;
 
     internal AlbumInkContour(Color ink)
     {

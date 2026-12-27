@@ -76,7 +76,7 @@ export function PersistentTaskbar({
   // Close popups on outside click or Escape
   useEffect(() => {
     if (!expanded && !startOpen) return;
-    function onPointerDown(e: PointerEvent) {
+    function onPointerDown(e: PointerEvent | FocusEvent) {
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-taskbar-trigger="true"]')) {
         if (startOpen) setStartOpen(false);
@@ -103,12 +103,21 @@ export function PersistentTaskbar({
       }
     }
     document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('focusin', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('focusin', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [expanded, startOpen, onCloseExpanded]);
+
+  const hidden = !dragHover && (surface === 'top' || surface === 'taskbar' || surface === 'water-studio');
+  useLayoutEffect(() => {
+    if (!hidden) return;
+    if (expanded) onCloseExpanded();
+    if (startOpen) setStartOpen(false);
+  }, [hidden, expanded, startOpen, onCloseExpanded]);
 
   const styleVars = {
     '--tb-album': track.palette,
@@ -125,7 +134,7 @@ export function PersistentTaskbar({
   return (
     <div
       ref={dockRef}
-      hidden={!expanded && !startOpen && !dragHover && (surface === 'top' || surface === 'taskbar' || surface === 'water-studio')}
+      hidden={hidden}
       style={styleVars}
       className={
         'win-dock' +
@@ -222,7 +231,7 @@ export function PersistentTaskbar({
             expanded={expanded} panel="live-taskbar-flyout" ambientPaused={ambientPaused}
             onExpand={() => { setStartOpen(false); onToggleExpanded(); }} />
           {(dragHover || dropActive || player.error) && (
-            <span className="dock-note" role="status">
+            <span className="dock-note" data-error={!!player.error} role="status">
               {player.error ? (zh ? '试听加载失败，点播放重试。' : 'Preview failed. Press Play to retry.')
                 : (zh ? '松手放入任务栏' : 'Drop into the taskbar')}
             </span>

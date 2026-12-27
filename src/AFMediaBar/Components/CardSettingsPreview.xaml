@@ -69,6 +69,14 @@
                                         <Ellipse x:Name="RecordEdge" Margin="9" StrokeThickness="1" IsHitTestVisible="False" />
                                     </Grid>
                                 </Viewbox>
+                                <Viewbox x:Name="ContrastTurntable" Stretch="Uniform" Visibility="Collapsed">
+                                    <Grid Width="190" Height="170" Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
+                                        <Ellipse Width="148" Height="148" HorizontalAlignment="Left" Margin="14,0,0,0"
+                                                 Stroke="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" StrokeThickness="4" />
+                                        <Ellipse Width="64" Height="64" Margin="0,0,14,0" Fill="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                                        <Path Data="M 168,27 L 160,77 Q 159,87 151,96 L 134,117" Stroke="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" StrokeThickness="5"/>
+                                    </Grid>
+                                </Viewbox>
                                 <Viewbox x:Name="Turntable" Stretch="Uniform" Visibility="Collapsed">
                                     <Grid Width="190" Height="170">
                                         <components:MatteVinylDisc Width="148" Height="148" HorizontalAlignment="Left" Margin="14,0,0,0" />

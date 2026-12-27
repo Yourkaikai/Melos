@@ -187,6 +187,7 @@ internal sealed partial class GameCapsuleWindow
         _motionStart = Stopwatch.GetTimestamp();
         if (_animating) return;
         _animating = true;
+        _nextMotionFrameTick = 0;
         CompositionTarget.Rendering += MotionFrame;
     }
 
@@ -204,9 +205,12 @@ internal sealed partial class GameCapsuleWindow
         if (next != _position) MoveTo(next);
     }
 
+    private long _nextMotionFrameTick;
+
     private void MotionFrame(object? sender,EventArgs e)
     {
         if (!_animating || _closed) return;
+        if (!AFMediaBar.Classes.Services.DisplayRefreshRatePolicy.AcceptAnimationFrame(ref _nextMotionFrameTick, Stopwatch.GetTimestamp())) return;
         double elapsed = Stopwatch.GetElapsedTime(_motionStart).TotalMilliseconds;
         double t = _gliding ? CapsuleFlight.Dock(elapsed) : CapsuleFlight.Pickup(elapsed);
         if (_gliding) MoveAlongStroke(t);
@@ -236,8 +240,8 @@ internal sealed partial class GameCapsuleWindow
             double from = element.Opacity;
             element.BeginAnimation(OpacityProperty,null);
             element.Opacity = value;
-            if (motion) element.BeginAnimation(OpacityProperty,new DoubleAnimation(from,value,
-                TimeSpan.FromMilliseconds(ms)) { FillBehavior = FillBehavior.Stop });
+            if (motion) element.BeginAnimation(OpacityProperty,DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(from,value,
+                TimeSpan.FromMilliseconds(ms)) { FillBehavior = FillBehavior.Stop }));
         }
         if (hint == null)
         {
@@ -306,8 +310,8 @@ internal sealed partial class GameCapsuleWindow
         if (!motion) return;
         double end = dx == 0 ? 0 : x;
         offset.BeginAnimation(dx == 0 ? TranslateTransform.YProperty : TranslateTransform.XProperty,
-            new DoubleAnimation(end-(dx+dy)*5,end,TimeSpan.FromMilliseconds(148))
-            { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop });
+            DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(end-(dx+dy)*5,end,TimeSpan.FromMilliseconds(148))
+            { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop }));
     }
 
     private void HideForFlight()
@@ -323,11 +327,11 @@ internal sealed partial class GameCapsuleWindow
         Close();
     }
 
-    private void SyncFocus()
+    internal void SyncFocus()
     {
         if (!_landed || _closed || _returning || _inFlight || _landing) return;
         bool covered = FocusLyricsWindow.FullscreenOn(MonitorUtil.GetMonitor(_handle)) != 0 ||
-            _passive && (!SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled ||
+            _passive && (_awaitingTrack || !SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled ||
                          _snapshot is not { IsConnected: true, IsPlaying: true });
         if (_pointerAvoidance.IsHidden)
         {
@@ -341,8 +345,8 @@ internal sealed partial class GameCapsuleWindow
         {
             _back.BeginAnimation(OpacityProperty,null);
             if (!covered && Animate)
-                _back.BeginAnimation(OpacityProperty,new DoubleAnimation(0,_back.Opacity,TimeSpan.FromMilliseconds(153))
-                    { FillBehavior = FillBehavior.Stop });
+                _back.BeginAnimation(OpacityProperty,DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(0,_back.Opacity,TimeSpan.FromMilliseconds(153))
+                    { FillBehavior = FillBehavior.Stop }));
             Opacity = covered ? 0 : 1;
         }
     }

@@ -32,6 +32,16 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
         IsVisibleChanged += (_, _) => ViewModel.FlyoutVisible = IsVisible;
         DataContext = viewModel;
         InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            Wpf.Ui.Appearance.ApplicationThemeManager.Changed += OnFlyoutThemeChanged;
+            SystemParameters.StaticPropertyChanged += OnFlyoutSystemChanged;
+        };
+        Unloaded += (_, _) =>
+        {
+            Wpf.Ui.Appearance.ApplicationThemeManager.Changed -= OnFlyoutThemeChanged;
+            SystemParameters.StaticPropertyChanged -= OnFlyoutSystemChanged;
+        };
         _preferredMaxHeight = MaxHeight;
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,
             new Action(() =>
@@ -86,13 +96,14 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
 
     private void OutputDevice_OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if (sender is System.Windows.Controls.ComboBox { IsDropDownOpen: true } || e.Delta == 0) return;
         ViewModel.PreviewOutputDeviceWheel(e.Delta);
         e.Handled = true;
     }
 
     private void ApplicationVolumeSlider_OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (sender is Slider { DataContext: ApplicationVolumeItemViewModel application })
+        if (e.Delta != 0 && sender is Slider { IsKeyboardFocusWithin: true, DataContext: ApplicationVolumeItemViewModel application })
         {
             application.SetApplyImmediately(false);
             var notches = Math.Max(1, Math.Abs(e.Delta) / Mouse.MouseWheelDeltaForOneLine);
@@ -229,5 +240,20 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
             FlyoutShadow.SetResourceReference(Border.EffectProperty, "AfFlyoutShadowEffect");
         else
             FlyoutShadow.Effect = null;
+    }
+
+    private void OnFlyoutThemeChanged(Wpf.Ui.Appearance.ApplicationTheme theme, System.Windows.Media.Color accent) =>
+        Dispatcher.InvokeAsync(RefreshFlyoutEffects);
+
+    private void OnFlyoutSystemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SystemParameters.HighContrast) or nameof(SystemParameters.ClientAreaAnimation))
+            Dispatcher.InvokeAsync(RefreshFlyoutEffects);
+    }
+
+    private void RefreshFlyoutEffects()
+    {
+        if (!IsLoaded) return;
+        ApplyMotionEffects();
     }
 }

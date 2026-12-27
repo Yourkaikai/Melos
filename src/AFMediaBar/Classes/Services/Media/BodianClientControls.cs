@@ -136,7 +136,7 @@ internal static class BodianClientControls
         try
         {
             token.ThrowIfCancellationRequested();
-            if (!OwnsWindow(window, expectedPid)) return false;
+            if (!OwnsWindow(window, expectedPid) || !BackgroundPlayerWindow.Responsive(window, expectedPid)) return false;
 
             var root = AutomationElement.FromHandle(window);
             if (root is null) return false;

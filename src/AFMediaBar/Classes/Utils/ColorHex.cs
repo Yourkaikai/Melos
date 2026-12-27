@@ -33,7 +33,7 @@ public static class ColorHex
         if (value.Length is not (6 or 8))
             return false;
 
-        if (!uint.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var packed))
+        if (!uint.TryParse(value, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var packed))
             return false;
 
         color = value.Length == 6

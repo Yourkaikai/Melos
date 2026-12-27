@@ -62,7 +62,7 @@ public sealed class SpatialAudioService
     /// </summary>
     public void OpenSystemSettings()
     {
-        Process.Start(new ProcessStartInfo("ms-settings:sound-devices") { UseShellExecute = true });
+        using var launched = Process.Start(new ProcessStartInfo("ms-settings:sound-devices") { UseShellExecute = true });
     }
 
     internal static string? ActiveFormat(string? active) =>

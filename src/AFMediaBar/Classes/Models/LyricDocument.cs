@@ -9,7 +9,12 @@ namespace AFMediaBar.Classes.Models;
 /// <param name="Start">起始秒数 / Start in seconds.</param>
 /// <param name="End">结束秒数 / End in seconds.</param>
 /// <param name="Text">该时间片的文本 / Text of this span.</param>
-public readonly record struct LyricWord(double Start, double End, string Text);
+public readonly record struct LyricWord(double Start, double End, string Text)
+{
+    /// <summary>源歌词经过清洗后的字符位置。/ UTF-16 offset after lyric cleanup.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? TextStart { get; init; }
+}
 
 /// <summary>
 /// 歌词同步级别：决定是否具备逐字擦亮的条件。
@@ -80,9 +85,7 @@ public sealed class LyricLine
     public string? Romanization { get; init; }
 
     /// <summary>
-    /// 该行是否附带背景人声：附带的子行文本已按括号并入 <see cref="Text"/>，这里只描述行的性质。
-    /// Whether the line carries a background vocal: the attached sub-line has already been folded into
-    /// <see cref="Text"/> in parentheses, so this only describes the nature of the line.
+    /// 是否为独立计时的背景人声行。/ Whether this is a separately timed backing vocal.
     /// </summary>
     public bool IsBackground { get; init; }
 }

@@ -133,9 +133,7 @@ public static class SolidCardThemePalette
     public static bool IsLightSurface(Color background)
     {
         var opaque = Color.FromRgb(background.R, background.G, background.B);
-        double darkInkContrast = PanelArtworkPalettePolicy.ContrastRatio(LightSurfaceInk, opaque);
-        double whiteInkContrast = PanelArtworkPalettePolicy.ContrastRatio(DarkSurfaceInk, opaque);
-        return darkInkContrast > whiteInkContrast;
+        return ComputeRelativeLuminance(opaque) >= .179;
     }
 
     /// <summary>返回适合当前纯色底面的主前景色（深墨 <c>#181C24</c> 或纯白 <c>#FFFFFF</c>）。 / Returns the primary foreground ink for the solid surface.</summary>
@@ -234,10 +232,10 @@ public static class SolidCardThemePalette
                 OrbButtonBorder: Color.FromArgb(0x28, ink.R, ink.G, ink.B),
                 OrbButtonInk: ink,
                 ProgressTrack: Color.FromArgb(trackAlpha, ink.R, ink.G, ink.B),
-                ProgressTail: Color.FromArgb(0xCC, accentDark.R, accentDark.G, accentDark.B),
+                ProgressTail: ContrastInk(Color.FromArgb(0xCC, accentDark.R, accentDark.G, accentDark.B), surface),
                 ProgressTip: ink,
                 ProgressGlow: Color.FromArgb(0x36, accentDark.R, accentDark.G, accentDark.B),
-                HeartActive: neutral ? ink : Color.FromRgb(0xD9, 0x3F, 0x4C))
+                HeartActive: neutral ? ink : ContrastInk(Color.FromRgb(0xD9, 0x3F, 0x4C), surface))
                 { UsesNeutralSolidInk = neutral };
         }
 
@@ -282,10 +280,10 @@ public static class SolidCardThemePalette
             OrbButtonBorder: Color.FromArgb(0x3C, 0xFF, 0xFF, 0xFF),
             OrbButtonInk: whiteInk,
             ProgressTrack: Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF),
-            ProgressTail: Color.FromArgb(0xCC, softPeak.R, softPeak.G, softPeak.B),
+            ProgressTail: ContrastInk(Color.FromArgb(0xCC, softPeak.R, softPeak.G, softPeak.B), surface),
             ProgressTip: whiteInk,
             ProgressGlow: Color.FromArgb(0x64, softPeak.R, softPeak.G, softPeak.B),
-            HeartActive: neutral ? whiteInk : Color.FromRgb(0xF5, 0x67, 0x76))
+            HeartActive: neutral ? whiteInk : ContrastInk(Color.FromRgb(0xF5, 0x67, 0x76), surface))
             { UsesNeutralSolidInk = neutral };
     }
 }

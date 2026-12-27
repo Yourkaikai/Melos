@@ -657,3 +657,30 @@ body.is-fullscreen.is-window-active #studio-popover.is-peeking #studio-peek { cu
   #studio-popover .studio-tabs button:focus-visible { outline: 2px dotted Highlight; }
   #studio-popover canvas, .stage-viewport::after { display: none; }
 }
+
+@media (forced-colors: active) {
+  #ink-auto .ink-pill::before, #ink-auto .ink-pill::after {
+    forced-color-adjust: none;
+    border: 1px solid ButtonText;
+    background: Canvas;
+  }
+  #ink-auto .ink-pill::after { background: ButtonText; }
+  #ink-auto .ink-pill[aria-pressed="true"]::before { background: Highlight; }
+  #ink-auto .ink-pill[aria-pressed="true"]::after { background: HighlightText; }
+  #stage-gallery .stage-tile {
+    grid-template: auto / minmax(0, 1fr);
+    min-height: 38px;
+    height: auto;
+    color: ButtonText;
+    border: 1px solid ButtonBorder;
+  }
+  #stage-gallery .stage-tile__info { display: block; position: static; }
+  #stage-gallery .stage-tile[aria-pressed="true"] { border-color: Highlight; }
+  #studio-popover .lab-submit, #studio-done { border: 1px solid ButtonBorder; }
+}
+
+@media (pointer: coarse) and (max-height: 420px) {
+  #studio-popover { overflow-y: auto; }
+  #stage-gallery { overflow: visible; }
+  #stage-gallery .gallery-scroll { min-height: 92px; }
+}

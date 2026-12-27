@@ -123,12 +123,20 @@ public sealed class SettingsScene : Decorator
             RefreshPlayback();
     }
 
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property == OpacityProperty && IsLoaded) RefreshPlayback();
+    }
+
     private void RefreshPlayback()
     {
         if (_power?.CurrentLevel >= AFMediaBar.Classes.Abstractions.MemoryPruneLevel.DisplayOff ||
-            !IsLoaded || !IsVisible || _window?.WindowState == WindowState.Minimized)
+            !IsLoaded || !IsVisible || Opacity <= .001 || _window?.WindowState == WindowState.Minimized)
         {
             _clock.Stop();
+            _canvas.Effect = null;
+            _blurLayer.Effect = null;
             return;
         }
 

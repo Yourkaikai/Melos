@@ -35,6 +35,8 @@ public static class LyricPlaceholderPolicy
         "純音樂，請欣賞",
         "纯音乐，请欣赏",
         "纯音乐请欣赏",
+        "纯音乐请您欣赏",
+        "純音樂請您欣賞",
         "此歌曲为没有填词的纯音乐",
         "此歌曲為沒有填詞的純音樂",
         "instrumental",
@@ -47,7 +49,7 @@ public static class LyricPlaceholderPolicy
     private static readonly char[] EdgeTrimChars =
     [
         '（', '）', '(', ')', '[', ']', '【', '】', '《', '》',
-        '，', ',', '。', '.', '、', '~', '～', '-', '—', ':', '：', ';', '；'
+        '，', ',', '。', '.', '、', '~', '～', '-', '—', ':', '：', ';', '；', '!', '！', '♪', '♫'
     ];
 
     private static readonly string[] NormalizedMarkers = BuildNormalizedMarkers();
@@ -115,18 +117,19 @@ public static class LyricPlaceholderPolicy
     /// </summary>
     private static string Normalize(string text)
     {
+        text = TrackText.Clean(text);
         var span = text.AsSpan().Trim().Trim(EdgeTrimChars).Trim();
         if (span.IsEmpty)
             return string.Empty;
 
-        int wsIndex = span.IndexOfAny(' ', '\u3000', '\t');
+        int wsIndex = span.IndexOfAny(" \u3000\t，,、！!♪♫\u200b\uFEFF\u2060");
         if (wsIndex < 0)
             return span.Length == text.Length ? text : span.ToString();
 
         int kept = 0;
         for (int i = 0; i < span.Length; i++)
         {
-            if (span[i] is not (' ' or '\u3000' or '\t'))
+            if (span[i] is not (' ' or '\u3000' or '\t' or '，' or ',' or '、' or '！' or '!' or '♪' or '♫' or '\u200b' or '\uFEFF' or '\u2060'))
                 kept++;
         }
 
@@ -143,7 +146,7 @@ public static class LyricPlaceholderPolicy
             for (int i = 0; i < span.Length; i++)
             {
                 char ch = span[i];
-                if (ch is not (' ' or '\u3000' or '\t'))
+                if (ch is not (' ' or '\u3000' or '\t' or '，' or ',' or '、' or '！' or '!' or '♪' or '♫' or '\u200b' or '\uFEFF' or '\u2060'))
                     buffer[write++] = ch;
             }
 

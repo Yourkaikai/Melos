@@ -304,7 +304,7 @@ public partial class TaskBarMediaControl
 
         if (TryGetFollowWindow(out var sungWidth, out var windowWidth, out _, out _))
         {
-            var visibleWidth = double.IsFinite(SongLyrics.Width) ? Math.Min(sungWidth, SongLyrics.Width) : sungWidth;
+            var visibleWidth = Math.Min(sungWidth, ResolveLyricGradientWidth());
             if (visibleWidth < LyricHighlightMinimumWidth)
             {
                 ApplyLyricKaraokeGradient(ResolveFollowInset(SongLyrics.TextAlignment, windowWidth), 0);
@@ -316,7 +316,12 @@ public partial class TaskBarMediaControl
             return;
         }
 
-        EnsureLyricTextWidth(line);
+        if (_isVertical && SongLyrics.TextWrapping == TextWrapping.Wrap && SongLyrics.ActualWidth > 0 &&
+            _activeLyricTextWidth > SongLyrics.ActualWidth && _activeLyric.Length > 0)
+        {
+            ApplyWrappedLyricProgress(progress.Value);
+            return;
+        }
         var width = LyricHighlightPolicy.ResolveClipWidth(progress.Value, _activeLyricTextWidth);
         var left = ResolveLyricInset(SongLyrics.TextAlignment);
         if (width < LyricHighlightMinimumWidth)
@@ -355,9 +360,9 @@ public partial class TaskBarMediaControl
         if (UsesCapsuleGlyphs)
         {
             if (!double.IsFinite(position)) return null;
-            var cues = _capsuleCues ??= CapsuleLyricCues.From(line);
+            var cues = _capsuleCues ??= CapsuleLyricCues.ForDisplay(line, _activeLyric);
             return cues.Groups.Length > 0 && line.End > line.Start
-                ? cues.SourceProgress(position, line.Text.Length) : null;
+                ? cues.SourceProgress(position, _activeLyric.Length) : null;
         }
         return LyricHighlightPolicy.ResolveProgress(line, position, _lineStartedAt);
     }
@@ -377,7 +382,7 @@ public partial class TaskBarMediaControl
                 ? SongLyrics.ActualWidth
                 : double.NaN);
         if (ReferenceEquals(_measuredLyricLine, line) &&
-            string.Equals(_measuredLyricText, line.Text, StringComparison.Ordinal) &&
+            string.Equals(_measuredLyricText, _activeLyric, StringComparison.Ordinal) &&
             Math.Abs(_measuredLyricFontSize - fontSize) < 0.01 &&
             (double.IsNaN(availableWidth) && double.IsNaN(_measuredLyricAvailableWidth) ||
              Math.Abs(_measuredLyricAvailableWidth - availableWidth) < 0.01))
@@ -386,10 +391,10 @@ public partial class TaskBarMediaControl
         }
 
         _measuredLyricLine = line;
-        _measuredLyricText = line.Text;
+        _measuredLyricText = _activeLyric;
         _measuredLyricFontSize = fontSize;
         _measuredLyricAvailableWidth = availableWidth;
-        _activeLyricTextWidth = MeasureTextWidthExact(line.Text, SongLyrics);
+        _activeLyricTextWidth = MeasureTextWidthExact(_activeLyric, SongLyrics);
     }
 
     /// <summary>
@@ -464,8 +469,43 @@ public partial class TaskBarMediaControl
         ApplyInlinePreviewForeground();
     }
 
+    private void ApplyWrappedLyricProgress(double progress)
+    {
+        // BuildHighlightGeometry uses the shaped text's actual line breaks and bidi runs.
+        // Reuse the fill until another complete grapheme has been sung.
+        int end = Math.Clamp((int)Math.Floor(_activeLyric.Length * progress), 0, _activeLyric.Length);
+        if (end < _activeLyric.Length) end = MarqueeTextBoundary.SnapBackward(_activeLyric, end);
+        var bright = ResolveKaraokeBrightColor();
+        var dim = ResolveKaraokeDimColor(bright);
+        var key = (_activeLyric, end, SongLyrics.ActualWidth, SongLyrics.FontSize, SongLyrics.TextAlignment, bright, dim);
+        if (_wrappedKey == key && SongLyrics.Foreground is DrawingBrush) return;
+        var layout = FormatMarqueeText(_activeLyric, SongLyrics);
+        layout.MaxTextWidth = SongLyrics.ActualWidth;
+        layout.TextAlignment = SongLyrics.TextAlignment;
+        var box = new Rect(0, 0, SongLyrics.ActualWidth, Math.Max(layout.Height, SongLyrics.ActualHeight));
+        var fill = new DrawingGroup();
+        using (var context = fill.Open())
+        {
+            context.DrawRectangle(new SolidColorBrush(dim), null, box);
+            if (end > 0)
+                context.DrawGeometry(new SolidColorBrush(bright), null, layout.BuildHighlightGeometry(new Point(), 0, end));
+        }
+        var brush = new DrawingBrush(fill)
+        {
+            ViewboxUnits = BrushMappingMode.Absolute, ViewportUnits = BrushMappingMode.Absolute,
+            Viewbox = box, Viewport = box
+        };
+        brush.Freeze();
+        SongLyrics.Foreground = brush;
+        _wrappedKey = key;
+    }
+
+    private (string, int, double, double, TextAlignment, Color, Color)? _wrappedKey;
+
     private double ResolveLyricGradientWidth()
     {
+        if (GetMarqueeState(SongLyrics) is { Following: true } state && state.AvailableWidth > 0)
+            return state.AvailableWidth - Math.Min(0, state.OffsetDip);
         if (double.IsFinite(SongLyrics.Width) && SongLyrics.Width > 0)
             return SongLyrics.Width;
         if (double.IsFinite(SongLyrics.ActualWidth) && SongLyrics.ActualWidth > 0)
@@ -500,13 +540,16 @@ public partial class TaskBarMediaControl
         var width = Math.Max(1, ResolveLyricGradientWidth());
         var bright = ResolveKaraokeBrightColor();
         var dim = ResolveKaraokeDimColor(bright);
+        bool rtl = KineticLyricPresenter.UseRtlShaping(_activeLyric);
+        if (rtl && GetMarqueeState(SongLyrics) is not { Following: true })
+            leftInset = Math.Max(0, width - _activeLyricTextWidth - leftInset);
         var brightEnd = Math.Clamp(leftInset + Math.Max(0, sungWidthDip), leftInset, width);
 
         var brush = new LinearGradientBrush
         {
             MappingMode = BrushMappingMode.Absolute,
-            StartPoint = new Point(0, 0),
-            EndPoint = new Point(width, 0),
+            StartPoint = new Point(rtl ? Math.Min(width, SongLyrics.ActualWidth > 0 ? SongLyrics.ActualWidth : width) : 0, 0),
+            EndPoint = new Point(rtl ? Math.Min(0, SongLyrics.ActualWidth - width) : width, 0),
         };
 
         void AddStop(double offset, Color color)
@@ -599,23 +642,22 @@ internal sealed class CapsuleVocalTimeline
 
         var intervals = new List<(double Start, double End)>();
         bool canBridge = false;
+        var spans = new List<(double Start, double End, bool Break)>();
+        int next = 0;
         for (int i = 0; i < document.Lines.Count; i++)
         {
             var line = document.Lines[i];
             if (!double.IsFinite(line.Start)) continue;
             if (!IsVocalCaption(line.Text))
             {
-                if (canBridge)
-                {
-                    var prior = intervals[^1];
-                    intervals[^1] = (prior.Start, PanelMelodyPolicy.ResolveCapsuleVocalHoldEnd(prior.End, line.Start,
-                        duration, startsInstrumentalSection: true));
-                    canBridge = false;
-                }
+                spans.Add((line.Start, line.Start, true));
                 continue;
             }
 
-            double nextRow = i + 1 < document.Lines.Count ? document.Lines[i + 1].Start : double.PositiveInfinity;
+            next = Math.Max(i + 1, next);
+            while (next < document.Lines.Count && (document.Lines[next].IsBackground ||
+                   document.Lines[next].Start <= line.Start)) next++;
+            double nextRow = next < document.Lines.Count ? document.Lines[next].Start : double.PositiveInfinity;
             bool hasTimedWords = false;
             foreach (var word in line.Words)
             {
@@ -623,15 +665,26 @@ internal sealed class CapsuleVocalTimeline
                     !HasVocalCharacters(word.Text)) continue;
 
                 hasTimedWords = true;
-                Append(Math.Max(line.Start, word.Start), Math.Min(nextRow, word.End));
+                spans.Add((Math.Max(line.Start, word.Start), word.End, false));
             }
 
             // LRC often extends the text display to the next timestamp or the end of the song.
             // Only a source-provided end can establish a stretch without vocals in that window.
             if (!hasTimedWords)
-                Append(line.Start, line.HasExplicitEnd && double.IsFinite(line.End) && line.End > line.Start
-                    ? Math.Min(nextRow, line.End)
-                    : nextRow);
+                spans.Add((line.Start, line.HasExplicitEnd && double.IsFinite(line.End) && line.End > line.Start
+                    ? line.End : nextRow, false));
+        }
+
+        foreach (var span in spans.OrderBy(value => value.Start))
+        {
+            if (!span.Break) Append(span.Start, span.End);
+            else if (canBridge)
+            {
+                var prior = intervals[^1];
+                intervals[^1] = (prior.Start, PanelMelodyPolicy.ResolveCapsuleVocalHoldEnd(prior.End, span.Start,
+                    duration, startsInstrumentalSection: true));
+                canBridge = false;
+            }
         }
 
         if (canBridge)

@@ -2,6 +2,18 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.23
+
+- Use local lyrics across players. Choose a folder under Settings → Lyrics → Lyrics sources. Melos checks it and its subfolders for a matching LRC file before trying your other sources.
+- Improved line breaks for bilingual lyrics, word highlighting and lyric timing after track changes. Switching backgrounds and removing custom images in Focus mode is smoother.
+- Improved Spotify podcast controls and playback after long pauses. QQ Music favorites are less likely to show the previous track’s status.
+- Improved track recognition and playback controls for KuGou, Soda Music and Apple Music. Melos is less likely to pick the wrong window or lose track of an active browser tab.
+- Improved capsule placement when switching to full screen or between displays with different scaling. Fixed several cases of overlapping buttons and stuck pressed states.
+- Fixed a blank font selection after language changes and a black preview while editing colors. Undo now groups consecutive scroll wheel adjustments.
+- Improved wake recovery, download retries and installation checks, and reduced unnecessary work in the background.
+- After downloading an update, choose “Change location” to switch drives. Follow Setup to uninstall the previous copy and continue installing. Preferences are kept and future updates use the new folder.
+- Five more supporters have joined the credits. Thank you to everyone who supports Melos, including those who prefer to stay anonymous.
+
 ## V2.0.22
 
 - Open the desktop capsule directly from Settings. Drag it into place, right-click to snap it to a corner or lock it, and double-click to return it to the taskbar.

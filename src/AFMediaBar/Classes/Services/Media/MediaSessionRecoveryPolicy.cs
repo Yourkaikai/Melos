@@ -68,6 +68,6 @@ public static class MediaSessionRecoveryPolicy
             return false;
         }
 
-        return lastRebuildAt is null || now - lastRebuildAt.Value >= minimumInterval;
+        return lastRebuildAt is null || now < lastRebuildAt.Value || now - lastRebuildAt.Value >= minimumInterval;
     }
 }

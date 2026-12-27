@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Interop;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -9,6 +10,55 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class TaskbarPopupRecoveryTests
 {
+    [TestMethod]
+    public void Bug984_ReinstallTheMouseHookOnceWhenDesktopInteractionResumes()
+    {
+        bool inactive = false;
+        Assert.IsFalse(NativeMouseInputMonitor.NeedsHookRefresh(ref inactive, false));
+        Assert.IsFalse(NativeMouseInputMonitor.NeedsHookRefresh(ref inactive, true));
+        Assert.IsFalse(NativeMouseInputMonitor.NeedsHookRefresh(ref inactive, true));
+        Assert.IsTrue(NativeMouseInputMonitor.NeedsHookRefresh(ref inactive, false));
+        Assert.IsFalse(NativeMouseInputMonitor.NeedsHookRefresh(ref inactive, false));
+    }
+
+    [TestMethod]
+    public void Bug981_OnlyClearRejectedWindowsCanBeSkippedBeforeDocking()
+    {
+        List<nint> attempts = [];
+        bool Run(int blocked, int error = 5) => TaskbarDockService.AlignPastClearWindows(1, 9, true,
+            h => h == 3 ? 0 : h + 1, _ => true, h => h != blocked,
+            h => { attempts.Add(h); return h == -1 ? 0 : error; });
+        Assert.IsTrue(Run(0));
+        CollectionAssert.AreEqual(new nint[] { 2, 3, -1 }, attempts);
+        attempts.Clear();
+        Assert.IsFalse(Run(2));
+        CollectionAssert.AreEqual(new nint[] { 2 }, attempts);
+        attempts.Clear();
+        Assert.IsFalse(Run(0, 1400));
+        CollectionAssert.AreEqual(new nint[] { 2 }, attempts);
+        Assert.IsFalse(TaskbarDockService.AlignPastClearWindows(1, 9, true,
+            h => h, _ => true, _ => true, _ => throw new AssertFailedException("loop")));
+        int count = 0;
+        Assert.IsFalse(TaskbarDockService.AlignPastClearWindows(1, 99, true,
+            h => h + 1, _ => true, _ => true, _ => { count++; return 5; }));
+        Assert.AreEqual(6, count);
+    }
+
+    [TestMethod]
+    public void Bug983_LogicalPressedButtonAndShiftWheelMapToPhysicalInput()
+    {
+        Assert.AreEqual(1, NativeMouseInputMonitor.PhysicalButton(1, false));
+        Assert.AreEqual(2, NativeMouseInputMonitor.PhysicalButton(1, true));
+        Assert.AreEqual(1, NativeMouseInputMonitor.PhysicalButton(2, true));
+        Assert.AreEqual(2, NativeMouseInputMonitor.PhysicalButton(2, false));
+        foreach (int delta in new[] { -120, 120, -7, 7 })
+        {
+            uint data = unchecked((uint)(delta << 16));
+            Assert.AreEqual(delta, NativeMouseInputMonitor.TrayDelta(NativeMethods.WM_MOUSEWHEEL, data));
+            Assert.AreEqual(-delta, NativeMouseInputMonitor.TrayDelta(NativeMethods.WM_MOUSEHWHEEL, data));
+        }
+    }
+
     [TestMethod]
     public void Bug833_SixChecksRecoverEarlyTrayRaisesWithoutLosingTheLateTail()
     {
@@ -63,7 +113,14 @@ public sealed class TaskbarPopupRecoveryTests
         StringAssert.Contains(checks, "Dispatcher.BeginInvoke");
         Assert.IsFalse(checks.Contains("SetParent("));
         Assert.IsFalse(checks.Contains("SetForegroundWindow("));
-        StringAssert.Contains(source, "DisplayMonitorService.CoversDisplay(owner,");
+        StringAssert.Contains(source, "DisplayMonitorService.TryGetFullscreenOwner(");
+        var service = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Classes/Services/Display/DisplayMonitorService.cs"));
+        StringAssert.Contains(service, "DisplayMonitorService.CoversDisplay(owner,");
+        StringAssert.Contains(service, "TryGetFullscreenOwner(foreground,");
+        StringAssert.Contains(service, "QUNS_RUNNING_D3D_FULL_SCREEN");
+        var main = File.ReadAllText(Path.Combine(Path.GetDirectoryName(path)!, "MainWindow.xaml.cs"));
+        Assert.AreEqual(2, main.Split("DisplayMonitorService.TryGetFullscreenOwner(").Length - 1);
         StringAssert.Contains(source, "WatchForegroundBounds(watch, foregroundThread)");
         StringAssert.Contains(source, "SyncGameCapsule(suspended && watch == hwnd");
     }

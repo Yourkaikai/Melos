@@ -32,8 +32,27 @@ public sealed partial class QQMusicFavoriteService
         if (sync.Outcome != QQMusicFavoriteOutcome.Success)
             return (sync.Outcome, creds.DisplayIdentity);
 
+        if (!await CommitSyncAsync(initialCipher, creds, sync, cancellationToken).ConfigureAwait(false))
+            return (QQMusicFavoriteOutcome.Failed, string.Empty);
+        var display = !string.IsNullOrWhiteSpace(sync.NickName)
+            ? sync.NickName
+            : (!string.IsNullOrWhiteSpace(creds.DisplayIdentity) ? creds.DisplayIdentity : sync.Uid);
+        return (QQMusicFavoriteOutcome.Success, display);
+    }
+
+    private async Task<bool> CommitSyncAsync(string? initialCipher, NetEaseCookieCredentials creds,
+        NetEaseLikeListSyncResult sync, CancellationToken cancellationToken, int? generation = null)
+    {
+        if (_disposed || SettingsManager.Current.NetEaseFavorite.CookieCipher != initialCipher) return false;
+        if (string.IsNullOrEmpty(sync.StarPlaylistId) && !string.IsNullOrEmpty(sync.Uid))
+        {
+            var pid = await NetEaseQrLoginService.TryFetchStarPlaylistIdAsync(_http, creds.MusicU,
+                creds.Csrf, sync.Uid, cancellationToken).ConfigureAwait(false);
+            sync = sync with { StarPlaylistId = pid };
+        }
         string? updatedCipher = null;
         if ((!string.IsNullOrEmpty(sync.Uid) && string.IsNullOrEmpty(creds.Uid)) ||
+            (!string.IsNullOrEmpty(sync.StarPlaylistId) && string.IsNullOrEmpty(creds.StarPlaylistId)) ||
             (!string.IsNullOrEmpty(sync.NickName) && string.IsNullOrEmpty(creds.NickName)))
         {
             var updatedRaw = NetEaseCookiePolicy.BuildCookieString(
@@ -51,7 +70,7 @@ public sealed partial class QQMusicFavoriteService
             lock (_gate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (_disposed || settings.CookieCipher != initialCipher) return false;
+                if (_disposed || settings.CookieCipher != initialCipher || generation.HasValue && generation != _generation) return false;
                 ReplaceNetEaseCacheUnlocked(sync);
             }
 
@@ -67,12 +86,7 @@ public sealed partial class QQMusicFavoriteService
         var accepted = _dispatcher.CheckAccess() ? ApplyVerification() :
             await _dispatcher.InvokeAsync(ApplyVerification, System.Windows.Threading.DispatcherPriority.Normal,
                 cancellationToken).Task.ConfigureAwait(false);
-        if (!accepted) return (QQMusicFavoriteOutcome.Failed, string.Empty);
-
-        var display = !string.IsNullOrWhiteSpace(sync.NickName)
-            ? sync.NickName
-            : (!string.IsNullOrWhiteSpace(creds.DisplayIdentity) ? creds.DisplayIdentity : sync.Uid);
-        return (QQMusicFavoriteOutcome.Success, display);
+        return accepted;
     }
 
     private void ReplaceNetEaseCacheUnlocked(NetEaseLikeListSyncResult sync)
@@ -118,8 +132,9 @@ public sealed partial class QQMusicFavoriteService
         var creds = NetEaseCookieVault.Load(settings.NetEaseFavorite.CookieCipher);
         if (creds is null)
         {
-            // 未扫码绑定云端账号时，退回免登录客户端模式（已修复冷启动与多歌手匹配）。
-            return false;
+            if (NetEaseTransport.IsSource(snapshot.SourceId)) return false;
+            SetInactiveUnlocked(QQMusicFavoritePhase.Unconfigured);
+            return true;
         }
 
         var key = NetEaseCloudKey(snapshot);
@@ -177,7 +192,8 @@ public sealed partial class QQMusicFavoriteService
         int generation,
         CancellationToken token)
     {
-        var resolvedTask = NetEaseCloudFavoriteClient.ResolveSongIdAsync(snapshot, request, token);
+        var initialCipher = SettingsManager.Current.NetEaseFavorite.CookieCipher;
+        token.ThrowIfCancellationRequested();
 
         bool needCacheRefresh;
         lock (_gate)
@@ -195,22 +211,18 @@ public sealed partial class QQMusicFavoriteService
                 PublishNetEaseCloudState(generation, new QQMusicFavoriteState(QQMusicFavoritePhase.LoginExpired) { ClientName = snapshot.SourceName });
                 return;
             }
-            if (syncResult.Outcome == QQMusicFavoriteOutcome.Success)
-            {
-                lock (_gate)
-                {
-                    if (generation != _generation || token.IsCancellationRequested || _disposed) return;
-                    ReplaceNetEaseCacheUnlocked(syncResult);
-                }
-            }
+            if (syncResult.Outcome == QQMusicFavoriteOutcome.Success &&
+                !await CommitSyncAsync(initialCipher, creds, syncResult, token, generation).ConfigureAwait(false))
+                return;
         }
 
-        var resolved = await resolvedTask.ConfigureAwait(false);
+        var resolved = await NetEaseCloudFavoriteClient.ResolveSongIdAsync(snapshot, request, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
 
         if (resolved is null)
         {
             PublishNetEaseCloudState(generation, new QQMusicFavoriteState(QQMusicFavoritePhase.NoMatch) { ClientName = snapshot.SourceName });
+            ScheduleNoMatchDeferredRetry(NetEaseCloudKey(snapshot), generation, token);
             return;
         }
 
@@ -251,7 +263,7 @@ public sealed partial class QQMusicFavoriteService
     {
         var generation = _generation;
         if (_resolveCts is null) return;
-        var writeToken = _resolveCts.Token;
+        var writeToken = CloudWriteTokenUnlocked();
         var revision = _libraryRevision;
         var originalKey = _resolvedTrackKey;
         var target = !previous;

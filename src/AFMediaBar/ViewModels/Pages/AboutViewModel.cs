@@ -99,6 +99,15 @@ namespace AFMediaBar.ViewModels.Pages
         [ObservableProperty] private string _updateBadgeText = string.Empty;
         [ObservableProperty] private bool _isUpdateAttention;
         [ObservableProperty] private bool _canSkipVersion;
+        [ObservableProperty] private bool _showInstallFolder;
+        [ObservableProperty] private string _installFolderHint = string.Empty;
+
+        [RelayCommand]
+        private void ChooseInstallFolder()
+        {
+            if (ShowInstallFolder)
+                _updates.TryRequestInstallAndExit(chooseDirectory: true);
+        }
         [ObservableProperty] private bool _showUpdateHighlights;
         [ObservableProperty] private string _updateHighlightsHeader = string.Empty;
         [ObservableProperty] private IReadOnlyList<string> _updateHighlights = Array.Empty<string>();
@@ -173,6 +182,9 @@ namespace AFMediaBar.ViewModels.Pages
                 state.IsMandatory ||
                 (state.Phase == UpdatePhase.Ready && (state.IsInstallBlocked || state.FailureReason is not null));
             CanSkipVersion = UpdatePresentationPolicy.CanSkipVersion(state);
+            ShowInstallFolder = CanAutoCheck && UpdatePresentationPolicy.CanInstallNow(state) && !IsPortable;
+            InstallFolderHint = ShowInstallFolder
+                ? Translations.Format("Update.Install.FolderHint", AppContext.BaseDirectory) : string.Empty;
             RefreshHighlights(state);
             RunUpdateActionCommand.NotifyCanExecuteChanged();
             SkipVersionCommand.NotifyCanExecuteChanged();

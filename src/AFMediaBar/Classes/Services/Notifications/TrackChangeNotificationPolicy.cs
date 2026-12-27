@@ -12,6 +12,8 @@ public sealed class TrackChangeNotificationPolicy
     private string? _currentArtist;
     private string? _currentAlbum;
     private long _currentTrackNumber;
+    private string? _recording;
+    private double _duration;
     private bool _pending;
 
     /// <summary>应用一个快照，并在新曲目首次进入播放状态时返回 true。 / Applies a snapshot and returns true when a new track first enters playing state.</summary>
@@ -22,26 +24,33 @@ public sealed class TrackChangeNotificationPolicy
         changedTrack = false;
         var trackKey = CreateIdentity(snapshot);
         if (trackKey is null)
+        {
+            if (!snapshot.IsConnected) _pending = false;
             return false;
+        }
 
         var artist = string.IsNullOrWhiteSpace(snapshot.Artist) ? null : snapshot.Artist.Trim();
         // A caption preview, artist correction or restarted QQ process can change the local
         // version without starting another recording. Require conflicting known details.
         var qq = string.Equals(snapshot.SourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase);
-        var album = qq && !string.IsNullOrWhiteSpace(snapshot.QQAlbumTitle) ? snapshot.QQAlbumTitle.Trim() : null;
+        var album = qq && !string.IsNullOrWhiteSpace(snapshot.QQAlbumTitle) ? snapshot.QQAlbumTitle.Trim() : snapshot.LyricsAlbum;
+        var recording = snapshot.ITunesRecordingId ?? snapshot.NetEaseRecordingId;
         var number = qq && snapshot.QQTrackNumber > 0 ? snapshot.QQTrackNumber : 0;
         changedTrack = _currentTrackKey is not null &&
             (!string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal) ||
              (artist is not null && _currentArtist is not null &&
               !string.Equals(_currentArtist, artist, StringComparison.OrdinalIgnoreCase)) ||
-             (album is not null && _currentAlbum is not null &&
-              !string.Equals(_currentAlbum, album, StringComparison.OrdinalIgnoreCase)) ||
+             RecordingAlbum.Conflicts(_currentAlbum, album) ||
+             (_duration > 0 && snapshot.Duration > 0 && Math.Abs(_duration - snapshot.Duration) > 2) ||
+             (_recording is not null && recording is not null && _recording != recording) ||
              (number > 0 && _currentTrackNumber > 0 && number != _currentTrackNumber));
         if (_currentTrackKey is null || changedTrack)
         {
             _currentTrackKey = trackKey;
             _currentArtist = artist;
             _currentAlbum = album;
+            _duration = snapshot.Duration;
+            _recording = recording;
             _currentTrackNumber = number;
             _pending = changedTrack;
         }
@@ -49,6 +58,8 @@ public sealed class TrackChangeNotificationPolicy
         {
             _currentArtist ??= artist;
             _currentAlbum ??= album;
+            _recording ??= recording;
+            if (_duration <= 0) _duration = snapshot.Duration;
             if (number > 0) _currentTrackNumber = number;
         }
 
@@ -61,7 +72,7 @@ public sealed class TrackChangeNotificationPolicy
 
     /// <summary>创建 SMTC 可观察的曲目身份；无有效标题时返回 null。 / Creates the SMTC-observable track identity, or null when no valid title exists.</summary>
     public static string? CreateIdentity(MediaSnapshot snapshot) =>
-        snapshot.IsConnected && !string.IsNullOrWhiteSpace(snapshot.Title)
-            ? $"{snapshot.SourceId.Trim().ToUpperInvariant()}\u001F{snapshot.Title.Trim().ToUpperInvariant()}"
+        snapshot.IsConnected && TrackText.Clean(snapshot.Title) is { Length: > 0 } title
+            ? $"{TrackText.Clean(snapshot.SourceId).ToUpperInvariant()}\u001F{title.ToUpperInvariant()}"
             : null;
 }

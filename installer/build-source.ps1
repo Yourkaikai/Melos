@@ -11,7 +11,13 @@ $temporary = Join-Path $directory ([IO.Path]::GetRandomFileName())
 # Release candidates can contain source and assets that have not been committed yet.
 $testInputs = @(
     '.github/workflows/build.yml', '.github/workflows/release.yml',
+    '.github/workflows/publish-sites.yml', 'website/vite.config.ts', 'website/src/styles/tokens.css',
+    'website/src/components/DownloadSection.tsx', 'website/src/components/WaterOpticsVolume.tsx',
+    'website/src/components/usePreviewPlayer.ts', 'website/src/components/LyricsSection.tsx',
+    'website/src/components/ArchitectureSection.tsx', 'website/src/motion/GradFlowCanvas.tsx',
     'website/scripts/build.mjs', 'website/scripts/verify-downloads.mjs',
+    'website/src/components/MelosCapsule.tsx', 'website/src/components/PersistentTaskbar.tsx',
+    'website/src/styles/horizon.css',
     'website/index.html', 'website/src/data/verifiedDownload.ts', 'website/src/components/PackageActions.tsx',
     'docs/supporters.json', 'tools/supporters.mjs', 'tools/read-restart-evidence.ps1'
 )
@@ -25,6 +31,7 @@ $paths = @(git -C $root -c core.quotepath=false ls-files --cached --others --exc
 if ($LASTEXITCODE -ne 0 -or $paths -notcontains 'src/AFMediaBar/AFMediaBar.csproj') {
     throw 'Could not enumerate the Melos source checkout.'
 }
+$paths = @($paths | Where-Object { $_ -notlike 'installer/languages/*.tmp' })
 foreach ($inputPath in $testInputs) {
     if ($paths -cnotcontains $inputPath -or ![IO.File]::Exists((Join-Path $root $inputPath))) {
         throw "Missing source archive test input: $inputPath"

@@ -213,4 +213,23 @@ public sealed class QQMusicFavoriteRecordingTests
         Assert.IsFalse(strict.Accepts(default, 6));
         Assert.IsTrue(strict.Accepts(release, 6));
     }
+
+    [TestMethod]
+    public async Task Bug1251_BudgetKeepsTheEarlierPool()
+    {
+        using var budget = new CancellationTokenSource();
+        var candidate = new QQMusicTrackCandidate("track", 1, "Song", ["Another"], "Other", 200000);
+        var request = new LyricsRequest("Song", "Singer", "Release", 200, null);
+        int calls = 0;
+        Task<IReadOnlyList<QQMusicTrackCandidate>> Search()
+        {
+            if (++calls == 1) return Task.FromResult<IReadOnlyList<QQMusicTrackCandidate>>([candidate]);
+            budget.Cancel();
+            return Task.FromCanceled<IReadOnlyList<QQMusicTrackCandidate>>(budget.Token);
+        }
+        var report = await QQMusicCatalogSearcher.ExecuteWaterfallAsync(request, false, null, null,
+            (_, _) => Search(), (_, _, _) => Search(), null, budget.Token, callerToken: CancellationToken.None);
+        Assert.IsTrue(budget.IsCancellationRequested);
+        Assert.AreEqual(1, report.CandidateCount);
+    }
 }

@@ -137,17 +137,17 @@
                             </Image>
                             <TextBlock Text="Melos" Margin="0,0,0,48" HorizontalAlignment="Center"
                                 VerticalAlignment="Center" FontFamily="{DynamicResource AppPlayerTextFontFamily}"
-                                Foreground="#FFE1A1" FontWeight="Bold" FontSize="18" />
+                                Foreground="#FFE1A1" FontWeight="{DynamicResource AppTextStrongFontWeight}" FontSize="18" />
                             <ui:SymbolIcon Symbol="Heart20" Filled="True" FontSize="15"
                                 VerticalAlignment="Center" HorizontalAlignment="Center"
                                 Margin="0,48,0,0" Foreground="#F4C781" />
                         </Grid>
                     </Viewbox>
                     <StackPanel Margin="26,23,14,24" VerticalAlignment="Center">
-                        <TextBlock Foreground="{DynamicResource ThanksTitleBrush}" FontSize="26" FontWeight="Bold"
+                        <TextBlock Foreground="{DynamicResource ThanksTitleBrush}" FontSize="26" FontWeight="{DynamicResource AppTextStrongFontWeight}"
                                    Text="{DynamicResource Loc.Thanks.Heading}" />
                         <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
-                            <TextBlock x:Name="Dedication" FontSize="26" FontWeight="Bold"
+                            <TextBlock x:Name="Dedication" FontSize="26" FontWeight="{DynamicResource AppTextStrongFontWeight}"
                                 Text="{DynamicResource Loc.Thanks.Title}"
                                 Foreground="{DynamicResource ThanksTitleBrush}" />
                         </Viewbox>
@@ -176,7 +176,7 @@
                             </Button.Template>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Edit20" FontSize="15" Margin="0,0,7,0" />
-                                <TextBlock Text="{DynamicResource Loc.Thanks.Register}" FontSize="14" FontWeight="Medium" />
+                                <TextBlock Text="{DynamicResource Loc.Thanks.Register}" FontSize="14" FontWeight="{DynamicResource AppTextMediumFontWeight}" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -302,7 +302,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="SyncStatusText" Margin="0,0,6,0" VerticalAlignment="Center"
                                 AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"
-                                Text="{Binding ViewModel.SyncStatusText}" FontSize="14" FontWeight="Medium"
+                                Text="{Binding ViewModel.SyncStatusText}" FontSize="14" FontWeight="{DynamicResource AppTextMediumFontWeight}"
                                 Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
                             <Grid Grid.Column="1" Margin="0,0,6,0"
                                   Visibility="{Binding ViewModel.CanSearch, Converter={StaticResource AfBooleanToVisibilityConverter}}">
@@ -347,7 +347,7 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <TextBlock FontSize="20" FontWeight="Medium" LineHeight="30" LineStackingStrategy="MaxHeight"
+                                    <TextBlock FontSize="20" FontWeight="{DynamicResource AppTextMediumFontWeight}" LineHeight="30" LineStackingStrategy="MaxHeight"
                                         Foreground="{DynamicResource ThanksInkBrush}" TextWrapping="Wrap"
                                         Text="{Binding}" TextAlignment="Center" />
                                 </DataTemplate>
@@ -355,7 +355,7 @@
                         </ItemsControl>
                         <TextBlock x:Name="EmptyRollState" Margin="0,24,0,22"
                             Text="{DynamicResource Loc.Thanks.Empty}" TextWrapping="Wrap" TextAlignment="Center"
-                            FontSize="16" FontWeight="Medium" Foreground="{DynamicResource ThanksInkBrush}"
+                            FontSize="16" FontWeight="{DynamicResource AppTextMediumFontWeight}" Foreground="{DynamicResource ThanksInkBrush}"
                             Visibility="{Binding ViewModel.IsEmpty, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
                         <TextBlock Margin="0,26,0,26" Text="{DynamicResource Loc.Thanks.NotFound}" TextWrapping="Wrap"
                             AutomationProperties.LiveSetting="Polite" FontSize="14" TextAlignment="Center"

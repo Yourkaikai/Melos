@@ -68,6 +68,19 @@ public partial class FullPanelPreferencesWindow : Window
         _artworkImage = owner.FindName("ArtworkImage") as Image;
         _updateService = updateService ?? App.Services.GetService(typeof(UpdateService)) as UpdateService;
         InitializeComponent();
+        FullPanelPresentationSettings? opening = null;
+        SolidCustomColorPicker.EditingStarted += () => opening = SettingsManager.Current.FullPanelPresentation;
+        SolidCustomColorPicker.EditingCanceled += () =>
+        {
+            if (_closed || opening is null) return;
+            var current = SettingsManager.Current.FullPanelPresentation;
+            SettingsManager.SetFullPanelPresentationSettings(current with
+            {
+                SolidFollowArtwork = opening.Value.SolidFollowArtwork,
+                SolidBackgroundColor = opening.Value.SolidBackgroundColor
+            });
+            RefreshSolidColorPicker(SettingsManager.Current.FullPanelPresentation, syncTextBox: true);
+        };
         BuildMelodyChoices(InterludeChoices);
         BuildMelodyChoices(MelodyChoices);
         var sheet = (FrameworkElement)Content;
@@ -142,6 +155,12 @@ public partial class FullPanelPreferencesWindow : Window
         double horizontalInset = inset.Left + inset.Right;
         // A fixed viewport keeps the tab targets still, even beside a bottom-anchored card.
         double surfaceHeight = Math.Min(452, work.Height);
+        if (_userPositioned && NativeMethods.GetWindowRect(new WindowInteropHelper(this).Handle, out var positioned))
+        {
+            var grip = new Point((positioned.Left + positioned.Right) * .5, positioned.Top + 24 * sy);
+            if (!MonitorUtil.GetMonitors().Any(m => m.workArea.Contains(grip)))
+                _userPositioned = false;
+        }
         if (_userPositioned || !work.IntersectsWith(card))
         {
             MaxHeight = surfaceHeight + verticalInset;
@@ -324,7 +343,7 @@ public partial class FullPanelPreferencesWindow : Window
                 SolidColorThemeButton.IsChecked = preferences.VisualTheme == PlayerVisualTheme.SolidColor;
                 if (themeChanged) MaterialStatus.Text = string.Empty;
             }
-            if (themeChanged || solidColorChanged || reconcileControls)
+            if (themeChanged || solidColorChanged || reconcileControls || rebuildPresetOptions)
                 RefreshSolidColorPicker(preferences, syncTextBox: true);
             if (previous?.MotionIntensityPercent != preferences.MotionIntensityPercent || reconcileControls)
             {
@@ -353,7 +372,7 @@ public partial class FullPanelPreferencesWindow : Window
             if (HideArtworkCheckBox.IsChecked != preferences.HideArtwork) HideArtworkCheckBox.IsChecked = preferences.HideArtwork;
             if (CompactCheckBox.IsChecked != preferences.Compact) CompactCheckBox.IsChecked = preferences.Compact;
             if (StayOpenCheckBox.IsChecked != preferences.StayOpen) StayOpenCheckBox.IsChecked = preferences.StayOpen;
-            if (rebuildPresetOptions) RefreshMaterialPresetOptions();
+            if (rebuildPresetOptions) { MaterialStatus.Text = string.Empty; RefreshMaterialPresetOptions(); }
             var materialRefreshPreferences = preferences.VisualTheme == PlayerVisualTheme.SolidColor
                 ? preferences with { VisualTheme = PlayerVisualTheme.Default }
                 : preferences;
@@ -414,7 +433,7 @@ public partial class FullPanelPreferencesWindow : Window
             }
         }
 
-        if (!string.Equals(SolidCustomColorPicker.Hex, activeHex, StringComparison.OrdinalIgnoreCase))
+        if (!SolidCustomColorPicker.IsEditing && !string.Equals(SolidCustomColorPicker.Hex, activeHex, StringComparison.OrdinalIgnoreCase))
             SolidCustomColorPicker.Hex = activeHex;
 
         if (syncTextBox || !SolidColorHexTextBox.IsKeyboardFocused)
@@ -884,6 +903,7 @@ public partial class FullPanelPreferencesWindow : Window
     internal void ReactivateSheet()
     {
         RefreshFocusDisplayChoices(repositionIfChanged: true);
+        PositionBesideCard();
         if (_dismissing)
         {
             _dismissing = false;
@@ -1007,6 +1027,7 @@ public partial class FullPanelPreferencesWindow : Window
         {
             if (_closed) return;
             RefreshFocusDisplayChoices(repositionIfChanged: true);
+            PositionBesideCard();
         });
 
     private void Language_Changed(object? sender, EventArgs e) =>

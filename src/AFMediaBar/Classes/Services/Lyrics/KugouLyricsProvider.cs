@@ -85,7 +85,7 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             if (string.IsNullOrWhiteSpace(hash))
                 return null;
 
-            var response = await SearchByHashAsync(KrcHelper.Client, hash, deadline.Token).ConfigureAwait(false);
+            var response = await SearchByHashAsync(LyricsHttpClients.Catalog, hash, deadline.Token).ConfigureAwait(false);
             var candidate = SelectSharedCandidate(request, response?.Candidates ?? []);
             return candidate is null ? null :
                 await BuildResultAsync(request, hash, candidate, 100, deadline.Token, fromShare: true).ConfigureAwait(false);
@@ -138,7 +138,7 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         }
 
         var document = LyricsTextParser.Parse(
-            krc,
+            RestoreFirstCue(krc),
             request: request,
             durationSeconds: request.DurationSeconds,
             filterInfoLines: request.FilterInfoLines);
@@ -174,7 +174,7 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         SearchLyricsResponse? response;
         try
         {
-            response = await SearchByHashAsync(KrcHelper.Client, recording.Hash, cancellationToken).ConfigureAwait(false);
+            response = await SearchByHashAsync(LyricsHttpClients.Catalog, recording.Hash, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -215,4 +215,13 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             .ThenByDescending(c => c.Score)
             .FirstOrDefault();
     }
+
+    // Some SDK versions remove the first character even for BOM-less KRC.
+    // Recover only the missing delimiter of a complete timing and syllable header.
+    internal static string RestoreFirstCue(string text) =>
+        text.Length > 0 && char.IsAsciiDigit(text[0]) &&
+        System.Text.RegularExpressions.Regex.IsMatch(text,
+            @"\A[0-9]{1,10},[0-9]{1,10}\]<-?[0-9]{1,10},[0-9]{1,10},[0-9]{1,10}>")
+            ? "[" + text
+            : text;
 }

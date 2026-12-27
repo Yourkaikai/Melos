@@ -6,8 +6,12 @@ namespace AFMediaBar.Classes.Services;
 
 public sealed partial class MediaSessionService
 {
-    private readonly SemaphoreSlim _nativeModeAccess = new(1, 1);
-    private int _modeRefreshPending;
+    private readonly PlayerOperationGate _nativeModeAccess = new();
+
+    private static string ModeKey(string source) =>
+        NetEaseTransport.IsSource(source) ? "cloudmusic" :
+        KugouClientControls.IsSource(source) ? "kugou" :
+        SpotifyTransport.IsDesktopSource(source) ? "spotify" : source;
     private string? _nativeModeSource;
     private MediaRepeatMode _nativeMode;
     private SpotifyTrackState? _spotifyTrack;
@@ -116,28 +120,25 @@ public sealed partial class MediaSessionService
     internal async Task RefreshPlaybackModeAsync()
     {
         if (_isDisposed || _pruneLevel >= MemoryPruneLevel.DisplayOff || CurrentSnapshot is not { } snapshot ||
-            !ObservesPlaybackMode(snapshot.SourceId) || Interlocked.Exchange(ref _modeRefreshPending, 1) != 0) return;
-        await _nativeModeAccess.WaitAsync();
-        Interlocked.Exchange(ref _modeRefreshPending, 0);
-        try
+            !ObservesPlaybackMode(snapshot.SourceId)) return;
+        var version = _transportSourceVersion;
+        await _nativeModeAccess.RunAsync(ModeKey(snapshot.SourceId), async deadline =>
         {
-            if (_isDisposed || _pruneLevel >= MemoryPruneLevel.DisplayOff || CurrentSnapshot is not { } latest ||
-                !ObservesPlaybackMode(latest.SourceId)) return;
-            snapshot = latest;
+            if (version != _transportSourceVersion || !IsDisplayedRecording(snapshot)) return false;
             if (SpotifyTransport.IsDesktopSource(snapshot.SourceId))
             {
                 if (DateTimeOffset.UtcNow < _spotifyReadAt || DateTimeOffset.UtcNow - _spotifyReadAt >= TimeSpan.FromSeconds(4))
-                    await RefreshSpotifyTrackAsync(snapshot);
+                    await RefreshSpotifyTrackAsync(snapshot, deadline);
             }
             else if (KugouClientControls.IsSource(snapshot.SourceId))
             {
                 var minInterval = _kugouState is null ? TimelineProbeDelay(_kugouMisses, snapshot.IsPlaying, _pruneLevel >= MemoryPruneLevel.Idle) : TimeSpan.FromSeconds(1);
                 if (DateTimeOffset.UtcNow < _kugouReadAt || DateTimeOffset.UtcNow - _kugouReadAt >= minInterval)
-                    await ReadKugouStateAsync(snapshot);
+                    await ReadKugouStateAsync(snapshot, deadline);
             }
-            else await ReadNativeModeAsync(snapshot.SourceId);
-        }
-        finally { _nativeModeAccess.Release(); }
+            else await ReadNativeModeAsync(snapshot.SourceId, deadline);
+            return true;
+        }, TimeSpan.FromSeconds(4), SourceCommandToken());
     }
 
     public Task CycleRepeatModeAsync() => CycleRepeatModeAsync(SelectedSourceId);
@@ -145,7 +146,16 @@ public sealed partial class MediaSessionService
     internal async Task CycleRepeatModeAsync(string displayedSource)
     {
         var sourceVersion = _transportSourceVersion;
-        bool StillSelected() => !_isDisposed && sourceVersion == _transportSourceVersion &&
+        await _nativeModeAccess.RunAsync(ModeKey(displayedSource), async deadline =>
+        {
+            await CycleRepeatCoreAsync(displayedSource, sourceVersion, deadline);
+            return true;
+        }, TimeSpan.FromSeconds(5), SourceCommandToken(), queue: true);
+    }
+
+    private async Task CycleRepeatCoreAsync(string displayedSource, int sourceVersion, CancellationToken deadline)
+    {
+        bool StillSelected() => !_isDisposed && !deadline.IsCancellationRequested && sourceVersion == _transportSourceVersion &&
             CurrentSnapshot is { IsConnected: true, CanChangeRepeat: true } latest && latest.SourceId == displayedSource;
         if (CurrentSnapshot is not { } current || !StillSelected()) return;
 
@@ -157,79 +167,77 @@ public sealed partial class MediaSessionService
             : null;
         if (repeatProvider is not null)
         {
-            await _nativeModeAccess.WaitAsync();
-            try
-            {
-                if (!StillSelected()) return;
-                var providerChanged = repeatProvider is ITunesMediaProvider itunes
-                    ? await itunes.TryCycleRepeatModeAsync(() => !_isDisposed && sourceVersion == _transportSourceVersion)
-                    : await repeatProvider.TryCycleRepeatModeAsync(SourceCommandToken());
-                AppLogService.Current?.Info("Transport",
-                    $"playback mode source={displayedSource} provider={repeatProvider.ProviderKey} changed={providerChanged}");
-            }
-            finally { _nativeModeAccess.Release(); }
+            var providerChanged = repeatProvider is ITunesMediaProvider itunes
+                ? await itunes.TryCycleRepeatModeAsync(() => !deadline.IsCancellationRequested && !_isDisposed &&
+                    sourceVersion == _transportSourceVersion)
+                : await repeatProvider.TryCycleRepeatModeAsync(deadline);
+            AppLogService.Current?.Info("Transport",
+                $"playback mode source={displayedSource} provider={repeatProvider.ProviderKey} changed={providerChanged}");
             return;
         }
 
         if (!ObservesPlaybackMode(displayedSource))
         {
-            await _nativeModeAccess.WaitAsync();
-            try
-            {
-                if (StillSelected()) await CycleSystemRepeatModeAsync();
-            }
-            finally { _nativeModeAccess.Release(); }
+            if (StillSelected()) await CycleSystemRepeatModeAsync();
             return;
         }
 
         var displayed = CurrentSnapshot;
-        await _nativeModeAccess.WaitAsync();
-        try
+        if (!StillSelected()) return;
+        if (KugouClientControls.IsSource(displayedSource))
         {
-            if (!StillSelected()) return;
-            if (KugouClientControls.IsSource(displayedSource))
+            if (displayed is null || !IsDisplayedRecording(displayed) ||
+                (!_catalog.HasUniqueNativeSession(KugouClientControls.IsSource) && string.IsNullOrWhiteSpace(displayed.Title)) ||
+                !TryAcquireKugouToken(out _, out var token)) return;
+            try
             {
-                if (displayed is null || !IsDisplayedRecording(displayed) ||
-                    (!_catalog.HasUniqueNativeSession(KugouClientControls.IsSource) && string.IsNullOrWhiteSpace(displayed.Title)) ||
-                    !TryAcquireKugouToken(out _, out var token)) return;
-                try
-                {
-                    await KugouClientControls.CycleModeAsync(displayed, token);
-                    if (!token.IsCancellationRequested) await ReadKugouStateAsync(displayed);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-                catch (ObjectDisposedException) { }
-                return;
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(token, deadline);
+                await KugouClientControls.CycleModeAsync(displayed, limit.Token);
+                if (!limit.IsCancellationRequested) await ReadKugouStateAsync(displayed, deadline);
             }
-            if (SpotifyTransport.IsDesktopSource(displayedSource))
-            {
-                if (displayed is null || !IsDisplayedRecording(displayed)) return;
-                var expected = _spotifyTrack ?? await RefreshSpotifyTrackAsync(displayed);
-                if (expected is null || !StillSelected()) return;
-                var actual = await SpotifyTransport.Current.CycleModeAsync(displayed, expected, () => StillSelected() && IsDisplayedRecording(displayed));
-                if (StillSelected()) PublishSpotifyTrack(displayed, actual);
-                return;
-            }
-            var changed = MediaRepeatAvailability.IsQQMusic(displayedSource)
-                ? await QQMusicPlaybackMode.CycleAsync()
-                : await NetEasePlaybackMode.CycleAsync(StillSelected);
-            if (!StillSelected()) return;
-            var mode = await ReadNativeModeAsync(displayedSource);
-            AppLogService.Current?.Info("Transport", $"playback mode source={displayedSource} changed={changed} mode={mode}");
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (ObjectDisposedException) { }
+            return;
         }
-        finally { _nativeModeAccess.Release(); }
+        if (SpotifyTransport.IsDesktopSource(displayedSource))
+        {
+            if (displayed is null || !IsDisplayedRecording(displayed)) return;
+            var expected = _spotifyTrack ?? await RefreshSpotifyTrackAsync(displayed, deadline);
+            if (expected is null || !StillSelected()) return;
+            var actual = await SpotifyTransport.Current.CycleModeAsync(displayed, expected, () => StillSelected() && IsDisplayedRecording(displayed));
+            if (StillSelected()) PublishSpotifyTrack(displayed, actual);
+            return;
+        }
+        var changed = MediaRepeatAvailability.IsQQMusic(displayedSource)
+            ? await QQMusicPlaybackMode.CycleAsync(StillSelected)
+            : await NetEasePlaybackMode.CycleAsync(StillSelected);
+        if (!StillSelected()) return;
+        var mode = await ReadNativeModeAsync(displayedSource, deadline);
+        AppLogService.Current?.Info("Transport", $"playback mode source={displayedSource} changed={changed} mode={mode}");
     }
 
-    private async Task ReadKugouStateAsync(MediaSnapshot snapshot)
+    private async Task ReadKugouStateAsync(MediaSnapshot snapshot, CancellationToken deadline)
     {
-        if (!TryAcquireKugouToken(out var kugouContext, out var token)) return;
+        if (!TryAcquireKugouToken(out var kugouContext, out var sourceToken)) return;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(sourceToken, deadline);
+        var token = limit.Token;
         try
         {
             var uniqueKugouSession = _catalog.HasUniqueNativeSession(KugouClientControls.IsSource);
             var canReadKugou = uniqueKugouSession || !string.IsNullOrWhiteSpace(snapshot.Title);
             double knownDuration = 0;
+            var raw = snapshot;
+            KugouClientState? previous = null;
             lock (_publishGate)
             {
+                if (uniqueKugouSession && snapshot.KugouSession is not null &&
+                    _lastResolvedSnapshot.KugouSession == snapshot.KugouSession && IsDisplayedRecording(snapshot))
+                {
+                    // The displayed clock may already include the previous footer sample.
+                    // Only raw SMTC data can independently corroborate a hidden player.
+                    raw = _lastResolvedSnapshot;
+                    previous = _kugouState;
+                }
                 if (snapshot.Duration > 0 && double.IsFinite(snapshot.Duration))
                     knownDuration = snapshot.Duration;
                 else if (CurrentSnapshot is { Duration: > 0 } current &&
@@ -242,7 +250,7 @@ public sealed partial class MediaSessionService
             }
 
             var outcome = canReadKugou
-                ? await KugouClientControls.TryReadAsync(snapshot, token, knownDuration, uniqueKugouSession)
+                ? await KugouClientControls.TryReadAsync(raw, token, knownDuration, uniqueKugouSession, previous)
                 : new KugouReadOutcome(null, IsBusy: false);
             // 锁被收藏/跳转/切模式占用属于短暂忙态，不是窗口不可读：不得累加 _kugouNullReads，
             // 不得清空已有 _kugouState，也不写入 _kugouReadAt，以便下一次节拍立即重试。
@@ -366,10 +374,11 @@ public sealed partial class MediaSessionService
         }
     }
 
-    private async Task<SpotifyTrackState?> RefreshSpotifyTrackAsync(MediaSnapshot snapshot)
+    private async Task<SpotifyTrackState?> RefreshSpotifyTrackAsync(MediaSnapshot snapshot, CancellationToken deadline)
     {
         var actual = _catalog.HasUniqueNativeSession(SpotifyTransport.IsDesktopSource)
             ? await SpotifyTransport.Current.ReadTrackAsync(snapshot) : null;
+        if (deadline.IsCancellationRequested) return null;
         PublishSpotifyTrack(snapshot, actual);
         return actual;
     }
@@ -393,7 +402,7 @@ public sealed partial class MediaSessionService
             now - confirmed.ObservedAt >= PanelSeekConfirmation.ConfirmationTimeout) return false;
         if (system.TimelineUpdatedAt < confirmed.ObservedAt) return true;
         var elapsed = (system.TimelineUpdatedAt - confirmed.ObservedAt).TotalSeconds;
-        if (confirmed.IsPlaying) target = Math.Min(confirmed.DurationSeconds, target + elapsed);
+        if (confirmed.IsPlaying) target = Math.Min(confirmed.DurationSeconds, target + elapsed * MediaSessionGuard.Rate(system.PlaybackRate));
         return Math.Abs(system.Position - target) > PanelSeekConfirmation.ConfirmationToleranceSeconds;
     }
 
@@ -412,7 +421,7 @@ public sealed partial class MediaSessionService
         FinalizePublishDisplay(result);
     }
 
-    private async Task<MediaRepeatMode> ReadNativeModeAsync(string source)
+    private async Task<MediaRepeatMode> ReadNativeModeAsync(string source, CancellationToken deadline)
     {
         var mode = MediaRepeatAvailability.IsQQMusic(source)
             ? await QQMusicPlaybackMode.ReadAsync()
@@ -420,7 +429,7 @@ public sealed partial class MediaSessionService
         PublishDisplayResult result = default;
         lock (_publishGate)
         {
-            if (!_isDisposed && CurrentSnapshot?.SourceId == source && _nativeMode != mode)
+            if (!_isDisposed && !deadline.IsCancellationRequested && CurrentSnapshot?.SourceId == source && _nativeMode != mode)
             {
                 _nativeMode = mode;
                 result = PreparePublishDisplayLocked(_lastResolvedSnapshot);

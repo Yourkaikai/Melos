@@ -35,7 +35,9 @@
       session.index = index;
       const selected = lines[index];
       const text = selected?.text || '';
-      line.dataset.script = window.focusCatalog.classifyBilingualScript(text);
+      // Native joining and stacked marks must not inherit decorative tracking.
+      line.dataset.script = /[\u0590-\u0fff\u1000-\u109f\u1780-\u17ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(text)
+        ? 'native' : window.focusCatalog.classifyBilingualScript(text);
       line.lang = /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? 'ja' : '';
       line.toggleAttribute('data-brief', line.dataset.script === 'cjk' && [...text].length <= 5);
       // Keep the start of a second phrase with its verb when the two halves
@@ -101,6 +103,7 @@
       art.remove();
       art.removeAttribute('src');
       session = null;
+      line.textContent = translation.textContent = '';
       onReturn();
     }
 
@@ -122,6 +125,6 @@
       }
     }
     dialog.addEventListener('keydown', handleKey);
-    return { open, fit, handleKey, get active() { return dialog.open; } };
+    return { open, close, fit, handleKey, get active() { return dialog.open; } };
   };
 })();

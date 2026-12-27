@@ -104,7 +104,7 @@
 
 .squeeze-desktop {
   position: relative;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
   container-type: inline-size;
   border-radius: var(--radius-frame);
   border: 1px solid var(--hairline-strong);
@@ -255,7 +255,7 @@
   padding-block: 0 clamp(66px, 8vw, 124px);
   background: linear-gradient(var(--mist) 12%, #d7e6e9 31%, #7695a1 45%, #223f4c 59%, #081a22 81%);
   color: #f3f5f8;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
   transition: background-color 240ms, color 180ms;
 }
 .melos-shell--alabaster .water-studio {
@@ -594,7 +594,7 @@
   padding-block: 16px clamp(84px, 8vw, 132px);
   background: #081a22;
   color: #f4f7fc;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
 }
 
 .craft-cinema[data-polarity="light"] {
@@ -606,7 +606,7 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
 }
 
 .craft-cinema__still {
@@ -776,14 +776,14 @@
   display: grid;
   color: #f4f7fc;
   background: #070d18;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
 }
 
 .lyrics-cinema__bg {
   position: absolute;
   inset: 0;
   z-index: 0;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
 }
 
 .lyrics-cinema__sea {
@@ -1091,7 +1091,7 @@ dialog.optical-dialog {
   background: #0c0f16;
   color: #f3f5f8;
   box-shadow: 0 32px 96px rgba(0, 0, 0, 0.78);
-  overflow: clip;
+  overflow: hidden; overflow: clip;
 }
 
 .optical-dialog__surface {
@@ -1139,7 +1139,7 @@ dialog.focus-dialog {
   position: relative;
   width: 100%;
   height: 100%;
-  overflow: clip;
+  overflow: hidden; overflow: clip;
 }
 
 .focus-dialog__bg {

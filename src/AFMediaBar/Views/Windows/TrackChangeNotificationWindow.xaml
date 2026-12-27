@@ -79,7 +79,7 @@
                 <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="96" MaxWidth="240">
                     <TextBlock Text="{DynamicResource Loc.Panel.Notification.NowPlaying}" FontSize="11"
                                Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
-                    <TextBlock x:Name="TitleText" Margin="0,2,0,0" FontSize="15" FontWeight="SemiBold"
+                    <TextBlock x:Name="TitleText" Margin="0,2,0,0" FontSize="15" FontWeight="{DynamicResource AppTextStrongFontWeight}"
                                Foreground="{DynamicResource AfSettingsPopupTextBrush}"
                                TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="ArtistText" Margin="0,2,0,0" FontSize="12"

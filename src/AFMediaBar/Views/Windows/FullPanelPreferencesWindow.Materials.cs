@@ -14,6 +14,7 @@ public partial class FullPanelPreferencesWindow
 {
     private PlayerVisualTheme _materialDisplayTheme;
     private bool _exportingMaterial;
+    internal bool MaterialDialogActive => _exportingMaterial;
     private GradFlowSurface? MaterialSurface => Owner?.FindName("PanelGradFlow") as GradFlowSurface;
 
     private void RefreshMaterialPresetOptions() =>

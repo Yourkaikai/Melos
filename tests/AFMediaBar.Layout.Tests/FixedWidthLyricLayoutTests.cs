@@ -1072,6 +1072,28 @@ public sealed class FixedWidthLyricLayoutTests
         });
     }
 
+    [STATestMethod]
+    public void Bug991_FontOnlyChangesPublishNewGeometryWithoutAnotherTrack()
+    {
+        SettingsManager.Replace(new AppSettings());
+        WithHostedControl(460, (control, _) =>
+        {
+            int layouts = 0;
+            control.DesiredSizeChanged += (_, _) => layouts++;
+            control.Resources["AppPlayerTextFontFamily"] = new FontFamily("Georgia");
+            control.ApplyAppearanceSettings();
+            Assert.IsTrue(layouts > 0);
+            int first = layouts;
+            control.ApplyAppearanceSettings();
+            Assert.AreEqual(first, layouts, "Repainting the same surface should not remeasure it.");
+            control.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Vertical, 100, 100);
+            int vertical = layouts;
+            control.Resources["AppPlayerTextFontFamily"] = new FontFamily("Consolas");
+            control.ApplyAppearanceSettings();
+            Assert.IsTrue(layouts > vertical);
+        }, autoApplyDesiredSize: false);
+    }
+
     private static void WithHostedControl(
         double hostWidth,
         Action<TaskBarMediaControl, Window> body,

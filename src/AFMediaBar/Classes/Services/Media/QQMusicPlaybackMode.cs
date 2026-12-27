@@ -18,17 +18,18 @@ internal static class QQMusicPlaybackMode
         finally { Gate.Release(); }
     }
 
-    public static async Task<bool> CycleAsync()
+    public static async Task<bool> CycleAsync(Func<bool> stillSelected)
     {
         await Gate.WaitAsync().ConfigureAwait(false);
-        try { return await Task.Run(CycleCoreAsync).ConfigureAwait(false); }
+        try { return await Task.Run(() => CycleCoreAsync(stillSelected)).ConfigureAwait(false); }
         finally { Gate.Release(); }
     }
 
-    private static async Task<bool> CycleCoreAsync()
+    private static async Task<bool> CycleCoreAsync(Func<bool> stillSelected)
     {
         var window = FindPlayer(out int pid);
         var current = Read(window);
+        if (!stillSelected()) return false;
         var singleChoice = current == MediaRepeatMode.One
             ? await QQMusicPlaybackModeMenu.NextAfterSingleAsync(window, pid).ConfigureAwait(false)
             : MediaRepeatMode.Unavailable;
@@ -45,7 +46,7 @@ internal static class QQMusicPlaybackMode
         if (argument is null) return false;
 
         var dispatched = await QQMusicTransport.TryLaunchAsync("/playmode", argument,
-                p => p.Id == pid && BackgroundPlayerWindow.Owns(window, pid) && Read(window) == current)
+                p => p.Id == pid && BackgroundPlayerWindow.Owns(window, pid) && Read(window) == current && stillSelected())
             .ConfigureAwait(false);
         if (dispatched is null) return false;
         for (int attempt = 0; attempt < 6; attempt++)
@@ -53,6 +54,7 @@ internal static class QQMusicPlaybackMode
             if (attempt != 0) await Task.Delay(80).ConfigureAwait(false);
             NativeMethods.GetWindowThreadProcessId(window, out int owner);
             if (owner != pid) return false;
+            if (!stillSelected()) return false;
             if (Read(window) == next) return true;
         }
         return false;
@@ -96,7 +98,7 @@ internal static class QQMusicPlaybackMode
 
     private static MediaRepeatMode Read(nint hwnd)
     {
-        if (hwnd == 0) return MediaRepeatMode.Unavailable;
+        if (!BackgroundPlayerWindow.Responsive(hwnd)) return MediaRepeatMode.Unavailable;
         var iid = typeof(IAccessible).GUID;
         IAccessible? node = null;
         try

@@ -1,4 +1,5 @@
 using System.Globalization;
+using AFMediaBar.Classes.Services.QQMusic;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Resources;
@@ -29,7 +30,7 @@ internal static class PlaybackFavoritePresentation
         QQMusicFavoritePhase.Ready when state.WriteUnconfirmed => Translations.Get("Panel.FullPanel.Favorite.QQWriteUnconfirmed"),
         QQMusicFavoritePhase.ClientUnavailable when KugouClientControls.IsSource(sourceId) =>
             Translations.Get("Panel.FullPanel.Favorite.KugouClientUnavailable"),
-        QQMusicFavoritePhase.ClientUnavailable when NetEaseTransport.IsSource(sourceId) =>
+        QQMusicFavoritePhase.ClientUnavailable when QQMusicFavoriteService.SupportsNetEaseCloud(sourceId) =>
             Translations.Get("Panel.FullPanel.Favorite.NetEaseClientUnavailable"),
         QQMusicFavoritePhase.ClientUnavailable => Translations.Format("Panel.FullPanel.Favorite.ClientUnavailable", state.ClientName),
         QQMusicFavoritePhase.SpotifySetup => Translations.Get("Panel.FullPanel.Favorite.SpotifySetup"),
@@ -46,12 +47,14 @@ internal static class PlaybackFavoritePresentation
             Translations.Format("Panel.FullPanel.Favorite.Matched", $"{state.MatchedTitle} — {state.MatchedArtist}")),
         QQMusicFavoritePhase.Ready => Translations.Get(state.Liked == true ? "Panel.FullPanel.Favorite.Unlike" : "Panel.FullPanel.Favorite.Like"),
         QQMusicFavoritePhase.Resolving => Translations.Get("Panel.FullPanel.Favorite.Resolving"),
-        QQMusicFavoritePhase.NoMatch when NetEaseTransport.IsSource(sourceId) =>
+        QQMusicFavoritePhase.NoMatch when QQMusicFavoriteService.SupportsNetEaseCloud(sourceId) =>
             Translations.Get("Panel.FullPanel.Favorite.NetEaseNoMatch"),
         QQMusicFavoritePhase.NoMatch => Translations.Get("Panel.FullPanel.Favorite.NoMatch"),
-        QQMusicFavoritePhase.LoginExpired when NetEaseTransport.IsSource(sourceId) =>
+        QQMusicFavoritePhase.LoginExpired when QQMusicFavoriteService.SupportsNetEaseCloud(sourceId) =>
             Translations.Get("Panel.FullPanel.Favorite.NetEaseLoginExpired"),
         QQMusicFavoritePhase.LoginExpired => Translations.Get("Panel.FullPanel.Favorite.LoginExpired"),
+        QQMusicFavoritePhase.Unconfigured when QQMusicFavoriteService.SupportsNetEaseCloud(sourceId) =>
+            Translations.Get("Panel.FullPanel.Favorite.NetEaseUnconfigured"),
         QQMusicFavoritePhase.Unconfigured => Translations.Get("Panel.FullPanel.Favorite.Unconfigured"),
         QQMusicFavoritePhase.Error => Translations.Get("Panel.FullPanel.Favorite.Error"),
         _ => string.Empty
@@ -64,5 +67,5 @@ internal static class PlaybackFavoritePresentation
         phase is QQMusicFavoritePhase.Unconfigured
             or QQMusicFavoritePhase.LoginExpired
             or QQMusicFavoritePhase.SpotifySetup
-        || (phase == QQMusicFavoritePhase.ClientUnavailable && NetEaseTransport.IsSource(sourceId));
+        || (phase == QQMusicFavoritePhase.ClientUnavailable && QQMusicFavoriteService.SupportsNetEaseCloud(sourceId));
 }
