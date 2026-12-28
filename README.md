@@ -25,9 +25,9 @@
     <b>简体中文</b> · <a href="README.en-US.md">English</a>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>互动官网下载</b></a> ·
-    <a href="https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.25/Melos-Setup-V2.0.25.exe"><b>国内直连安装版</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-Setup-V2.0.25.exe"><b>直下 V2.0.25 安装版</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.25">Releases</a> ·
+    <a href="https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.26/Melos-Setup-V2.0.26.exe"><b>国内直连安装版</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-Setup-V2.0.26.exe"><b>直下 V2.0.26 安装版</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.26">Releases</a> ·
     <a href="RELEASE_NOTES.md">发行说明</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">反馈与建议</a>
@@ -37,14 +37,14 @@
 
 </div>
 
-## 下载 Melos V2.0.25
+## 下载 Melos V2.0.26
 
 | 下载渠道 | 推荐文件 | 说明 |
 | --- | --- | --- |
-| **国内直连（CNB）** | [安装版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.25/Melos-Setup-V2.0.25.exe) · [便携版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.25/Melos-V2.0.25-win-x64.zip) | 无需登录。与 GitHub 同版文件的 SHA-256 一致 |
-| **中国大陆镜像** | [夸克网盘（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) | 请核对文件名。若未看到 `Melos-Setup-V2.0.25.exe`，请使用上方国内直连 |
-| **GitHub 官方直连** | [直接下载 `Melos-Setup-V2.0.25.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-Setup-V2.0.25.exe)（123.2 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
-| **免安装版** | [下载 `Melos-V2.0.25-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-V2.0.25-win-x64.zip)（146.5 MiB） | 完整解压后运行 `AFMediaBar.exe`。默认与同一 Windows 用户的安装版共用设置 |
+| **国内直连（CNB）** | [安装版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.26/Melos-Setup-V2.0.26.exe) · [便携版](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.26/Melos-V2.0.26-win-x64.zip) | 无需登录。与 GitHub 同版文件的 SHA-256 一致 |
+| **中国大陆镜像** | [夸克网盘（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) | 请核对文件名。若未看到 `Melos-Setup-V2.0.26.exe`，请使用上方国内直连 |
+| **GitHub 官方直连** | [直接下载 `Melos-Setup-V2.0.26.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-Setup-V2.0.26.exe)（123.2 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
+| **免安装版** | [下载 `Melos-V2.0.26-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-V2.0.26-win-x64.zip)（146.5 MiB） | 完整解压后运行 `AFMediaBar.exe`。默认与同一 Windows 用户的安装版共用设置 |
 | **互动官网** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | 在线体验播放器质感并获取下载 |
 
 > [!CAUTION]
@@ -70,7 +70,7 @@ Windows 11 任务栏居中后，左侧常空出一截；双屏办公或游戏时
 - **展开 3D 光学圆柱歌词卡片**：左键点胶囊即展开随专辑变色的完整播放器（支持**原色光场、水纹、极光**三种蓝噪防色带材质）与 3D 圆柱景深歌词滚筒。
 - **独立桌面音乐卡片（V1.3 新增）** 可拖到其他显示器，并记住上次的位置。图钉控制卡片是否始终置顶。
 - **悬停滚轮水波调音**：光标放在胶囊上滚轮即可伴随玻璃水光学涟漪调节当前播放器音量；按住 `Shift + 滚轮` 直接切歌。
-- **无边框动态光影专注模式**：内置 **28 款实时着色器舞台**（长虹玻璃、北境极光、泻湖水纹等），秒开画廊、无白边融合窗口，多屏支持留在主屏或一键滑向副屏。
+- **无边框动态光影专注模式**：内置 **29 款实时光影背景**（冰蓝云烟、长虹玻璃、北境极光、泻湖水纹等），秒开画廊、无白边融合窗口，多屏支持留在主屏或一键滑向副屏。
 - **极致克制的资源占用**：空闲稳态任务管理器专用工作集约 **8.5 MB**、CPU 约 **0%**；**平时零 WebView2 进程**，仅打开专注模式时按需加载，最小化/息屏自动挂起，关闭立即回收。
 
 ## 核心功能一览
@@ -81,28 +81,29 @@ Windows 11 任务栏居中后，左侧常空出一截；双屏办公或游戏时
 | **实时逐字歌词** | 任务栏与完整面板均支持逐字擦亮，可自定义词源优先级、单曲时间偏移校准与双语译文/音译 |
 | **四边与智能定位** | 居中 Win11 停靠左侧，左对齐 Win11 / Win10 及竖向任务栏稳靠托盘侧；支持固定宽度滑杆、自动避让图标、自由拖动与 48px 纯封面竖栏 |
 | **多形态界面** | 任务栏胶囊、3D 光学圆柱展开面板和 **独立桌面音乐卡片**，兼容透明任务栏 |
-| **专注模式** | 无边框融合窗口 / 全屏同步歌词与播控、**28 款实时动态光影舞台**、多屏位置选择 |
+| **专注模式** | 无边框融合窗口 / 全屏同步歌词与播控、**29 款实时光影背景**、多屏位置选择 |
+| **游戏模式** | 右键胶囊或托盘图标开启。识别到全屏游戏后，可选单行歌词、仅切歌时提示或完整胶囊。关闭点击后，鼠标靠近时胶囊会让开。 |
 | **独立音频控制** | 胶囊悬停滚轮调当前应用音量、应用音量合成器、音频输出设备一键切换与空间音效直达 |
 | **多平台红心收藏** | 支持网易云音乐、QQ 音乐、Apple Music、酷狗、酷我、汽水等播放器。Spotify 桌面端需授权并绑定本机，详见下表。 |
 
 ## 3 步快速上手
 
-1. **安装运行**：双击 **`Melos-Setup-V2.0.25.exe`**。Melos 自带 .NET 10，默认只为当前用户安装，无需管理员权限。为所有用户安装需要管理员权限。若需补装 Visual C++ 组件，微软安装程序也可能单独请求管理员权限。
+1. **安装运行**：双击 **`Melos-Setup-V2.0.26.exe`**。Melos 自带 .NET 10，默认只为当前用户安装，无需管理员权限。为所有用户安装需要管理员权限。若需补装 Visual C++ 组件，微软安装程序也可能单独请求管理员权限。
 2. **播放一首歌**。在下方支持列表中的播放器里开始播放。普通网页不会自动接管胶囊。
 3. **没看到歌名？** 右键单击系统托盘里的 Melos 图标，打开「切换媒体源」。如果看到播放器旁的排查提示，点它查看对应步骤。否则选「找不到歌名？查看连接指引」。按提示调整播放器后，点「我开好了，重新连接」。
 
-**使用本地歌词**　在「设置 → 歌词 → 歌词来源」选择文件夹。推荐用「歌手 - 歌名.lrc」命名。若之前手动指定过歌词，在「当前歌曲 → 更换歌词」中点「恢复自动」。
+**使用本地歌词**　在「设置 → 歌词 → 歌词来源」选择文件夹。推荐用「歌手 - 歌名.lrc」命名。如果歌词保存在音频文件里，打开「优先使用音频内嵌歌词」。Melos 会先读所选目录中同名音频的歌词，找不到时再查找 LRC。若之前手动指定过歌词，在「当前歌曲 → 更换歌词」中点「恢复自动」。
 
 **换盘安装**　安装版默认在原目录更新。从 V2.0.23 开始，更新下载完成后可点「更改安装位置」。旧版用户可以手动运行新安装包。选择新目录后，按向导提示在 Windows 应用列表中卸载原版，再回到向导继续。个人设置和缓存仍在用户目录。
 
 <details>
 <summary><b>下载后怎样核对安装包？</b></summary>
 
-GitHub 上的 **V2.0.25 安装包没有数字签名**。在下载文件夹中打开 PowerShell，运行下面的命令。结果应与 [V2.0.25 发布页](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.25) 中 `SHA256SUMS.txt` 对应文件的值一致。
+GitHub 上的 **V2.0.26 安装包没有数字签名**。在下载文件夹中打开 PowerShell，运行下面的命令。结果应与 [V2.0.26 发布页](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.26) 中 `SHA256SUMS.txt` 对应文件的值一致。
 
 ```powershell
-Get-FileHash .\Melos-Setup-V2.0.25.exe -Algorithm SHA256
-# b3f261f83fa4d325db78d4459b43eba196a5e59a230a9e03c508daf11e3fb689
+Get-FileHash .\Melos-Setup-V2.0.26.exe -Algorithm SHA256
+# 3008997b5135ac8c171da02830d9563a8ffb3604d8de4ab60ce0a7b3da86cf74
 ```
 
 校验值只用于检查文件内容是否一致。如果结果不符或 Windows 阻止运行，请停止安装，保留系统防护，向项目反馈文件名和提示内容。
@@ -118,7 +119,7 @@ Get-FileHash .\Melos-Setup-V2.0.25.exe -Algorithm SHA256
 - **QQ 音乐或酷狗歌词不动？** 请更新 Melos 和音乐客户端。酷狗请使用标准桌面版 20.1 或更新版本。建议两边都以普通权限运行。
 - **胶囊点不动？** 在设置里搜索「点不动」，选择「检查遮挡」。如果提示有其他窗口遮挡，请先收起对应的浮窗。
 - **胶囊太窄或宽度变化频繁？** 在「设置 → 胶囊与卡片」选择「固定宽度」，再拖动滑杆。任务栏空间不足时也可使用独立桌面音乐卡片。
-- **怎样看双语歌词？校准能保存吗？** 横向任务栏胶囊显示一行歌词。在「设置 → 歌词 → 歌词语言显示」选择双语，展开面板或打开独立桌面卡片即可查看歌曲提供的译文或音译。歌词校准按单曲自动保存。
+- **怎样看双语歌词？校准能保存吗？** 在「设置 → 歌词」将「歌词语言显示」设为「双语」，再打开「双行歌词」。歌词有译文时，胶囊会优先在第二行显示译文。专注模式的译文单独设置。歌词校准按单曲自动保存。
 - **安装后启动报 `Unknown Hard Error`？**：按 `Win+R` 输入 `%TEMP%` 回车，删除 `.net\AFMediaBar` 缓存文件夹并检查杀软隔离区；若系精简版 Win10 可补装微软官方 **VC++ 2015–2022（x64）运行库** 后重启。
 - **是否支持 macOS / Linux？**：当前仅支持 Windows 10 1809+ / 11（64 位），跨平台暂未排期。
 
@@ -179,7 +180,7 @@ Melos 通过 Windows 公开接口与播放器官方本地接口读取播放状�
 
 ### Code signing policy（代码签名声明）
 
-V2.0.25 的 Windows 安装包未签名。签名服务与证书计划见 [SignPath.io](https://signpath.io/) 和 [SignPath Foundation](https://signpath.org/)。
+V2.0.26 的 Windows 安装包未签名。签名服务与证书计划见 [SignPath.io](https://signpath.io/) 和 [SignPath Foundation](https://signpath.org/)。
 
 - **Team roles / 维护者角色**：
   - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)
@@ -189,7 +190,7 @@ V2.0.25 的 Windows 安装包未签名。签名服务与证书计划见 [SignPat
 
 ## 从源码构建
 
-可下载 [V2.0.25 源码包](https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-V2.0.25-source.zip) 构建和测试桌面应用。要同时开发官网，请使用 [完整仓库](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.25.zip)。
+可下载 [V2.0.26 源码包](https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-V2.0.26-source.zip) 构建和测试桌面应用。要同时开发官网，请使用 [完整仓库](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.26.zip)。
 
 需要 Windows、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 和 PowerShell。打开源码根目录运行以下命令：
 

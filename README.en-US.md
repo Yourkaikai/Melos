@@ -25,8 +25,8 @@
     <a href="README.md">简体中文</a> · <b>English</b>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>Website Download</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-Setup-V2.0.25.exe"><b>Direct Installer (V2.0.25)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.25">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-Setup-V2.0.26.exe"><b>Direct Installer (V2.0.26)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.26">Releases</a> ·
     <a href="RELEASE_NOTES.md">Release notes</a> ·
     <a href="CHANGELOG.en-US.md">Changelog</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">Issues &amp; Feedback</a>
@@ -36,14 +36,14 @@
 
 </div>
 
-## Download Melos V2.0.25
+## Download Melos V2.0.26
 
 | Channel | Recommended File | Notes |
 | --- | --- | --- |
-| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V2.0.25.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-Setup-V2.0.25.exe) (123.2 MiB) | Per-user install by default, one-click updates in the app |
-| **Portable ZIP** | [Download `Melos-V2.0.25-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-V2.0.25-win-x64.zip) (146.5 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
-| **China mirror (CNB)** | [Installer](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.25/Melos-Setup-V2.0.25.exe) · [Portable ZIP](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.25/Melos-V2.0.25-win-x64.zip) | No sign-in required. Same SHA-256 as the GitHub files. |
-| **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Use GitHub if `Melos-Setup-V2.0.25.exe` is missing from the folder. |
+| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V2.0.26.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-Setup-V2.0.26.exe) (123.2 MiB) | Per-user install by default, one-click updates in the app |
+| **Portable ZIP** | [Download `Melos-V2.0.26-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-V2.0.26-win-x64.zip) (146.5 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
+| **China mirror (CNB)** | [Installer](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.26/Melos-Setup-V2.0.26.exe) · [Portable ZIP](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.26/Melos-V2.0.26-win-x64.zip) | No sign-in required. Same SHA-256 as the GitHub files. |
+| **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Use GitHub if `Melos-Setup-V2.0.26.exe` is missing from the folder. |
 | **Interactive Website** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | Interactive preview & download hub |
 
 > [!CAUTION]
@@ -69,7 +69,7 @@ Windows 11 centers your taskbar icons and leaves the far left empty; dual-monito
 - **Expanded 3D optical lyric drum**: Click the capsule to open an album-tinted player (**Color Field**, **Caustics**, and **Aurora** anti-banding materials) with a curved 3D lyric drum.
 - **Standalone Desktop Music Card (New in V1.3)** can be dragged between monitors and remembers its position. The pin keeps the card on top.
 - **Optical water-ripple volume**: Scroll over the capsule to adjust the active player's volume smoothly; hold `Shift + Scroll` to skip tracks.
-- **Frameless Focus Mode**: **28 instant-switching live shader stages** (Reeded Glass, Borealis, Lagoon Caustics, and more) in a borderless window or fullscreen on your chosen display.
+- **Frameless Focus Mode**: **29 live backgrounds** (Blue smoke, Fluted glass, Borealis, Lagoon Caustics, and more) in a borderless window or fullscreen on your chosen display.
 - **Featherweight footprint**: ~**8.5 MB** private working set (~0% CPU) at steady idle; **zero WebView2 processes** until Focus Mode is opened, auto-suspending on minimize/sleep and reclaiming memory immediately on close.
 
 ## Features
@@ -80,28 +80,29 @@ Windows 11 centers your taskbar icons and leaves the far left empty; dual-monito
 | **Live lyrics** | Word-by-word lyrics in taskbar and expanded views, customizable source priority, per-track timing offsets, and bilingual translations |
 | **4-edge & smart layout** | Auto-docks Start on centered Win11 and End beside the tray on left-aligned Win11/Win10 or vertical taskbars; fixed-width slider, icon avoidance, drag placement, and 48px cover-only sidebars |
 | **Display surfaces** | Taskbar capsule, 3D expanded panel and **Standalone Desktop Music Card**, with support for translucent taskbars |
-| **Focus mode** | Frameless fusion window or fullscreen synced lyrics & controls, **28 live shader stages**, and multi-display picker |
+| **Focus mode** | Frameless fusion window or fullscreen synced lyrics & controls, **29 live backgrounds**, and multi-display picker |
+| **Game mode** | Right-click the capsule or tray icon to enable it. In recognized fullscreen games, show one lyric line, brief track announcements, or the full capsule. When clicks are disabled, the capsule moves out of the way as the pointer approaches. |
 | **Audio output** | Scroll-over-capsule per-app volume, mixer, output device switcher, and spatial audio settings |
 | **Player favorites** | Supported players include NetEase Cloud Music, QQ Music, Apple Music, Kugou, Kuwo and Soda Music. Spotify favorites require the desktop app, authorization and PC binding. See the table below. |
 
 ## 3-Step Quick Start
 
-1. **Install**: Run **`Melos-Setup-V2.0.25.exe`**. Melos includes .NET 10 and installs for the current user by default without administrator rights. Installing for all users requires administrator rights. If Visual C++ is missing, Microsoft's installer may ask for permission separately.
+1. **Install**: Run **`Melos-Setup-V2.0.26.exe`**. Melos includes .NET 10 and installs for the current user by default without administrator rights. Installing for all users requires administrator rights. If Visual C++ is missing, Microsoft's installer may ask for permission separately.
 2. **Play a song** in one of the supported players listed below. Ordinary browser tabs do not take over the capsule automatically.
 3. **No song title?** Right-click the Melos tray icon and choose **Switch media source**. If a player is listed with a troubleshooting message, select that entry. Otherwise, choose **Can't see song title? Connection guide**. Follow the steps for your player, then select **Done, reconnect now**.
 
-**Local lyrics**　Choose a folder in Settings → Lyrics → Lyrics sources. Name files like `Artist - Title.lrc`. If you previously picked a specific lyric source for a track, switch it back to automatic matching.
+**Local lyrics**　Choose a folder in Settings → Lyrics → Lyrics sources. Name files like `Artist - Title.lrc`. If your audio files contain lyrics, enable **Prefer embedded lyrics**. Melos checks matching audio files in the selected folder before looking for LRC files. If you previously picked a specific lyric source for a track, switch it back to automatic matching.
 
 **Changing drives**　Updates use your current folder by default. Starting with V2.0.23, select **Change location** after the download finishes. For earlier versions, run the new installer manually. Choose a folder, follow the prompt to uninstall the old copy in Windows Settings, then return to Setup. Preferences and cache files stay in your user profile.
 
 <details>
 <summary><b>How do I check my download?</b></summary>
 
-The **V2.0.25 Windows installer is unsigned**. Open PowerShell in the download folder. Compare the result of this command with the matching entry in `SHA256SUMS.txt` on the [V2.0.25 release page](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.25).
+The **V2.0.26 Windows installer is unsigned**. Open PowerShell in the download folder. Compare the result of this command with the matching entry in `SHA256SUMS.txt` on the [V2.0.26 release page](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.26).
 
 ```powershell
-Get-FileHash .\Melos-Setup-V2.0.25.exe -Algorithm SHA256
-# b3f261f83fa4d325db78d4459b43eba196a5e59a230a9e03c508daf11e3fb689
+Get-FileHash .\Melos-Setup-V2.0.26.exe -Algorithm SHA256
+# 3008997b5135ac8c171da02830d9563a8ffb3604d8de4ab60ce0a7b3da86cf74
 ```
 
 A matching checksum confirms that the file contents agree. If the values differ or Windows blocks the installer, stop the installation, leave Windows protection enabled and report the filename and warning to the project.
@@ -116,7 +117,7 @@ A matching checksum confirms that the file contents agree. If the values differ 
 - **NetEase Cloud Music not detected / window popping up?**: Enable *Settings -> System -> Enable SMTC* in v3.x and skip a track; V1.4 fully fixes NetEase 3.1.44 multi-artist SMTC merge and silent background seeking without popping up the main window.
 - **QQ Music or Kugou lyrics stuck?** Update Melos and the desktop player. Use the standard Kugou desktop app 20.1 or later and run both apps without elevation.
 - **Capsule too narrow or changing width?** Choose **Fixed width** in **Settings → Capsule & cards** and adjust the slider. If the taskbar is crowded, try the floating desktop card.
-- **How do I see bilingual lyrics? Are timing offsets saved?** The horizontal capsule shows one line. Choose bilingual display under **Settings → Lyrics → Lyric language**, then open the expanded panel or floating desktop card to see translations or romanization when available. Timing offsets are saved per track.
+- **How do I see bilingual lyrics? Are timing offsets saved?** In **Settings → Lyrics**, set **Lyric language** to bilingual and turn on **Two-line lyrics**. The capsule will show a translation on the second line when available. Focus mode has a separate translation setting. Timing offsets are saved per track.
 - **`Unknown Hard Error` on launch?**: Press `Win+R`, open `%TEMP%`, delete `.net\AFMediaBar`, check antivirus quarantine, and install the latest Microsoft **VC++ 2015–2022 (x64) Redistributable** on stripped Windows 10 builds.
 
 </details>
@@ -176,7 +177,7 @@ Melos uses public Windows APIs and official local player APIs to read playback a
 
 ### Code signing policy
 
-The V2.0.25 Windows installer is unsigned. For details about the signing program, see [SignPath.io](https://signpath.io/) and the [SignPath Foundation](https://signpath.org/).
+The V2.0.26 Windows installer is unsigned. For details about the signing program, see [SignPath.io](https://signpath.io/) and the [SignPath Foundation](https://signpath.org/).
 
 - **Team roles**:
   - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)
@@ -186,7 +187,7 @@ The V2.0.25 Windows installer is unsigned. For details about the signing program
 
 ## Building from Source
 
-Use the [V2.0.25 source package](https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-V2.0.25-source.zip) to build and test the desktop app. For work on the website, download the [full repository](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.25.zip).
+Use the [V2.0.26 source package](https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-V2.0.26-source.zip) to build and test the desktop app. For work on the website, download the [full repository](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.26.zip).
 
 You need Windows, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and PowerShell. Run from the repository root:
 
