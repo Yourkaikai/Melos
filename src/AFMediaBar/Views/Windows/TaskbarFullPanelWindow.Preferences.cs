@@ -132,6 +132,7 @@ public partial class TaskbarFullPanelWindow
             bool scaleChanged = Math.Abs(next.PanelScale - _lastPanelPreferences.PanelScale) > 0.0005;
             bool motionChanged = next.MotionIntensityPercent != _lastPanelPreferences.MotionIntensityPercent;
             bool drumChanged = next.LyricDrumEnabled != _lastPanelPreferences.LyricDrumEnabled;
+            bool lyricColorChanged = next.CardLyricColor != _lastPanelPreferences.CardLyricColor;
             bool themeChanged = next.VisualTheme != _lastPanelPreferences.VisualTheme;
             bool focusPaletteChanged = next.UseFocusPalette != _lastPanelPreferences.UseFocusPalette;
             bool materialChanged = next.GetMaterial() != _lastPanelPreferences.GetMaterial();
@@ -156,6 +157,8 @@ public partial class TaskbarFullPanelWindow
                 SyncStandbyVisualState();
                 UpdatePlaybackMotion();
             }
+            if (lyricColorChanged)
+                ApplyCurrentLyricColor(UsesFocusPalette, false, TimeSpan.Zero);
             if (motionChanged || drumChanged)
             {
                 if (motionChanged)

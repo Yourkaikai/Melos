@@ -4,50 +4,58 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:media="clr-namespace:AFMediaBar.Components"
     FontFamily="{DynamicResource AppPlayerTextFontFamily}"
-    Width="348" Height="102" Focusable="False" IsHitTestVisible="False"
+    Width="316" Height="76" Focusable="False" IsHitTestVisible="False"
     UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Ideal"
     TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
-    <Grid>
-        <Border x:Name="Plate" Margin="6,4,6,8" Background="#202023" CornerRadius="18"/>
-        <Grid Margin="6,4,6,8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="112"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <!-- The same pressed record as the desktop sleeve. The cover keeps its square crop. -->
-            <Grid x:Name="Platter" Width="78" Height="78" HorizontalAlignment="Right">
-                <Grid x:Name="Record">
-                    <Viewbox>
-                        <media:MatteVinylDisc x:Name="Disc" Width="156" Height="156"/>
-                    </Viewbox>
+    <!-- Keep the passive window fixed while the inner card fits the song. -->
+    <Grid x:Name="Surface" Width="228" MinWidth="228" HorizontalAlignment="Center">
+        <Border x:Name="Plate" Margin="6,4,6,8" Background="#202023" CornerRadius="11"/>
+        <Border x:Name="Sleeve" Margin="{Binding Margin, ElementName=Plate}"
+                CornerRadius="{Binding CornerRadius, ElementName=Plate}" RenderOptions.BitmapScalingMode="HighQuality">
+            <Border.Background>
+                <ImageBrush x:Name="Cover" Stretch="UniformToFill"/>
+            </Border.Background>
+        </Border>
+        <!-- Keep the full motif at its natural scale on the left. It fades into
+             the edge-to-edge crop of the same artwork, without a frame or seam. -->
+        <Border x:Name="Detail" Margin="{Binding Margin, ElementName=Plate}"
+                Visibility="{Binding Visibility, ElementName=Sleeve}"
+                CornerRadius="{Binding CornerRadius, ElementName=Plate}" RenderOptions.BitmapScalingMode="HighQuality">
+            <Border.Background>
+                <ImageBrush ImageSource="{Binding ImageSource, ElementName=Cover}" Stretch="Uniform" AlignmentX="Left"/>
+            </Border.Background>
+            <Border.OpacityMask>
+                <LinearGradientBrush StartPoint="36,0" EndPoint="64,0" MappingMode="Absolute">
+                    <GradientStop Color="Black" Offset="0"/>
+                    <GradientStop Color="Transparent" Offset="1"/>
+                </LinearGradientBrush>
+            </Border.OpacityMask>
+        </Border>
+        <Grid Margin="{Binding Margin, ElementName=Plate}">
+            <Grid x:Name="Caption" Margin="70,0,14,0" VerticalAlignment="Center">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid x:Name="TitleSlot" ClipToBounds="True" SizeChanged="CaptionWidthChanged">
+                    <media:MarqueeLyricText x:Name="Track" FontSize="15" FontWeight="Bold" LineHeight="18"
+                                           TextAlignment="Right" LineStackingStrategy="BlockLineHeight"
+                                           TextTrimming="CharacterEllipsis"/>
                 </Grid>
-                <Grid x:Name="Fallback" Visibility="Collapsed">
-                    <media:VinylPlaceholder x:Name="BareRecord"/>
-                    <Ellipse x:Name="CenterLabel" Width="22" Height="22" Fill="#141416"/>
-                </Grid>
-                <Grid x:Name="Status" Width="14" Height="14" HorizontalAlignment="Center">
-                    <Path x:Name="Playing" Data="M1.5,5.5 V8.5 M5,2.5 V11.5 M8.5,4 V10 M12,5.75 V8.25"
-                          Stroke="#F5FFFFFF" StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                    <Path x:Name="Paused" Data="M4.5,3 V11 M9.5,3 V11" StrokeThickness="2.5"
-                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stroke="#EDFFFFFF"/>
-                </Grid>
-            </Grid>
-            <Grid x:Name="Sleeve" HorizontalAlignment="Left" Width="90" SizeChanged="FitSleeve"
-                  RenderOptions.BitmapScalingMode="HighQuality">
-                <Grid.Background>
-                    <ImageBrush x:Name="Cover" Stretch="UniformToFill"/>
-                </Grid.Background>
-            </Grid>
-            <StackPanel x:Name="Caption" Grid.Column="1" Margin="14,-1,17,0" VerticalAlignment="Center">
-                <Grid ClipToBounds="True" SizeChanged="CaptionWidthChanged">
-                    <media:MarqueeLyricText x:Name="Track" FontSize="15" FontWeight="SemiBold" LineHeight="20"
-                               LineStackingStrategy="BlockLineHeight" TextTrimming="CharacterEllipsis"/>
-                </Grid>
-                <Grid Margin="0,4,0,0" Height="17">
-                    <Grid x:Name="ArtistSlot" ClipToBounds="True" SizeChanged="CaptionWidthChanged">
-                        <media:MarqueeLyricText x:Name="Artist" FontSize="12.5" LineHeight="17"
-                                   LineStackingStrategy="BlockLineHeight" TextTrimming="CharacterEllipsis"/>
+                <Grid x:Name="Credit" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Center" Height="16">
+                    <Grid x:Name="Status" Width="12" Height="12" HorizontalAlignment="Left">
+                        <Path x:Name="Playing" Data="M1.5,4.75 V7.25 M4.5,2 V10 M7.5,3.5 V8.5 M10.5,5 V7"
+                              StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        <Path x:Name="Paused" Data="M4,2.5 V9.5 M8,2.5 V9.5" StrokeThickness="2.1"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                     </Grid>
+                    <Grid x:Name="ArtistSlot" Margin="16,0,0,0" ClipToBounds="True" SizeChanged="CaptionWidthChanged">
+                        <media:MarqueeLyricText x:Name="Artist" FontSize="11.5" FontWeight="Medium" TextAlignment="Right"
+                                               LineHeight="16" LineStackingStrategy="BlockLineHeight"
+                                               TextTrimming="CharacterEllipsis"/>
+                    </Grid>
+                </Grid>
+                <Grid x:Name="Byline" Grid.Row="1" Margin="0,1,0,0" Height="16">
                     <Grid x:Name="Footer" Visibility="Collapsed">
                         <DockPanel>
                             <Path x:Name="Lift" Visibility="Collapsed" Width="15" Height="14" Margin="0,0,6,0"
@@ -82,8 +90,8 @@
                             </Canvas>
                             <TextBlock x:Name="Gesture" Grid.Column="1" VerticalAlignment="Center"
                                        Margin="6,0,0,0" FontSize="11"/>
-                            <Grid x:Name="Meter" Grid.Column="2" VerticalAlignment="Center" Height="2"
-                                  Margin="8,0,4,0">
+                            <Grid x:Name="Meter" Grid.Column="2" VerticalAlignment="Center" Height="2" MinWidth="40"
+                                  Margin="5,0,3,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition x:Name="Filled" Width="0*"/>
                                     <ColumnDefinition x:Name="Remaining" Width="*"/>
@@ -93,12 +101,11 @@
                             </Grid>
                             <TextBlock x:Name="Level" Grid.Column="3" VerticalAlignment="Center" TextAlignment="Right"
                                        FontWeight="Medium" FontSize="11" Typography.NumeralAlignment="Tabular"
-                                       MinWidth="34"/>
+                                       MinWidth="31"/>
                         </Grid>
                     </Grid>
                 </Grid>
-            </StackPanel>
+            </Grid>
         </Grid>
-        <Border x:Name="Rim" Margin="6,4,6,8" CornerRadius="18" BorderThickness=".6"/>
     </Grid>
 </UserControl>

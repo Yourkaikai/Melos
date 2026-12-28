@@ -1,4 +1,7 @@
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Localization;
+using AFMediaBar.Resources;
+using AFMediaBar.ViewModels.Pages;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -6,6 +9,37 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class MotionPolicyTests
 {
+    [TestMethod]
+    public void AppearanceReportsTheEffectiveConstraintAndOffersBothSettingsInAllLanguages()
+    {
+        var cases = new[]
+        {
+            (MotionPolicy.ResolveLimit(false, true, true, 0, false), MotionMode.Instant, "Instant"),
+            (MotionPolicy.ResolveLimit(true, true, true, 0, false), MotionMode.Reduced, "HighContrast"),
+            (MotionPolicy.ResolveLimit(true, false, true, 0, false), MotionMode.Reduced, "Software"),
+            (MotionPolicy.ResolveLimit(true, false, false, 0, false), MotionMode.Reduced, "NoAcceleration"),
+            (MotionPolicy.ResolveLimit(true, false, false, 2, false), MotionMode.Reduced, "AutoMinimal"),
+            (MotionPolicy.ResolveLimit(true, false, false, 1,
+                HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.Efficiency).AllowContinuousMotion),
+                MotionMode.Full, "Full")
+        };
+        Assert.AreEqual("Appearance.Motion.Detail.Reduced",
+            AppearanceViewModel.MotionDetailKey(MotionPolicy.Limit.Minimal, PerformanceTierPreference.Minimal));
+        foreach (var language in new[] { LocalizationLanguage.SimplifiedChinese, LocalizationLanguage.TraditionalChinese, LocalizationLanguage.English })
+        {
+            var entries = SettingsSearchIndex.Build(language);
+            foreach (var target in new[] { "About.PerformanceMode.Title", "About.SoftwareRendering.Title" })
+                Assert.IsTrue(entries.Any(entry => entry.TargetKey == target));
+            foreach (var (limit, mode, suffix) in cases)
+            {
+                Assert.AreEqual(mode, MotionPolicy.Resolve(limit).Mode);
+                string key = AppearanceViewModel.MotionDetailKey(limit, PerformanceTierPreference.Auto);
+                Assert.AreEqual("Appearance.Motion.Detail." + suffix, key);
+                Assert.AreNotEqual(key, Translations.Get(key, language));
+            }
+        }
+    }
+
     [TestMethod]
     public void Resolve_DisabledClientAnimations_IsInstant()
     {

@@ -154,8 +154,8 @@ public partial class TaskBarMediaControl
         // is clamped by the taskbar's safe maximum, the text overflows there too, and it has to stay readable as well.
         // Background pruning vetoes advancing for the same reason the display going dark does: a 16 ms frame advance costs power and shows nothing
         // (see TaskBarMediaControl.ApplyBackgroundPruneLevel).
-        var enabled = CanAdvanceMarquee;
-        var progressOnly = FollowOnProgressTick;
+        var enabled = !_trackNotice && CanAdvanceMarquee;
+        var progressOnly = !_trackNotice && FollowOnProgressTick;
         var anyAdvancing = false;
         foreach (var state in _marqueeTexts)
         {
@@ -290,7 +290,9 @@ public partial class TaskBarMediaControl
             // 放得下时保持用户设置的裁剪提示；在横向任务栏上文字或内联预览溢出时改用右侧渐隐溶解，避免生硬的省略号。
             // When it fits, keep the configured trimming; on a horizontal taskbar, overflowing text or inline previews
             // drop the hard ellipsis and dissolve softly under the container's right-edge fade mask.
-            bool overflowsRight = available > 24 && measured > available + 1;
+            // A four-second game notice stays still. End on a whole glyph
+            // before the artist rather than dissolving half a word into it.
+            bool overflowsRight = !_trackNotice && available > 24 && measured > available + 1;
             bool dissolveOverflow = _currentMode == WindowMode.Taskbar &&
                                     !_isVertical &&
                                     !SystemParameters.HighContrast &&

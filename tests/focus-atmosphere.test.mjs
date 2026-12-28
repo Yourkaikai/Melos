@@ -110,6 +110,17 @@ test('Stardust flies out through sustained lyrics, stretches across the cut and 
   assert.deepEqual(flight(.7, 0, { reduced: true }), []);
 });
 
+test('gentle Stardust cruises through line breaks even when the lyric particles change hands', () => {
+  const a = openStage(), b = openStage();
+  const calm = { followBeat: false };
+  const start = a.flight(0, 2, calm);
+  b.flight(0, 2, calm);
+  const cut = a.flight(.08, 4, calm);
+  assert.notDeepEqual(start, cut);
+  assert.deepEqual(cut, b.flight(.08, 2, calm));
+  assert.deepEqual(a.flight(.16, 0, { ...calm, relay: { progress: .5, index: 1 } }), b.flight(.16, 2, calm));
+});
+
 test('bass and sustained sections extend the same star trails independently of a lyric change', () => {
   const { flight } = openStage();
   const length = music => {

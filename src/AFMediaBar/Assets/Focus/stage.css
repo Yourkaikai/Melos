@@ -634,7 +634,7 @@ body:has(#studio-popover:not([data-page="scene"]):is(:popover-open, .\:popover-o
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background-image: url("scene-previews.webp?v=20261227-focus");
+  background-image: url("scene-previews.webp?v=20261228-mode");
   background-size: 600% 500%;
   background-position: var(--scene-x, 0%) var(--scene-y, 0%);
   background-repeat: no-repeat;

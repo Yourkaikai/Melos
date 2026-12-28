@@ -11,6 +11,35 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarOccupiedAreaServiceTests
 {
     [TestMethod]
+    [DataRow(TaskbarBarPosition.Start)]
+    [DataRow(TaskbarBarPosition.End)]
+    [DataRow(TaskbarBarPosition.Center)]
+    public void Bug1379_AnEmptySlotRecoversWithOnePixelOfRounding(TaskbarBarPosition position)
+    {
+        IReadOnlyList<TaskbarPrimaryRange>? pending = null;
+        TaskbarPrimaryRange? last = new TaskbarPrimaryRange(6, 306);
+        TaskbarPrimaryRange Observe(TaskbarPrimaryRange[] ranges)
+        {
+            var selected = TaskbarFreeRangeCalculator.SelectStable(ranges, position, 300, last, ref pending, 150);
+            last = selected;
+            return selected;
+        }
+
+        Assert.AreEqual(0, Observe([]).Length);
+        var first = new TaskbarPrimaryRange[] { new(6, 306) };
+        Assert.AreEqual(0, Observe(first).Length);
+        Assert.AreEqual(0, Observe(first).Length, "Reusing the cached sample must not authorize a reveal.");
+        for (int i = 0; i < 10; i++)
+        {
+            int edge = 7 - i % 2;
+            Assert.AreEqual(new TaskbarPrimaryRange(7, 306), Observe([new(edge, edge + 300)]));
+        }
+        Assert.AreEqual(0, Observe([]).Length);
+        Assert.AreEqual(0, Observe(first).Length);
+        Assert.AreEqual(0, Observe([new(305, 605)]).Length, "A one-pixel intersection cannot restore the bar.");
+    }
+
+    [TestMethod]
     [DataRow(1160, 1219, 1160, 1607, 1224)]
     [DataRow(1150, 1270, 1150, 1405, 1214)]
     [DataRow(1150, 890, 1150, 1375, 1214)]

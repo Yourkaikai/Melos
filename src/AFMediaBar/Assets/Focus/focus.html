@@ -2,15 +2,15 @@
 <html lang="zh-Hans">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-cCrKnySImxZ3F5HBX7QQ0YK9vmU3/s82U9JYtegsOVc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-cjy7R+Nqe8qmJ6L+GulY1Drg71cLgEQn6WpMolSnQSM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="dark light">
   <link rel="icon" href="data:,">
   <title data-i18n="pageTitle">Melos 专注歌词</title>
-  <link rel="preload" as="image" href="scene-previews.webp?v=20261227-focus">
-  <link rel="stylesheet" href="stage.css?v=20261227-focus">
-  <link rel="stylesheet" href="verse-art.css?v=20261227-focus">
-  <link rel="stylesheet" href="studio.css?v=20261227-focus">
+  <link rel="preload" as="image" href="scene-previews.webp?v=20261228-mode">
+  <link rel="stylesheet" href="stage.css?v=20261228-mode">
+  <link rel="stylesheet" href="verse-art.css?v=20261228-mode">
+  <link rel="stylesheet" href="studio.css?v=20261228-mode">
 </head>
 <body data-polarity="dark" class="is-quiet">
   <header class="window-chrome" id="window-chrome" hidden aria-label="窗口控制" data-i18n-aria-label="window">
@@ -160,6 +160,13 @@
             <button type="button" data-blur="crisp" aria-pressed="false" data-i18n="crisp">原生清晰</button>
           </div>
         </div>
+        <div class="studio-row">
+          <span class="studio-row__label" data-i18n="backgroundMotion">背景动效</span>
+          <div class="seg-control" role="group" aria-label="背景动效" data-i18n-aria-label="backgroundMotion">
+            <button type="button" data-background-motion="gentle" aria-pressed="false" data-i18n="gentleFlow">轻缓流动</button>
+            <button type="button" data-background-motion="beat" aria-pressed="true" data-i18n="followBeat">跟随节奏</button>
+          </div>
+        </div>
       </div>
     </div>
     <div id="stage-gallery" class="studio-page" role="tabpanel" aria-labelledby="gallery-tab" hidden>
@@ -175,7 +182,7 @@
           <button type="button" id="prev-stage" class="banner-step" title="上一个背景 ([)" data-i18n-title="previousSceneKey" aria-label="上一个背景" data-i18n-aria-label="previousScene">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
           </button>
-          <span class="gallery-banner__meta" id="gallery-active-meta">28 / 28</span>
+          <span class="gallery-banner__meta" id="gallery-active-meta">29 / 29</span>
           <button type="button" id="next-stage" class="banner-step" title="下一个背景 (])" data-i18n-title="nextSceneKey" aria-label="下一个背景" data-i18n-aria-label="nextScene">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </button>
@@ -192,7 +199,7 @@
       <fieldset class="gallery-libraries">
         <legend class="sr-only" data-i18n="series">背景系列</legend>
         <label><input type="radio" id="gallery-tab-curated" name="gallery-library" aria-controls="gallery-curated" checked><span data-i18n="curated">副屏精选</span><small id="curated-count">7 款</small></label>
-        <label><input type="radio" id="gallery-tab-assistant" name="gallery-library" aria-controls="gallery-assistant"><span data-i18n="assistant">动态光影</span><small id="assistant-count">21 款</small></label>
+        <label><input type="radio" id="gallery-tab-assistant" name="gallery-library" aria-controls="gallery-assistant"><span data-i18n="assistant">动态光影</span><small id="assistant-count">22 款</small></label>
       </fieldset>
       <div class="personal-scene">
           <button type="button" id="album-light" aria-pressed="true" data-i18n-title="albumHint">
@@ -358,7 +365,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261227-focus';
+          script.src = name + '?v=20261228-mode';
           script.onload = resolve;
           script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);

@@ -184,22 +184,59 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
         Math.Max(0, bounds.Right - bounds.Left), Math.Max(0, bounds.Bottom - bounds.Top));
 
     internal static bool CoversDisplay(nint hwnd, int style, NativeMethods.RECT window, NativeMethods.MONITORINFOEX info) =>
-        CoversDisplay(hwnd, style, Physical(window), Physical(info.rcMonitor), Physical(info.rcWork));
+        CoversDisplay(hwnd, style, window, info, out _);
 
-    private static bool CoversDisplay(nint hwnd, int style, Rect frame, Rect monitor, Rect workArea)
+    internal static bool CoversDisplay(nint hwnd, int style, NativeMethods.RECT window, NativeMethods.MONITORINFOEX info,
+        out Rect client)
     {
+        var frame = Physical(window);
+        var monitor = Physical(info.rcMonitor);
+        var workArea = Physical(info.rcWork);
         bool caption = (style & 0x00C00000) == 0x00C00000;
-        var client = Rect.Empty;
+        client = Rect.Empty;
         if (caption && ForegroundFullscreenPolicy.IsFullscreen(frame, monitor) &&
             ReadClient(hwnd, out var area) && (MapClient(hwnd, 0, ref area, 2) != 0 || Marshal.GetLastPInvokeError() == 0))
             client = Physical(area);
-        return FullscreenSuspensionPolicy.CoversDisplay(frame, client, monitor, workArea,
-            caption, (style & 0x01000000) != 0);
+        if (!FullscreenSuspensionPolicy.CoversDisplay(frame, client, monitor, workArea,
+            caption, (style & 0x01000000) != 0)) return false;
+
+        // BUG-1381: only a stable, explicit clip entirely inside the work area
+        // disproves coverage. DWM frame bounds need not be the region's origin.
+        return ForegroundFullscreenPolicy.IsFullscreen(workArea, monitor) ||
+            !GetWindowRect(hwnd, out var outer) ||
+            !TryReadWindowClip(hwnd, outer, out var clip, out _) ||
+            !workArea.Contains(Physical(clip));
+    }
+
+    // Regions use window-local pixels. A changing, empty or mirrored region
+    // must never authorize crossing a foreground surface.
+    internal static bool TryReadWindowClip(nint hwnd, NativeMethods.RECT outer, out NativeMethods.RECT clip,
+        out bool hasRegion)
+    {
+        clip = default;
+        const int layoutRtl = 0x00400000;
+        int shape = GetWindowRgnBox(hwnd, out var box);
+        hasRegion = shape != 0;
+        if (shape is not (2 or 3) || (GetWindowLong(hwnd, GWL_EXSTYLE) & layoutRtl) != 0 ||
+            box.Left < 0 || box.Top < 0 || box.Right <= box.Left || box.Bottom <= box.Top ||
+            box.Right > (long)outer.Right - outer.Left || box.Bottom > (long)outer.Bottom - outer.Top ||
+            GetWindowRgnBox(hwnd, out var check) != shape || !box.Equals(check) ||
+            !GetWindowRect(hwnd, out var current) || !outer.Equals(current))
+            return false;
+        clip = new NativeMethods.RECT { Left = outer.Left + box.Left, Right = outer.Left + box.Right,
+            Top = outer.Top + box.Top, Bottom = outer.Top + box.Bottom };
+        return true;
     }
 
     internal static bool IsShellSurface(string windowClass, int processId) =>
-        FullscreenSuspensionPolicy.IsShellSurface(windowClass,
-            processId > 0 && processId != Environment.ProcessId ? TaskbarOccupiedAreaProbe.ReadProcessName(processId) : null);
+        IsShellSurface(windowClass, processId, out _);
+
+    internal static bool IsShellSurface(string windowClass, int processId, out string? processName)
+    {
+        processName = processId > 0 && processId != Environment.ProcessId
+            ? TaskbarOccupiedAreaProbe.ReadProcessName(processId) : null;
+        return FullscreenSuspensionPolicy.IsShellSurface(windowClass, processName);
+    }
 
     private static bool IsValid(MonitorUtil.MonitorInfo monitor) =>
         !string.IsNullOrWhiteSpace(monitor.deviceId) &&

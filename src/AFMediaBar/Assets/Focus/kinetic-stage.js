@@ -65,6 +65,8 @@
   function clearStripBuffers() {
     settledCache.valid = false;
     settledCache.plan = null;
+    departingSmoke = null;
+    vapor = null;
     stripCanvas.width = stripCanvas.height = 1;
     settledCanvas.width = settledCanvas.height = 1;
     sustainCanvas.width = sustainCanvas.height = 1;
@@ -240,22 +242,35 @@
   // Ink, highlights and stickers all use the same per-glyph cue, including spatial reveals.
   function computeTiming(plan, frame, mode, attackSec, releaseSec, staggerCap, airTheme) {
     const n = plan.glyphs.length;
-    const dur = Math.max(frame.isLive ? 0.04 : 1.4, frame.duration || 4);
+    // With overlapping timestamps the next singer can take over before
+    // the written end. Fade the sharp face and lift its smoke at one cue.
+    const line = frame.smoke?.lines[frame.index], next = frame.smoke?.lines[frame.index + 1];
+    const overlap = line && next && next.start < line.end;
+    const dur = Math.max(frame.isLive ? 0.04 : 1.4, overlap ? next.start - line.start : frame.duration || 4);
     const age = frame.reduced ? dur * 0.5 : clamp(frame.age, 0, dur);
     // A paused line seek lands exactly at age zero and won't advance its entrance.
     // Show the same settled ink at that boundary; normal play, mid-line pauses and the preview keep their own timing.
     const showSettledCue = frame.reduced || (frame.isLive && frame.paused && age === 0);
 
     const liveWords = frame.isLive && mode === 'letters' && frame.wordCues?.length;
-    const totalEntranceBudget = frame.isLive ? Math.min(.42, dur * .26) :
+    // Let the fog settle during a sung syllable. The original cue still
+    // owns its first pixel, and a late syllable must still get a clean hold.
+    const billow = line && !frame.reduced && !isLowCostInkTier();
+    const totalEntranceBudget = billow ? Math.min(.94, dur * .34) : frame.isLive ? Math.min(.42, dur * .26) :
       airTheme ? Math.min(1.34, dur * 0.35) : Math.min(1.18, dur * 0.30);
-    const attack = liveWords ? Math.min(attackSec, .27, dur * .2) : mode === 'letters'
+    const attack = billow ? totalEntranceBudget * (liveWords ? .63 : mode === 'letters' ? .78 : .90)
+      : liveWords ? Math.min(attackSec, .27, dur * .2) : mode === 'letters'
       ? Math.min(attackSec, totalEntranceBudget * 0.54)
       : Math.min(attackSec, dur * 0.24);
     // Preserve a shared hold, especially if the last syllable lands just
     // before the next line. No early, reverse-order exit across live lyrics.
-    const lastStart = liveWords ? frame.wordCues.at(-1).start : 0;
-    const release = frame.isLive ? Math.min(releaseSec, .18, dur * .12, (dur - lastStart) * .22)
+    const lastStart = !liveWords ? 0 : overlap
+      ? frame.wordCues.findLast(cue => cue && cue.start < dur)?.start ?? 0
+      : frame.wordCues.at(-1).start;
+    const shed = billow && next && !next.native && next.duration >= .36 && dur >= .48 && next.start - line.end < 3.8;
+    const release = shed
+      ? Math.min(frame.verse ? .42 : .60, dur * .24, (dur - lastStart) * .41)
+      : frame.isLive ? Math.min(releaseSec, .18, dur * .12, (dur - lastStart) * .22)
       : Math.min(releaseSec, dur * 0.16);
     const stagger = mode === 'letters' && n > 1
       ? Math.min(staggerCap, (totalEntranceBudget - attack) / (n - 1))
@@ -281,7 +296,9 @@
         start = delay * clamp(window.focusCoverFields.waterline(plan.glyphs[i].nx, frame.reduced ? 0 : frame.t));
       }
       starts[i] = start;
-      const enterDuration = cue ? Math.max(.01, Math.min(attack, (cue.end - cue.start) * (frame.isLive ? .4 : 1)))
+      const enterDuration = cue && billow
+        ? Math.max(.01, Math.min(attack, (cue.end - cue.start) * .94, (dur - start) * .40))
+        : cue ? Math.max(.01, Math.min(attack, (cue.end - cue.start) * (frame.isLive ? .4 : 1)))
         : Math.max(frame.isLive ? 0.01 : 0.18, attack);
       const e = showSettledCue ? 1 : clamp((age - start) / enterDuration);
       const leaveStart = frame.isLive
@@ -324,6 +341,8 @@
       leaves,
       starts,
       attack,
+      release,
+      shed,
       telemetry: {
         cx: plan.centerX / Math.max(frame.w, 1),
         cy: plan.centerY / Math.max(frame.h, 1),
@@ -809,6 +828,257 @@
   // ═══════════════════════════════════════════════════════════════════════════
   // 3. MIST / SMOKE / HORIZON ENGINE (雾凝烟散) — mist, mystic, mono, dream, twilight
   // ═══════════════════════════════════════════════════════════════════════════
+  // A wisp rises from a real top edge, not a second image of the character.
+  // Pick a different stroke for each glyph as its mask is baked.
+  function strokeTip(alpha, n, seed) {
+    const target = n * (.5 + .19 * Math.sin(seed));
+    let best = Infinity, tip = null;
+    for (let y = 0; y < Math.min(n, best); y++) {
+      for (let x = 0; x < n; x++) {
+        if (alpha[(y * n + x) * 4 + 3] < 140) continue;
+        const score = y + .58 * Math.abs(x - target);
+        if (score < best) {
+          best = score;
+          tip = { x: x / n, y: y / n };
+        }
+      }
+    }
+    return tip;
+  }
+
+  // Six turbulent columns share one small surface across the entire line.
+  // Sample at rising coordinates so density travels up through the eddies.
+  // The standing wisps are driven by the scene clock.
+  let vapor = null;
+  const plumeSide = 64;
+  function createVapor() {
+    const canvas = makeCanvas(6 * plumeSide, plumeSide);
+    const ctx = canvas.getContext('2d');
+    const pixels = ctx.createImageData(canvas.width, canvas.height);
+    const rand = randomFrom(29367);
+    const values = Float32Array.from({ length: 128 * 128 }, () => rand() - .5);
+    function noise(x, y, wrapX = 127, wrapY = 127) {
+      const col = Math.floor(x), row = Math.floor(y);
+      const u = smooth(x - col), v = smooth(y - row);
+      const a = col & wrapX, b = (col + 1) & wrapX;
+      const c = (row & wrapY) << 7, d = ((row + 1) & wrapY) << 7;
+      return (1-v) * (values[c+a] * (1-u) + values[c+b] * u)
+        + v * (values[d+a] * (1-u) + values[d+b] * u);
+    }
+    return { canvas, ctx, pixels, noise, time: -1, current: null };
+  }
+
+  function smokePlumes(t) {
+    vapor ??= createVapor();
+    const { canvas, ctx, pixels, noise } = vapor;
+    if (Math.abs(t - vapor.time) < 1 / 32) return canvas;
+    vapor.time = t;
+    const data = pixels.data;
+    let i = 0;
+    for (let y = 0; y < plumeSide; y++) {
+      const h = 1 - (y + .5) / plumeSide;
+      const lift = h - t * .36;
+      const fade = smooth(h * 9) * (1 - smooth((h - .13) / .87));
+      for (let x = 0; x < canvas.width; x++) {
+        const u = (x + .5) / plumeSide;
+        const local = u - Math.floor(u) - .5;
+        const bend = noise(u * 2.3, lift * 3.7);
+        const twist = noise(u * 4.8 + bend * 1.9, lift * 5.2 + t * .19);
+        const curl = noise(u * 7.5 + twist * 2.4, lift * 7.1 + bend * 2.6);
+        const w = local + (.03 + h * .62) * (bend + .47 * twist + .26 * curl);
+        const core = w / (.108 + .30 * h);
+        const fringe = noise(u * 14 + 4 * curl, lift * 11 + 3 * twist);
+        const fold = smooth(.53 + 1.5 * curl + .62 * twist + .39 * fringe);
+        const density = Math.exp(-core * core) * (.14 + .86 * fold);
+        const a = fade * density * (1 - smooth((Math.abs(local) - .31) / .18));
+        data[i++] = 255;
+        data[i++] = 255;
+        data[i++] = 255;
+        data[i++] = Math.round(255 * a);
+      }
+    }
+    ctx.putImageData(pixels, 0, 0);
+    return canvas;
+  }
+
+  function drawWisp(ctx, plumes, glyph, tip, frame, size, t, enter, leave) {
+    const seed = glyph.index * 13.7 + glyph.char.codePointAt(0);
+    // A single breeze crosses the line. Its crest follows the phrase,
+    // so only a small part of the lettering is shedding vapour at once.
+    const wave = Math.cos(t * 1.28 - glyph.nx * 15 + .38 * Math.sin(seed));
+    const breath = smooth((wave + .51) * .69);
+    const release = smooth(leave);
+    const open = smooth(enter);
+    const height = size * (frame.verse ? .61 : .98) * (.49 + .55 * breath + .24 * release);
+    const width = size * (1.70 + .47 * breath + .20 * Math.sin(seed));
+    const x = glyph.left + tip.x * glyph.box;
+    const y = glyph.top + tip.y * glyph.box + size * (.105 - .16 * release);
+    const column = (glyph.index * 5 + Math.floor(glyph.index / 7) * 3) % 6;
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-over';
+    const drift = .46 + .22 * Math.sin(.76 * t + glyph.nx * 4);
+    ctx.transform(1, 0, -drift, 1, x, y);
+    const intensity = .13 + .43 * breath + .22 * Math.sin(Math.PI * enter);
+    ctx.globalAlpha = open * (1 - release) * intensity * (frame.verse ? .78 : 1);
+    ctx.drawImage(plumes, column * plumeSide, 0, plumeSide, plumeSide, -width / 2, -height, width, height);
+    ctx.restore();
+  }
+  // A single tile of wind and density, sampled in screen space with the
+  // media clock. Neighbouring strokes and the two lines share every eddy.
+  function smokeCurrent(noise) {
+    const field = new Float32Array(256 * 128 * 3);
+    for (let j = 0, i = 0; j < 128; j++) {
+      for (let k = 0; k < 256; k++) {
+        const u = k / 32, v = j / 32;
+        const bank = noise(u, v, 7, 3);
+        const roll = noise(u * 2 + bank * 1.8 + 3, v * 2 - bank, 15, 7);
+        const curl = noise(u * 4 + roll * 2.1, v * 4 + bank * 2.6, 31, 15);
+        const veil = noise(u * 8 + v * 4 + curl * 1.5, v * 8 + roll * 2, 15, 31);
+        field[i++] = .66 * bank + .31 * roll + .13 * curl;
+        field[i++] = .56 * roll - .43 * bank + .21 * curl;
+        field[i++] = smooth(.49 + .67 * roll + .98 * curl + .52 * veil);
+      }
+    }
+    return field;
+  }
+
+  // A small, independent coverage map survives recycling of the live glyphs.
+  function smokeSurface(glyphs, size, mods, resolution) {
+    const x = Math.min(...glyphs.map(g => g.inkBounds.left)) - size * .68;
+    const y = Math.min(...glyphs.map(g => g.inkBounds.top)) - size * .68;
+    const width = Math.max(...glyphs.map(g => g.inkBounds.right)) + size * .68 - x;
+    const height = Math.max(...glyphs.map(g => g.inkBounds.bottom)) + size * .68 - y;
+    const scale = Math.min(resolution / size, Math.sqrt(65000 / (width * height)));
+    const canvas = makeCanvas(width * scale, height * scale);
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    const cols = canvas.width, rows = canvas.height;
+    g.setTransform(scale, 0, 0, scale, -x * scale, -y * scale);
+    for (const glyph of glyphs) {
+      withGlyphMod(g, glyph, mods?.[glyph.index], () =>
+        g.drawImage(glyph.mask, glyph.left, glyph.top, glyph.box, glyph.box));
+    }
+    const mask = g.getImageData(0, 0, cols, rows).data;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.filter = 'blur(' + Math.max(1, size * scale * .158) + 'px)';
+    g.globalCompositeOperation = 'copy';
+    g.drawImage(canvas, 0, 0);
+    g.filter = 'none';
+    const fog = g.getImageData(0, 0, cols, rows).data;
+    const pixels = g.createImageData(cols, rows);
+    return { canvas, g, mask, fog, pixels, x, y, size, scale };
+  }
+
+  function sampleOpacity(data, a, b, dx, dy) {
+    return (1-dy) * (data[a] * (1-dx) + data[a+4] * dx)
+      + dy * (data[b] * (1-dx) + data[b+4] * dx);
+  }
+
+  // Trace the flowing density back to the sharp and diffuse stroke masks.
+  // The leading edge unravels first. Gathering uses the same flow going
+  // forward in time, with the strokes drawing the fog back to their centres.
+  function flowInk(ctx, s, frame, phase, rise, drift, dye) {
+    const { canvas, g, mask, fog, pixels, size, scale } = s;
+    const w = canvas.width, h = canvas.height, unit = scale * size;
+    const field = vapor.current ??= smokeCurrent(vapor.noise);
+    const t = frame.smoke.position;
+    const freq = 32 / Math.max(26, frame.h * .092);
+    const step = freq / scale;
+    const x0 = (s.x + drift) * freq - t * 12;
+    const y0 = (s.y - rise) * freq + t * 15;
+    const scatter = smooth((phase - .18) / .82);
+    const r = 225 + 30 * dye[0], green = 225 + 30 * dye[1], blue = 225 + 30 * dye[2];
+    for (let j = 0, i = 0; j < h; j++) {
+      const fy = y0 + j * step;
+      const row = Math.floor(fy), v = fy - row;
+      const top = (row & 127) * 256, bottom = ((row + 1) & 127) * 256;
+      for (let k = 0; k < w; k++, i += 4) {
+        const fx = x0 + k * step;
+        const col = Math.floor(fx), u = fx - col;
+        const x = col & 255, next = (col + 1) & 255;
+        const a = (top+x)*3, b = (top+next)*3, c = (bottom+x)*3, d = (bottom+next)*3;
+        const aa = (1-v)*(1-u), ab = (1-v)*u, ac = v*(1-u), ad = v*u;
+        const wind = aa*field[a] + ab*field[b] + ac*field[c] + ad*field[d];
+        const roll = aa*field[a+1] + ab*field[b+1] + ac*field[c+1] + ad*field[d+1];
+        const density = aa*field[a+2] + ab*field[b+2] + ac*field[c+2] + ad*field[d+2];
+        const loose = smooth((phase - .14 + .38 * wind + .18 * roll + .32 * (.5-j/h)) / .79);
+        const bend = unit * (.08 * scatter + .85 * loose);
+        const sx = k + wind * bend + (j-h*.5) * .24 * scatter;
+        const sy = j + roll * bend * .72;
+        if (sx < 0 || sy < 0 || sx >= w-1 || sy >= h-1) {
+          pixels.data[i+3] = 0;
+          continue;
+        }
+        const ix = sx | 0, iy = sy | 0;
+        const o = (iy*w + ix)*4 + 3, p = o + w*4;
+        const ink = sampleOpacity(mask, o, p, sx-ix, sy-iy);
+        const mist = sampleOpacity(fog, o, p, sx-ix, sy-iy);
+        // Compress bright knots where several thick strokes feed one wisp.
+        const cloud = mist / (1 + mist / 116) * (.36 + 2.02 * density);
+        const vaporized = loose * (1.55 - .55 * loose);
+        pixels.data[i] = r;
+        pixels.data[i+1] = green;
+        pixels.data[i+2] = blue;
+        pixels.data[i+3] = ink * (1-vaporized) + cloud * vaporized;
+      }
+    }
+    g.putImageData(pixels, 0, 0);
+    ctx.save();
+    ctx.translate(s.x + drift, s.y - rise);
+    ctx.drawImage(canvas, 0, 0, w / scale, h / scale);
+    ctx.restore();
+  }
+
+  let departingSmoke = null;
+  function shedInk(frame, plan, timing, mods, light) {
+    const { lines, position, track } = frame.smoke;
+    const { starts, release } = timing;
+    const line = lines[frame.index], next = lines[frame.index + 1];
+    const end = Math.min(next.start, line.end);
+    const left = end - position;
+    if (left > release + .08 || left < 0 || !release) return false;
+    const old = departingSmoke;
+    if (old && old.start === line.start && old.text === line.text && old.track === track &&
+        old.end === end && old.w === frame.w && old.h === frame.h && old.type === frame.lyricType &&
+        old.stack === Boolean(frame.verse)) return true;
+    const glyphs = plan.glyphs.filter(g => g.inkBounds && !g.isColorEmoji && starts[g.index] < end - line.start);
+    if (!glyphs.length) return false;
+    const stack = Boolean(frame.verse);
+    const duration = Math.min(stack ? .84 : 1.24, next.start - end + next.duration * .60);
+    departingSmoke = { ...smokeSurface(glyphs, plan.size, mods, 46), end, duration, release,
+      w: frame.w, h: frame.h, type: frame.lyricType, stack, track, index: frame.index,
+      start: line.start, text: line.text, last: position, dye: light.colors?.[0] || [.12,.29,1] };
+    return true;
+  }
+
+  function drawSmokeExit(ctx, frame) {
+    const s = departingSmoke;
+    if (!s) return false;
+    const cue = frame.smoke;
+    const line = cue?.lines[s.index];
+    const now = cue?.position;
+    if (!line || cue.track !== s.track || line.start !== s.start || line.text !== s.text ||
+        cue.multi !== s.stack || frame.w !== s.w || frame.h !== s.h || frame.lyricType !== s.type ||
+        now < s.last - .045 || now - s.last > .45 || now >= s.end + s.duration ||
+        (frame.paused && frame.isLive && frame.age === 0) || isLowCostInkTier()) {
+      departingSmoke = null;
+      return false;
+    }
+    s.last = now;
+    const elapsed = now - s.end + s.release;
+    if (elapsed <= 0) return false;
+    const leaving = clamp(elapsed / s.release);
+    const tail = clamp((now - s.end) / s.duration);
+    const age = elapsed / (s.duration + s.release);
+    const rise = s.size * (s.stack ? .82 : 1.38) * age * smooth((age - .085) * 2.45);
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.globalAlpha = (s.stack ? .55 : .95) * smooth(leaving / .30)
+      * (1 - .24 * smooth(leaving)) * (1 - smooth(tail));
+    flowInk(ctx, s, frame, .94 * leaving + .24 * tail, rise, rise * .46, s.dye);
+    ctx.restore();
+    return true;
+  }
+
   function bakeMistGlyph(glyph, stage, seed) {
     const levels = 8;
     const n = glyph.mask.width;
@@ -821,6 +1091,7 @@
     const isLight = stage.polarity === 'light';
     const isHorizon = stage.inkVariant === 'horizon';
     const isMono = stage.inkVariant === 'mono';
+    const smoke = stage.inkVariant === 'billow';
 
     for (let y = 0; y < n; y++) {
       for (let x = 0; x < n; x++) {
@@ -836,7 +1107,8 @@
           ? 0.85 - v * 0.62 + (fog - 0.45) * 0.55
           : 0.18 + 0.49 * u - 0.14 * v + 0.91 * (fog - 0.42);
         const inkWave = isMono ? (fog - 0.45) * 86 : (fog - 0.46) * 62;
-        const delta = (isLight ? -1 : 1) * (inkWave + (r - 0.5) * 8 + (1 - v) * 4);
+        const delta = smoke ? (fog - .5) * 76 + (1 - v) * 9
+          : (isLight ? -1 : 1) * (inkWave + (r - 0.5) * 8 + (1 - v) * 4);
         const grainAlpha = isLight
           ? (0.88 + 0.12 * smooth((fog - 0.25) * 4))
           : (0.78 + 0.22 * smooth((fog - 0.29) * 4));
@@ -846,7 +1118,7 @@
           const val = clamp(baseRgb[ch] + delta, 0, 255);
           ink.data[o + ch] = val;
         }
-        ink.data[o + 3] = alpha[o + 3] * grainAlpha;
+        ink.data[o + 3] = alpha[o + 3] * (smoke ? 1 : grainAlpha);
       }
     }
     g.putImageData(ink, 0, 0);
@@ -865,15 +1137,25 @@
       hg.fillRect(0, 0, n, n);
     }
 
-    return { plate, layers, horizonRim };
+    const tip = smoke ? strokeTip(alpha, n, seed) : null;
+    return { plate, layers, horizonRim, tip };
   }
 
   const stampLayer = window.focusInkLayers.stamp;
 
+  function gatheringMask(glyph, plan) {
+    // Bound total work for long lines, even if every letter enters at once.
+    return smokeSurface([glyph], plan.size, null, Math.min(42, Math.sqrt(14500 / plan.glyphs.length)));
+  }
+
   function drawMist(ctx, frame, plan, stage, mode, timing, mods) {
-    const baked = ensureCache(plan, () =>
-      bakeInkGlyphs(plan, g => bakeMistGlyph(g, stage, g.char.codePointAt(0)))
-    );
+    const smoke = stage.inkVariant === 'billow';
+    const warm = smoke && plan.warming && frame.smoke && !isLowCostInkTier();
+    const baked = ensureCache(plan, () => bakeInkGlyphs(plan, g => {
+      const atlas = bakeMistGlyph(g, stage, g.char.codePointAt(0));
+      if (warm) atlas.gather = gatheringMask(g, plan);
+      return atlas;
+    }));
     if (plan.warming) return;
 
     const { enters, leaves, telemetry } = timing;
@@ -883,6 +1165,12 @@
     const size = plan.size;
     const isLight = stage.polarity === 'light';
     const isHorizon = stage.inkVariant === 'horizon';
+    const dest = ctx;
+    const rect = smoke ? prepareStrip(ctx, plan) : null;
+    const light = smoke ? ribbonLight(stage, frame) : null;
+    const plumes = smoke && !frame.reduced && !isLowCostInkTier() ? smokePlumes(light.ribbonTime) : null;
+    const shedding = plumes && timing.shed && shedInk(frame, plan, timing, mods, light);
+    if (smoke) ctx = stripCtx;
 
     ctx.save();
     for (let i = 0; i < plan.glyphs.length; i++) {
@@ -894,9 +1182,34 @@
       const seed = glyph.char.codePointAt(0) % 19;
 
       withGlyphMod(ctx, glyph, mods?.[i], () => {
+        if (plumes && atlas.tip) drawWisp(ctx, plumes, glyph, atlas.tip, frame, size, light.ribbonTime, p, retired);
+        if (shedding && retired > 0) {
+          stampLayer(ctx, atlas.plate, glyph, 0, 0, 1 - smooth((retired - .12) / .36));
+          return;
+        }
+        if (plumes && frame.smoke && p < 1 && retired <= 0) {
+          // No readable ink before a word starts. First a soft pocket of the
+          // surrounding smoke, then fine edges, finally the native-DPI face.
+          const focus = smooth((p - .65) / .34);
+          // Let one soft front travel across an untimed line. Only the
+          // density varies across it, never the onset of a timed word.
+          const front = mode === 'line' ? .18 * (glyph.nx - .5) * (4 * p * (1 - p)) : 0;
+          const phase = 1 - p + front;
+          const drift = size * smooth((phase - .43) / .57);
+          const pool = atlas.gather ??= gatheringMask(glyph, plan);
+          ctx.save();
+          ctx.globalAlpha = smooth(p / .54) * (1 - focus);
+          flowInk(ctx, pool, frame, phase, .22 * drift, -.08 * drift, light.colors?.[0] || [.12,.29,1]);
+          // Both masks represent the same ink. Sum their complementary
+          // weights so a half-formed stroke never dims as the plate takes over.
+          ctx.globalCompositeOperation = 'lighter';
+          stampLayer(ctx, atlas.plate, glyph, 0, 0, focus);
+          ctx.restore();
+          return;
+        }
         if (p >= 1 && retired <= 0) {
           ctx.save();
-          if (stage.id !== 'mist' && !isLowCostInkTier()) {
+          if (!smoke && stage.id !== 'mist' && !isLowCostInkTier()) {
             ctx.shadowColor = stage.ink?.shadow || (isLight ? 'rgba(255,250,248,.6)' : 'rgba(6,8,20,.70)');
             ctx.shadowBlur = Math.max(2, size * 0.044);
             ctx.shadowOffsetY = Math.max(1, size * 0.018);
@@ -930,18 +1243,19 @@
             const evap = smooth((retired - 0.21 * s) / (0.79 + 0.005 * s));
             stampLayer(ctx, layer.c, glyph, 0, 0, Math.pow(1 - evap, 1.35));
             const haze = Math.sin(Math.PI * evap) * (isLight ? 0.55 : 0.80) * (1 - 0.38 * evap);
-            const vx = isHorizon ? (s - 0.5) * size * 0.18 * evap : -drift * size * 0.26 * evap;
-            const vy = -size * (0.18 + 0.10 * s) * evap;
+            const vx = smoke ? size * (.10 + .11 * Math.sin(seed + 4 * s + t)) * evap
+              : isHorizon ? (s - 0.5) * size * 0.18 * evap : -drift * size * 0.26 * evap;
+            const vy = -size * (smoke ? .20 + .26 * s : .18 + .10 * s) * evap;
             stampLayer(ctx, layer.vapor, glyph, vx, vy, haze, 1 + 0.12 * evap);
             continue;
           }
           const open = smooth((p - 0.26 * s) / 0.74);
           const loose = 1 - open;
-          const dx = isHorizon
-            ? size * (s - 0.5) * 0.16 * loose
+          const dx = smoke ? size * loose * (.12 * Math.sin(seed + 4 * s + t) - .08)
+            : isHorizon ? size * (s - 0.5) * 0.16 * loose
             : size * drift * Math.pow(loose, 1.25) * (0.51 + 0.54 * s);
-          const dy = isHorizon
-            ? size * (0.34 + 0.22 * s) * Math.pow(loose, 1.2)
+          const dy = smoke ? size * (.16 + .19 * s) * loose ** 1.4
+            : isHorizon ? size * (0.34 + 0.22 * s) * Math.pow(loose, 1.2)
             : size * (breeze.y * 0.24 + 0.09 * Math.sin(seed + k * 1.6)) * loose;
           const fog = clamp(loose * 2.2);
           stampLayer(ctx, layer.cloud, glyph, dx * 1.22, dy * 1.08, open * fog * (isLight ? 0.95 : 1.28));
@@ -950,12 +1264,76 @@
       });
     }
     ctx.restore();
+    if (smoke) {
+      flushStripWithShadow(dest, { ...frame, size }, stage, rect, 0, 0, .86,
+        (g, r) => paintRibbonInk(g, r, plan, light, false));
+    }
     return telemetry;
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
   // 4. PRISM / OPTICAL GLASS ENGINE (折光玻璃)
   // ═══════════════════════════════════════════════════════════════════════════
+  function ribbonLight(stage, frame) {
+    return (stage.engine === 'gradflow' && window.focusGradFlow?.getState?.())
+      || { ribbonTime: frame.reduced ? 0 : frame.t };
+  }
+
+  // Frosted core, white lip and a narrow inner shadow on the unlit side.
+  // Derive both edges from the actual stroke once, at the mask's own DPI.
+  function glassFace(mask) {
+    const n = mask.width;
+    const plate = makeCanvas(n, n);
+    const g = plate.getContext('2d');
+    const image = mask.getContext('2d').getImageData(0, 0, n, n);
+    const a = image.data;
+    const r = Math.max(1, Math.round(n * .012));
+    const dx = Math.max(1, Math.round(r * .56));
+    for (let y = 0; y < n; y++) {
+      // One broad reflection across the face. It never follows the ribs.
+      const depth = (y / n - .13) / .66;
+      const facet = 8 + 28 * smooth(depth / .51) - 34 * smooth((depth - .44) / .18)
+        + 17 * smooth((depth - .62) / .38);
+      for (let x = 0; x < n; x++) {
+        const i = (y * n + x) * 4;
+        if (!a[i + 3]) continue;
+        const lit = x < dx || y < r ? 1 : 1 - a[i + 3 - 4 * (r * n + dx)] / 255;
+        const dim = x + dx >= n || y + r >= n ? 1 : 1 - a[i + 3 + 4 * (r * n + dx)] / 255;
+        const shade = (facet + 62 * dim) * (1 - lit);
+        a[i] = 255 - shade;
+        a[i + 1] = 255 - shade * .90;
+        a[i + 2] = 255 - shade * .75;
+      }
+    }
+    g.putImageData(image, 0, 0);
+    return plate;
+  }
+
+  function paintRibbonInk(g, rect, plan, light, glass) {
+    const dye = light.colors?.[0] || [.12, .29, 1];
+    const tint = alpha => 'rgb(' + dye.map(v => Math.round(v * 255)).join(' ') + ' / ' + alpha + ')';
+    const { size } = plan;
+    let row = -1;
+    for (const glyph of plan.glyphs) {
+      if (glyph.row === row || !glyph.inkBounds) continue;
+      row = glyph.row;
+      const y = glyph.cy;
+      const grad = g.createLinearGradient(0, y - size * .5, 0, y + size * .5);
+      if (glass) {
+        grad.addColorStop(0, tint(.008));
+        grad.addColorStop(.48, tint(.102));
+        grad.addColorStop(.65, tint(.015));
+        grad.addColorStop(1, tint(.142));
+      } else {
+        grad.addColorStop(0, 'rgba(255,255,255,.24)');
+        grad.addColorStop(.50, tint(.075));
+        grad.addColorStop(1, tint(.26));
+      }
+      g.fillStyle = grad;
+      g.fillRect(rect.x, y - .55 * size, rect.width, size * 1.1);
+    }
+  }
+
   function drawPrism(ctx, frame, plan, stage, mode, timing, mods) {
     const variant = stage.inkVariant || 'caustics';
 
@@ -965,7 +1343,7 @@
       const c3 = gfColors ? `rgb(${gfColors.color3.r} ${gfColors.color3.g} ${gfColors.color3.b})` : '#78d2ff';
       const plateTag = ['fold', 'sea'].includes(variant) ? variant : 'bevel';
       return bakeInkGlyphs(plan, glyph => ({
-        plate: makeInkedPlate(glyph, stage, plateTag),
+        plate: variant === 'fluted' ? glassFace(glyph.mask) : makeInkedPlate(glyph, stage, plateTag),
         etch: stage.ink?.etch ? makeEtchHalo(glyph.mask, stage.ink.etch, Math.max(1.2, glyph.mask.width * 0.010)) : null,
         chanA: variant === 'prism' ? makeTintedMask(glyph.mask, c1) : null,
         chanB: variant === 'prism' ? makeTintedMask(glyph.mask, c3) : null,
@@ -976,8 +1354,7 @@
     const { enters, leaves, telemetry } = timing;
     const rect = prepareStrip(ctx, plan);
     const size = plan.size;
-    const gf = (stage.engine === 'gradflow' && window.focusGradFlow?.getState?.()) || { scale: 1, time: frame.t };
-    const aspect = frame.w / Math.max(frame.h, 1);
+    const fluted = variant === 'fluted';
 
     for (let i = 0; i < plan.glyphs.length; i++) {
       const enter = enters[i], leave = leaves[i];
@@ -1002,27 +1379,10 @@
           const departure = smooth(leave);
           stripCtx.globalAlpha = arrival * (1 - departure);
           stripCtx.drawImage(plate, left, top + size * (0.07 * (1 - arrival) - 0.06 * departure), box, box);
-        } else if (variant === 'fluted') {
-          const strips = 14;
-          const ribs = 9.0 * (gf.scale || 1);
-          for (let s = 0; s < strips; s++) {
-            const sx = Math.round((plate.width * s) / strips);
-            const sw = Math.round((plate.width * (s + 1)) / strips) - sx;
-            const worldX = left + (box * (s + 0.5)) / strips;
-            const centeredX = ((worldX / Math.max(frame.w, 1)) - 0.5) * aspect * 2.0;
-            const ribCoord = centeredX * ribs;
-            const f = (ribCoord - Math.floor(ribCoord)) - 0.5;
-            const lensShift = Math.sin(f * Math.PI);
-            const arrive = easeOutCubic((enter - Math.abs(f) * 0.24) / 0.76);
-            const depart = smooth((leave - (0.5 - Math.abs(f)) * 0.20) / 0.80);
-            const open = 1 - arrive + depart;
-            const alpha = smooth((1 - open) * 1.48);
-            if (alpha < 0.005) continue;
-            const dx = lensShift * open * size * 0.34;
-            const dw = ((box * sw) / plate.width) * (1 - open * 0.22) + 0.3;
-            stripCtx.globalAlpha = alpha;
-            stripCtx.drawImage(plate, sx, 0, sw, plate.height, left + (box * sx) / plate.width + dx, top, dw, box);
-          }
+        } else if (fluted) {
+          // One intact silhouette on entry, hold and release.
+          stripCtx.globalAlpha = smooth(enter) * (1 - smooth(leave));
+          stripCtx.drawImage(plate, left, top + (1 - easeOutCubic(enter)) * size * .045, box, box);
           stripCtx.globalAlpha = 1;
         } else if (variant === 'fold') {
           const cuts = [-0.55, 0.32, 0.68, 1.55];
@@ -1095,27 +1455,11 @@
       });
     }
 
-    // World-space-locked fluted cylindrical glass specular ticks painted directly into settled `reeded` strokes!
-    const flutedOverlay = variant === 'fluted' ? (sCtx, r) => {
-      const ribs = 9.0 * (gf.scale || 1);
-      const ribStepPx = frame.h / (2.0 * ribs);
-      const originX = frame.w * 0.5;
-      const firstX = originX + Math.floor((r.x - originX) / ribStepPx) * ribStepPx;
-      for (let gx = firstX; gx <= r.x + r.width + ribStepPx; gx += ribStepPx) {
-        const gGrad = sCtx.createLinearGradient(gx, 0, gx + ribStepPx, 0);
-        gGrad.addColorStop(0.0, 'rgba(8,14,34,0.18)');
-        gGrad.addColorStop(0.32, 'rgba(255,255,255,0)');
-        gGrad.addColorStop(0.50, 'rgba(255,244,234,0.22)');
-        gGrad.addColorStop(0.68, 'rgba(255,255,255,0)');
-        gGrad.addColorStop(1.0, 'rgba(8,14,34,0.18)');
-        sCtx.fillStyle = gGrad;
-        sCtx.fillRect(gx, r.y, ribStepPx + 0.5, r.height);
-      }
-    } : null;
-
-    const refractAmt = stage.refractAlpha || (variant === 'caustics' ? 0.24 : 0.20);
+    const flutedOverlay = fluted
+      ? (g, r) => paintRibbonInk(g, r, plan, ribbonLight(stage, frame), true) : null;
+    const refractAmt = stage.refractAlpha ?? (variant === 'caustics' ? 0.24 : 0.20);
     const inset = variant === 'caustics' ? size * 0.075 : size * 0.04;
-    const shadowScale = variant === 'sea' ? 0.55 : variant === 'caustics' ? 1.15 : 1;
+    const shadowScale = variant === 'sea' ? 0.55 : fluted || variant === 'caustics' ? 1.15 : 1;
     flushStripWithShadow(ctx, { ...frame, size }, stage, rect, refractAmt, inset, shadowScale, flutedOverlay);
     return telemetry;
   }
@@ -1714,6 +2058,7 @@
           const refreshInterval = tier === 'minimal' || tier === 'efficiency' ? 0.05 : (tier === 'balanced' ? 0.04 : 0.033);
           if (
             settledCache.valid &&
+            !(variant === 'fluted' && window.focusGradFlow?.isTransitioning?.()) &&
             settledCache.plan === plan &&
             settledCache.stageId === (effectiveStage.id || '') &&
             settledCache.inkStyle === inkStyle &&
@@ -1861,7 +2206,7 @@
     }
   }
 
-  window.focusKineticStage = { draw, prepareNext, release,
+  window.focusKineticStage = { draw, prepareNext, release, drawSmokeExit,
     invalidateBackground() { settledCache.valid = false; },
     clear() { cancelNext(); clearStripBuffers(); } };
 })();

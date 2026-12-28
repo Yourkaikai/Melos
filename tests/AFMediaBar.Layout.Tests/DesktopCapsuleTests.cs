@@ -18,6 +18,95 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class DesktopCapsuleTests
 {
     [TestMethod]
+    public void TrackNoticesIgnoreTimelineChangesLateMetadataAndShortInterruptions()
+    {
+        var notice = new GameTrackNotice();
+        var song = MediaSnapshot.Disconnected with { IsConnected = true, IsPlaying = true,
+            SourceId = "One", Title = "First", Artist = "" };
+        Assert.IsFalse(notice.Observe(1, song with { Title = " " }, 1));
+        Assert.IsFalse(notice.Observe(1, song with { IsPlaying = false }, 2));
+        Assert.IsTrue(notice.Observe(1, song, 50));
+        Assert.AreEqual(4050L, notice.HideAt);
+        song = song with { Artist = "A" };
+        Assert.IsTrue(notice.Observe(1, song, 4049));
+        Assert.IsFalse(notice.Observe(1, song with { Position = 80 }, 4050));
+        Assert.IsFalse(notice.Observe(1, MediaSnapshot.Disconnected, 4500));
+        Assert.IsFalse(notice.Observe(1, song with { IsPlaying = false }, 4999));
+        Assert.IsFalse(notice.Observe(1, song with { SourceId = "ONE" }, 5000));
+        Assert.IsTrue(notice.Observe(1, song with { Artist = "B" }, 5050));
+        Assert.IsTrue(notice.Observe(1, song with { Title = "Second" }, 5100));
+        Assert.AreEqual(9100L, notice.HideAt);
+        Assert.IsTrue(notice.Observe(1, song with { Title = "Second", SourceId = "Two" }, 9500));
+        Assert.IsTrue(notice.Observe(2, song with { Title = "Second", SourceId = "Two" }, 15000));
+        notice.Reset();
+        Assert.IsTrue(notice.Observe(2, song with { Title = "Second", SourceId = "Two" }, 20000));
+    }
+
+    [TestMethod]
+    public void GameControlsAreIndependentAndNeverCaptureInputInNoticeMode()
+    {
+        var initial = TaskbarExperienceSettings.Default with { FullscreenCapsuleEnabled = true,
+            FullscreenCapsuleClickable = true, FullscreenCapsuleKeepPaused = true, FullscreenCapsuleMotion = true };
+        var game = initial with { GameModeEnabled = true };
+        Assert.IsFalse(game.OverlayClickable || game.OverlayKeepPaused || game.OverlayMotion);
+        game = game with { GameCapsule = new(GameCapsuleStyle.TrackNotice, true, true, true) };
+        var saved = JsonSerializer.Deserialize<TaskbarExperienceSettings>(JsonSerializer.Serialize(game)).Normalize();
+        Assert.IsTrue(saved.TrackNoticeOnly && saved.OverlayCompact);
+        Assert.IsFalse(saved.OverlayClickable || saved.OverlayKeepPaused || saved.OverlayMotion);
+        var full = saved.WithOverlayCompact(false);
+        Assert.IsTrue(full.OverlayClickable && full.OverlayKeepPaused && full.OverlayMotion);
+        var normal = saved with { GameModeEnabled = false };
+        Assert.IsFalse(normal.TrackNoticeOnly);
+        Assert.IsTrue(normal.OverlayClickable && normal.OverlayKeepPaused && normal.OverlayMotion);
+        var unknown = (game with { GameCapsule = new((GameCapsuleStyle)99, true, true, true) }).Normalize();
+        Assert.IsTrue(unknown.OverlayCompact && !unknown.OverlayClickable);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void GameModeRemembersItsOwnPositionAndRestoresThePreviousFullscreenProfile(bool keep)
+    {
+        var before = SettingsManager.Current;
+        try
+        {
+            var original = JsonSerializer.Deserialize<TaskbarExperienceSettings>("{}").Normalize() with
+            {
+                FullscreenPosition = new(.25, .91), FullscreenCapsuleEnabled = keep,
+                FullscreenCapsuleCompact = false, FullscreenCapsuleMotion = true
+            };
+            Assert.IsFalse(original.GameModeEnabled);
+            SettingsManager.Current = new AppSettings { TaskbarExperience = original };
+            SettingsManager.SetGameMode(true);
+            var game = SettingsManager.Current.TaskbarExperience;
+            Assert.IsTrue(game.ShowOnFullscreen(true) && game.OverlayCompact && game.OverlayEnabled);
+            Assert.IsFalse(game.ShowOnFullscreen(false));
+            Assert.IsFalse(game.FullscreenCapsuleClickable);
+            Assert.AreEqual(new FullscreenCapsulePosition(1, 0), game.OverlayPosition);
+            Assert.AreEqual(new Pixel(1583, 12),
+                GameCapsuleGesture.Restore(game.OverlayPosition, new(0, 0, 1920, 1080), 325, 45, 1.25));
+            var moved = game.WithOverlayPosition(new(.1, .8)).WithOverlayCompact(false);
+            SettingsManager.SetTaskbarExperienceSettings(JsonSerializer.Deserialize<TaskbarExperienceSettings>(
+                JsonSerializer.Serialize(moved)).Normalize());
+            SettingsManager.SetGameMode(false);
+            var normal = SettingsManager.Current.TaskbarExperience;
+            Assert.AreEqual(keep, normal.ShowOnFullscreen(true));
+            Assert.AreEqual(keep, normal.ShowOnFullscreen(false));
+            Assert.AreEqual(original.FullscreenPosition, normal.OverlayPosition);
+            Assert.IsFalse(normal.OverlayCompact);
+            Assert.IsTrue(normal.FullscreenCapsuleMotion);
+            SettingsManager.SetGameMode(true);
+            var restored = SettingsManager.Current.TaskbarExperience;
+            Assert.IsFalse(restored.OverlayCompact);
+            Assert.AreEqual(new FullscreenCapsulePosition(.1, .8), restored.OverlayPosition);
+            Assert.IsNull(restored.WithOverlayPosition(null).Normalize().OverlayPosition);
+            Assert.AreEqual(new FullscreenCapsulePosition(1, 0),
+                restored.WithOverlayPosition(new(double.NaN, .5)).Normalize().OverlayPosition);
+        }
+        finally { SettingsManager.Current = before; }
+    }
+
+    [TestMethod]
     public void CornersStayOnTheWorkAreaAcrossDpiWidthAndMonitorChanges()
     {
         var work = new Rect(-2550, -120, 2510, 1360);
@@ -88,6 +177,13 @@ public sealed class DesktopCapsuleTests
             Assert.AreEqual(0d, window.Opacity);
             window.Update(MediaSnapshot.Disconnected with { IsConnected = true, IsPlaying = true, Title = "Melos", SourceId = "test" });
             Assert.AreEqual(Visibility.Visible, window.Controls.Visibility);
+            Assert.AreEqual(0d, window.Opacity);
+            SettingsManager.SetGameMode(true);
+            window.SetPassive(true, isGame: false);
+            Assert.AreEqual(0d, window.Opacity);
+            window.SetPassive(true, isGame: true);
+            Assert.AreEqual(1d, window.Opacity);
+            window.SetPassive(true, isGame: false);
             Assert.AreEqual(0d, window.Opacity);
             window.SetPassive(false);
             Assert.AreEqual(1d, window.Opacity);

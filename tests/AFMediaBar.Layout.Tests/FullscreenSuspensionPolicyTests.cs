@@ -15,6 +15,31 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class FullscreenSuspensionPolicyTests
 {
     [TestMethod]
+    [DataRow("UnrealWindow", null, true)]
+    [DataRow("UnityWndClass", "ZenlessZoneZero", true)]
+    [DataRow("SDL_app", "CS2", true)]
+    [DataRow("Other", "League of Legends", true)]
+    [DataRow("Other", "VALORANT-Win64-Shipping", true)]
+    [DataRow("Other", "NewGame-Win64-Shipping", true)]
+    [DataRow("Other", "LeagueClientUx", false)]
+    [DataRow("Other", null, false)]
+    [DataRow("Chrome_WidgetWin_1", "chrome", false)]
+    [DataRow("Chrome_WidgetWin_1", "msedge", false)]
+    [DataRow("MozillaWindowClass", "firefox", false)]
+    [DataRow("SDL_app", "vlc", false)]
+    [DataRow("TXGuiFoundation", "QQLive", false)]
+    [DataRow("Shell_TrayWnd", "explorer", false)]
+    public void GameModeOnlyAdmitsRecognizedForegroundGames(string cls, string? process, bool game)
+    {
+        var screen = new Rect(-2560, 50, 2560, 1440);
+        bool Matches(Rect frame) =>
+            FullscreenSuspensionPolicy.CoversDisplay(frame, Rect.Empty, screen, screen, false, false) &&
+            FullscreenSuspensionPolicy.IsGame(cls, process);
+        Assert.AreEqual(game, Matches(screen));
+        Assert.IsFalse(Matches(Rect.Inflate(screen, -100, -100)));
+    }
+
+    [TestMethod]
     public void Bug695_CaptionedFullscreenNeedsActualScreenFillingContent()
     {
         var screen = new Rect(-3840, -120, 3840, 2160);

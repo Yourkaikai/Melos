@@ -40,7 +40,10 @@ public partial class TaskbarWindow
 
     private bool ConfirmNativeTaskbarPlacement(IntPtr parent, IntPtr child, RECT outerBefore, double dpiScale)
     {
-        var previous = IsVisible && !_isDragging && CanPresentCapsule ? _confirmedTaskbarViewport : null;
+        // BUG-1381: the first attempt after fullscreen starts collapsed. Keep
+        // the same viewport eligible for a retry if the shell denies that attempt.
+        // CanDeferOrder and the clip check below still require a visible popup.
+        var previous = !_isDragging && CanPresentCapsule ? _confirmedTaskbarViewport : null;
         _confirmedTaskbarViewport = null;
         if (_independentDock is not { } binding || binding.Tray != parent || binding.Child != child)
             return false;
@@ -103,11 +106,18 @@ public partial class TaskbarWindow
             orderDeferred = false;
             viewport = default;
             bool retry = AwaitingOrder == binding;
-            AwaitingOrder = null;
+            // A transient outer/inner mismatch during a flyout animation is not
+            // a completed repair. Keep only the same binding eligible to remeasure.
+            if (!retry) AwaitingOrder = null;
             var revision = Revision;
             if (!TryReadTaskbarPlacement(service, binding, outerBefore, out var area, out var childBounds) ||
                 revision != Revision)
+            {
+                if (revision == Revision && previous is { } prior && prior.Child == binding.Child &&
+                    prior.Parent == binding.Tray && prior.DpiScale == dpiScale && binding.IsCurrent)
+                    AwaitingOrder = binding;
                 return false;
+            }
 
             bool move = !IsChildRectAlignedWithTaskbar(childBounds, area);
             bool defer = !move && !Align(binding, area, false);
@@ -140,6 +150,9 @@ public partial class TaskbarWindow
                 return false;
 
             _nextRequest = 0;
+            // A deferred measurement can still fail the caller's clip check.
+            // No coordinates or permission to display are retained here.
+            AwaitingOrder = defer ? binding : null;
             viewport = area;
             orderDeferred = defer;
             return true;

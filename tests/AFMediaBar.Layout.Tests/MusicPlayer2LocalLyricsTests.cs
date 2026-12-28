@@ -37,7 +37,7 @@ public sealed class MusicPlayer2LocalLyricsTests
     [TestCleanup]
     public void Cleanup() => _folder.Delete(true);
 
-    private static void WriteAudio(Stream audio)
+    internal static void WriteAudio(Stream audio)
     {
         // Silent MPEG-1 Layer III frames, 128 kbps at 44100 Hz. Exercise real tags with no external encoder.
         var frame = new byte[417];

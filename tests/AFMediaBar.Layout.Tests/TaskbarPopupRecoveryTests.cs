@@ -12,6 +12,47 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class TaskbarPopupRecoveryTests
 {
+    [TestMethod]
+    public void Bug1378_OnlyAnotherThreadOnTheCurrentDesktopHookCanSupplementTheTrayHook()
+    {
+        var dock = new TaskbarDockService.DockBinding(1, 2, 0, 3, 4);
+        bool Accept(nint hook, nint active, uint thread, TaskbarDockService.DockBinding? pressed) =>
+            TaskbarHostMessagePolicy.IsCrossThreadDockReorder(hook, active, thread, pressed, dock);
+
+        Assert.IsTrue(Accept(11, 11, 7, dock));
+        Assert.IsFalse(Accept(11, 11, dock.ThreadId, dock), "The permanent hook already handles this thread.");
+        Assert.IsFalse(Accept(11, 11, 0, dock));
+        Assert.IsFalse(Accept(0, 0, 7, dock));
+        Assert.IsFalse(Accept(11, 0, 7, dock));
+        Assert.IsFalse(Accept(11, 12, 7, dock));
+        Assert.IsFalse(Accept(11, 11, 7, null));
+        Assert.IsFalse(Accept(11, 11, 7, dock with { Tray = 5 }));
+        Assert.IsFalse(Accept(11, 11, 7, dock with { ThreadId = 5 }));
+        Assert.IsFalse(Accept(11, 11, 7, dock with { Child = 5 }));
+    }
+
+    [TestMethod]
+    public void Bug1378_DesktopReordersCannotExtendTheHookOrScheduleButtonLayout()
+    {
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs"));
+        var begin = source.Split("private void BeginDockOrderChecks(")[1].Split("private void StopDockReorderHook(")[0];
+        StringAssert.Contains(begin, "_dockReorderHook == IntPtr.Zero");
+        StringAssert.Contains(begin, "SetWinEventHook(EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER,");
+        StringAssert.Contains(begin, "_taskbarLocationCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS");
+        var callback = source.Split("TaskbarHostMessagePolicy.IsDesktopReorder(")[1]
+            .Split("TaskbarHostMessagePolicy.IsDockOrderEvent(")[0];
+        StringAssert.Contains(callback, "IsCrossThreadDockReorder(hook, _dockReorderHook, eventThread, _pressedDock, current)");
+        StringAssert.Contains(callback, "QueueDockOrderRepair(current)");
+        StringAssert.Contains(callback, "hook != _taskbarLocationHook) return;");
+        Assert.IsFalse(callback.Contains("BeginDockOrderChecks("));
+        var stop = source.Split("private void StopDockReorderHook(")[1].Split("private void StopDockFrameChecks(")[0];
+        StringAssert.Contains(stop, "_dockReorderHook = IntPtr.Zero;");
+        StringAssert.Contains(stop, "UnhookWinEvent(hook)");
+        foreach (var method in new[] { "RecheckAfterTaskbarPress", "UnregisterTaskbarLocationHook" })
+            StringAssert.Contains(source.Split($"private void {method}(")[1].Split("private ")[0], "StopDockReorderHook();");
+    }
+
     [STATestMethod]
     public void Bug1377_PressPromotesPendingRepairAndCancelsStaleBindingBeforeRender()
     {
@@ -86,6 +127,17 @@ public sealed class TaskbarPopupRecoveryTests
         Assert.IsFalse(NativeMouseInputMonitor.NeedsHookRefresh(ref inactive, true));
         Assert.IsTrue(NativeMouseInputMonitor.NeedsHookRefresh(ref inactive, false));
         Assert.IsFalse(NativeMouseInputMonitor.NeedsHookRefresh(ref inactive, false));
+    }
+
+    [TestMethod]
+    public void Bug1378_ASecondDenialMustNotJumpOverAnExpandingMenu()
+    {
+        bool expanded = false;
+        var attempts = new List<nint>();
+        Assert.IsFalse(TaskbarDockService.AlignPastClearWindows(1, 9, true,
+            h => h == 2 ? 0 : h + 1, _ => true, h => h != 1 || !expanded,
+            h => { attempts.Add(h); expanded = true; return 5; }));
+        CollectionAssert.AreEqual(new nint[] { 2 }, attempts);
     }
 
     [TestMethod]
@@ -183,8 +235,11 @@ public sealed class TaskbarPopupRecoveryTests
         Assert.AreEqual(12, TaskbarHostMessagePolicy.DockFrameLimit);
         Assert.AreEqual(48, TaskbarHostMessagePolicy.DockFrameWindowMs);
         StringAssert.Contains(source, "_mouseInputMonitor.WatchTaskbarRelease(press.PressId,");
-        StringAssert.Contains(checks, "(!IsVisible && _pressedDock != dock)");
+        StringAssert.Contains(checks, "(!IsVisible && _pressedDock != dock && _nativePlacement.AwaitingOrder != dock)");
         var repair = checks.Split("private void RepairDockOrderIfCurrent(")[1];
+        var beforeHide = repair.Split("if (!IsWindowVisible(dock.Child))")[0];
+        StringAssert.Contains(beforeHide, "!MatchesNativePaintRegion(clip)");
+        StringAssert.Contains(beforeHide, "ApplyMediaBarVisibility(verifyNative: true)");
         StringAssert.Contains(repair, "if (allowReveal && _nativePlacement.AwaitingOrder == dock");
         Assert.IsFalse(repair.Contains("_pressedDock"));
         StringAssert.Contains(source, "_dockOrderQueue.Cancel()");

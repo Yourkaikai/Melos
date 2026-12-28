@@ -160,6 +160,7 @@ public partial class TaskbarWindow : Window
     private TaskbarMotionState _taskbarMotionState;
     private IntPtr _taskbarLocationHook;
     private IntPtr _taskbarForegroundHook;
+    private IntPtr _dockReorderHook;
     private readonly DockOrderQueue _dockOrderQueue = new();
     private IntPtr _hookedTaskbarHandle;
     private WinEventProc? _taskbarLocationCallback;
@@ -690,11 +691,14 @@ public partial class TaskbarWindow : Window
             // BUG-686: the shell changed Z order, not the taskbar rectangle or its buttons.
             if (TaskbarHostMessagePolicy.IsDesktopReorder(eventType, hwnd, objectId, childId))
             {
-                if (hook == _taskbarLocationHook && _independentDock is { } current &&
-                    current.ThreadId == eventThread && current.Tray == _hookedTaskbarHandle)
+                if (_independentDock is { } current && current.Tray == _hookedTaskbarHandle &&
+                    ((hook == _taskbarLocationHook && current.ThreadId == eventThread) ||
+                     TaskbarHostMessagePolicy.IsCrossThreadDockReorder(hook, _dockReorderHook, eventThread, _pressedDock, current)))
                     QueueDockOrderRepair(current);
                 return;
             }
+            // The temporary desktop hook must never trigger a button scan or a layout change.
+            if (hook == IntPtr.Zero || hook != _taskbarLocationHook) return;
             if (_independentDock is { } dock && hwnd != IntPtr.Zero &&
                 TaskbarHostMessagePolicy.IsDockOrderEvent(eventType, hwnd == dock.Tray,
                     eventType == EVENT_OBJECT_FOCUS && hwnd != dock.Tray && GetAncestor(hwnd, GA_ROOT) == dock.Tray))
@@ -815,7 +819,14 @@ public partial class TaskbarWindow : Window
         if (HostUnavailable || IsTaskbarPresentationSuspended || _isDragging || !CanRecheckDock(dock) ||
             _fullscreenCoversTaskbar || IsBackgroundPruned || _independentDock != dock) return;
         // A second press or a flyout closing just before the deadline needs its own settling time.
+        if (_pressedDock != dock) StopDockReorderHook();
         _pressedDock = dock;
+        // BUG-1378: Start can raise the tray from outside its owning thread.
+        // Observe desktop reorders only for the existing six checks, never renew on reorder.
+        if (_dockReorderHook == IntPtr.Zero && _taskbarLocationCallback != null &&
+            _taskbarLocationHook != IntPtr.Zero && dock.Tray == _hookedTaskbarHandle)
+            _dockReorderHook = SetWinEventHook(EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER,
+                IntPtr.Zero, _taskbarLocationCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         QueueDockOrderRepair(dock);
         // Explorer can raise the tray after the first repair, between timer ticks.
         // Cover the early transition even on high-refresh screens. The timer also
@@ -829,6 +840,13 @@ public partial class TaskbarWindow : Window
         _dockPressRecheck.Interval = TaskbarHostMessagePolicy.DockOrderDelay(_remainingDockPressChecks);
         _dockPressRecheck.Stop();
         _dockPressRecheck.Start();
+    }
+
+    private void StopDockReorderHook()
+    {
+        var hook = _dockReorderHook;
+        _dockReorderHook = IntPtr.Zero;
+        if (hook != IntPtr.Zero) UnhookWinEvent(hook);
     }
 
     private void StopDockFrameChecks()
@@ -867,6 +885,7 @@ public partial class TaskbarWindow : Window
         }
         _dockPressRecheck.Stop();
         StopDockFrameChecks();
+        StopDockReorderHook();
         _pressedDock = null;
     }
 
@@ -876,7 +895,7 @@ public partial class TaskbarWindow : Window
     {
         // Check the burst here. Its last timer tick clears _pressedDock before
         // the posted operation runs, but that final remeasurement is still due.
-        if (_independentDock != dock || (!IsVisible && _pressedDock != dock)) return;
+        if (_independentDock != dock || (!IsVisible && _pressedDock != dock && _nativePlacement.AwaitingOrder != dock)) return;
         _dockOrderQueue.Post(Dispatcher, dock, _pressedDock == dock ? DispatcherPriority.Render : DispatcherPriority.Input,
             current => RepairDockOrderIfCurrent(current, allowReveal: true));
     }
@@ -928,13 +947,36 @@ public partial class TaskbarWindow : Window
                 CalculateAndSetPosition(dock.Tray, dock.Child);
             return;
         }
+        if (allowReveal && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true } clip &&
+            clip.WindowHandle == dock.Child && !MatchesNativePaintRegion(clip))
+        {
+            // A native hide can also clear the clip. Repair that first, otherwise
+            // the visibility probe quite correctly refuses to reveal the popup.
+            _lastAppliedPaintRegion = null;
+            CalculateAndSetPosition(dock.Tray, dock.Child);
+            if (_independentDock == dock && IsVisible && CanPresentCapsule)
+                ApplyMediaBarVisibility(verifyNative: true);
+            return;
+        }
         if (!IsWindowVisible(dock.Child))
         {
             // Never change visibility or layout from a rendering callback.
             if (allowReveal) ApplyMediaBarVisibility(verifyNative: true);
             return;
         }
-        TaskbarDockService.AlignIndependent(dock, default, move: false);
+        if (!TaskbarDockService.AlignIndependent(dock, default, move: false) && allowReveal)
+            ReportDockOrderBlock(dock);
+    }
+
+    private long _nextDockOrderReport;
+
+    private void ReportDockOrderBlock(TaskbarDockService.DockBinding dock)
+    {
+        long now = Environment.TickCount64;
+        if (now < _nextDockOrderReport) return;
+        _nextDockOrderReport = now + 30_000;
+        AppLogService.Current?.Info("Taskbar", $"Dock reorder blocked: sameBand={TaskbarDockService.SameDockBand(dock)} " +
+            $"visible={IsWindowVisible(dock.Child)} safe={_hasSafePlacement} awaiting={_nativePlacement.AwaitingOrder == dock}.");
     }
 
     private static bool IsTaskbarLayoutChild(IntPtr hwnd, IntPtr taskbarHandle)
@@ -969,6 +1011,7 @@ public partial class TaskbarWindow : Window
         _dockOrderQueue.Cancel();
         _dockPressRecheck.Stop();
         StopDockFrameChecks();
+        StopDockReorderHook();
         _pressedDock = null;
         _taskbarButtonsSettleTimer.Stop();
         if (_taskbarForegroundHook != IntPtr.Zero)
@@ -2005,8 +2048,10 @@ public partial class TaskbarWindow : Window
                                  !ReferenceEquals(_lastSnapshot.Artwork, snapshot.Artwork);
         bool startedPlaying = snapshot.IsConnected && snapshot.IsPlaying && (!wasConnected || !_lastSnapshot.IsPlaying);
         _lastSnapshot = snapshot;
-        if (startedPlaying && _fullscreenGameFocused && _gameCapsule == null && _floating == null &&
-            SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled &&
+        var overlay = SettingsManager.Current.TaskbarExperience;
+        bool noticeChanged = overlay.TrackNoticeOnly && snapshot.IsPlaying && (trackChanged || sourceChanged);
+        if ((startedPlaying || noticeChanged) && _fullscreenGameFocused && _gameCapsule == null &&
+            (_floating == null || overlay.GameModeEnabled) && overlay.OverlayEnabled &&
             _fullscreenProbeTimer.IsEnabled && _fullscreenProbeTimer.Interval == FullscreenPollInterval)
         {
             // Recheck foreground and monitor ownership before showing anything on resume.
@@ -2427,6 +2472,7 @@ public partial class TaskbarWindow : Window
 
     public void ApplyExperienceSettings()
     {
+        if (!SettingsManager.Current.TaskbarExperience.TrackNoticeOnly) _gameNotice.Reset();
         if (!SettingsManager.Current.TaskbarExperience.FloatingCapsuleEnabled)
             _floating?.DockIfResting();
         _floating?.RefreshFloatingAppearance();
@@ -2672,6 +2718,7 @@ public partial class TaskbarWindow : Window
         // direction as IMPLEMENTATION_CONSTRAINTS requires.
         MediaControl.ApplyBackgroundPruneLevel(level);
         _floating?.ApplyBackgroundPruneLevel(level);
+        _gameCapsule?.ApplyBackgroundPruneLevel(level);
 
         // L1 only throttles the controls. Repositioning every host here can
         // re-enter Explorer during the first click, before its liveness check.
@@ -3533,7 +3580,8 @@ public partial class TaskbarWindow : Window
     }
 
     private TaskBarMediaControl? FloatingAudioTarget =>
-        _floating is { CanSampleAudio: true } live ? live.Controls : null;
+        _floating is { CanSampleAudio: true } live ? live.Controls :
+        _gameCapsule is { CanSampleAudio: true } game ? game.Controls : null;
 
     private bool DockAudioVisible => IsVisible && !HiddenByFloatingCapsule && !IsTaskbarPresentationSuspended && !_fullscreenGameFocused;
 
@@ -4529,6 +4577,9 @@ public partial class TaskbarWindow : Window
         RefreshCapsuleChoices();
     }
 
+    private void GameModeMenuItem_Click(object sender, RoutedEventArgs e) =>
+        SettingsManager.SetGameMode(GameModeMenuItem.IsChecked);
+
     private void CapsuleStageMenuItem_Click(object sender, RoutedEventArgs e)
     {
         var current = SettingsManager.Current.TaskbarExperience;
@@ -4541,6 +4592,7 @@ public partial class TaskbarWindow : Window
     private void RefreshCapsuleChoices()
     {
         var current = SettingsManager.Current.TaskbarExperience;
+        GameModeMenuItem.IsChecked = current.GameModeEnabled;
         CapsuleSpectrumMenuItem.IsChecked = current.SpectrumVisible;
         CapsuleFavoriteMenuItem.IsChecked = current.FavoriteVisible;
         CapsuleFavoriteMenuItem.IsEnabled = SettingsManager.Current.QQMusicFavorite.Enabled;
@@ -4587,9 +4639,9 @@ public partial class TaskbarWindow : Window
             QuickOpenMenuItem.Items.Add(item);
         }
 
-        QuickOpenMenuItem.Visibility = QuickOpenMenuItem.Items.Count == 0
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+        bool hasShortcuts = QuickOpenMenuItem.Items.Count != 0;
+        QuickOpenMenuItem.Visibility = hasShortcuts ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetColumnSpan(GameModeMenuItem, hasShortcuts ? 2 : 4);
     }
 
     /// <summary>
@@ -4625,33 +4677,27 @@ public partial class TaskbarWindow : Window
             var className = classNameBuilder.ToString();
             var style = NativeMethods.GetWindowLong(hwnd, -16);            // GWL_STYLE
             var exStyle = NativeMethods.GetWindowLong(hwnd, -20);          // GWL_EXSTYLE
-            var hasCaption = (style & 0x00C0_0000) == 0x00C0_0000;           // WS_CAPTION
             var isToolWindow = (exStyle & (0x0000_0080 | WS_EX_TRANSPARENT)) != 0;                // WS_EX_TOOLWINDOW
 
             var suspended = false;
             var gameOnOtherMonitor = false;
+            string? processName = null;
             if (NativeMethods.GetWindowRect(hwnd, out var windowRect))
             {
                 var monitor = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
                 var monitorInfo = new NativeMethods.MONITORINFOEX { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.MONITORINFOEX>() };
                 if (monitor != IntPtr.Zero && NativeMethods.GetMonitorInfo(monitor, ref monitorInfo))
                 {
-                    const int wsMaximize = 0x0100_0000;
-                    bool maximized = (style & wsMaximize) != 0;
                     var frame = PhysicalRect(windowRect);
                     var display = PhysicalRect(monitorInfo.rcMonitor);
                     var client = Rect.Empty;
-                    if (hasCaption && ForegroundFullscreenPolicy.IsFullscreen(frame, display) &&
-                        ReadTaskbarClientRect(hwnd, out var area) &&
-                        (MapDockedTaskbarClientRect(hwnd, IntPtr.Zero, ref area, 2) != 0 || Marshal.GetLastPInvokeError() == 0))
-                        client = PhysicalRect(area);
-                    suspended = !isOwnProcess && !isToolWindow &&
-                        (FullscreenSuspensionPolicy.CoversDisplay(frame, client, display,
-                             PhysicalRect(monitorInfo.rcWork), hasCaption, maximized) ||
-                         IsExclusiveFullscreenReported()) &&
-                        !DisplayMonitorService.IsShellSurface(className, processId);
-                    if (!suspended && !isOwnProcess && (style & WS_POPUP) != 0 &&
-                        (exStyle & WS_EX_TRANSPARENT) == 0 &&
+                    bool covers = !isOwnProcess && !isToolWindow &&
+                        (DisplayMonitorService.CoversDisplay(hwnd, style, windowRect, monitorInfo, out client) ||
+                         IsExclusiveFullscreenReported());
+                    bool checkOwner = !isOwnProcess && (style & WS_POPUP) != 0 && (exStyle & WS_EX_TRANSPARENT) == 0;
+                    bool eligible = (covers || checkOwner) && !DisplayMonitorService.IsShellSurface(className, processId, out processName);
+                    suspended = eligible && covers;
+                    if (!suspended && eligible && checkOwner &&
                         DisplayMonitorService.TryGetFullscreenOwner(hwnd, processId, monitor, monitorInfo, out var owner, out var ownerThread))
                     {
                         // Keep the ordinary bar hidden; a controller is not a new
@@ -4682,7 +4728,8 @@ public partial class TaskbarWindow : Window
             // Video controls are separate popups. Keep a manual capsule behind
             // their full-screen owner without creating a game overlay for the popup.
             if (_floating != null && suspended && watch != hwnd) SyncGameCapsule(watch);
-            else SyncGameCapsule(suspended && watch == hwnd && !isOwnProcess && !isToolWindow ? hwnd : 0);
+            else SyncGameCapsule(suspended && watch == hwnd && !isOwnProcess && !isToolWindow ? hwnd : 0,
+                suspended && watch == hwnd && FullscreenSuspensionPolicy.IsGame(className, processName));
             if (suspended || _fullscreenProbeTimer.Interval == FullscreenPollInterval)
                 CheckCapsuleGuide(suspended);
         }

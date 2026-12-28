@@ -237,7 +237,7 @@
   function loadScript(name) {
     return new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = 'amll/' + name + '?v=20261227-focus';
+      script.src = 'amll/' + name + '?v=20261228-mode';
       script.onload = resolve;
       script.onerror = () => reject(new Error(name));
       document.head.append(script);
@@ -329,7 +329,7 @@
     // the phrase; water rolls forward on the downbeat.
     const tide = theme === 'tide';
     const flow = frozen ? 0 : (6 + (tide ? 7.8 : 5.9)*drive + (tide ? 3.8*kick : 1.8*energy)) * (frame.flow ?? 1);
-    if (!frame.paused || frame.reduced)
+    if (!frame.paused || frame.reduced || !frame.music)
       mesh.setLowFreqVolume(frame.reduced ? .08 : .08 + (tide ? .59*kick : .27*energy + .23*kick) + .3*drive);
     if (!active || flow !== lastFlow) {
       mesh.setFlowSpeed(flow);

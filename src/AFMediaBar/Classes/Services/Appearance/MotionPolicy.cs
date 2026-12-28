@@ -42,6 +42,22 @@ public readonly record struct MotionProfile(
 /// </summary>
 public static class MotionPolicy
 {
+    internal enum Limit { None, WindowsAnimationsOff, HighContrast, SoftwareRendering, NoAcceleration, Minimal }
+
+    // Keep the badge and the actual animation policy in lockstep. Use the running
+    // renderer, since a pending change in Settings only applies after a restart.
+    internal static Limit CurrentLimit => ResolveLimit(
+        SystemParameters.ClientAreaAnimation, SystemParameters.HighContrast,
+        RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly, RenderCapability.Tier >> 16,
+        HardwarePerformanceTierPolicy.CurrentBudget.AllowContinuousMotion);
+
+    internal static Limit ResolveLimit(bool animation, bool highContrast, bool software, int tier, bool continuous) =>
+        !animation ? Limit.WindowsAnimationsOff :
+        highContrast ? Limit.HighContrast :
+        software ? Limit.SoftwareRendering :
+        tier <= 0 ? Limit.NoAcceleration :
+        !continuous ? Limit.Minimal : Limit.None;
+
     internal static bool SupportsPixelShader3(Visual visual) =>
         RenderOptions.ProcessRenderMode != RenderMode.SoftwareOnly &&
         (PresentationSource.FromVisual(visual) as HwndSource)?.CompositionTarget?.RenderMode != RenderMode.SoftwareOnly &&
@@ -84,28 +100,18 @@ public static class MotionPolicy
     /// <param name="clientAreaAnimation">Windows 是否允许客户区动画。/ Whether Windows allows client-area animations.</param>
     /// <param name="highContrast">是否启用高对比度。/ Whether high contrast is enabled.</param>
     /// <param name="lowPerformance">是否处于软件渲染或低性能路径。/ Whether software rendering or a low-performance path is active.</param>
-    public static MotionProfile Resolve(bool clientAreaAnimation, bool highContrast, bool lowPerformance)
+    public static MotionProfile Resolve(bool clientAreaAnimation, bool highContrast, bool lowPerformance) =>
+        Resolve(ResolveLimit(clientAreaAnimation, highContrast, software: false, tier: 1, continuous: !lowPerformance));
+
+    internal static MotionProfile Resolve(Limit limit) => limit switch
     {
-        if (!clientAreaAnimation)
-            return InstantProfile;
-
-        if (highContrast || lowPerformance)
-            return ReducedProfile;
-
-        return FullProfile;
-    }
+        Limit.WindowsAnimationsOff => InstantProfile,
+        Limit.None => FullProfile,
+        _ => ReducedProfile
+    };
 
     /// <summary>
     /// 读取当前桌面环境的动效策略。/ Reads the motion policy for the current desktop environment.
     /// </summary>
-    public static MotionProfile ResolveCurrent()
-    {
-        var renderingTier = RenderCapability.Tier >> 16;
-        return Resolve(
-            SystemParameters.ClientAreaAnimation,
-            SystemParameters.HighContrast,
-            renderingTier <= 0 ||
-            RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly ||
-            !HardwarePerformanceTierPolicy.CurrentBudget.AllowContinuousMotion);
-    }
+    public static MotionProfile ResolveCurrent() => Resolve(CurrentLimit);
 }

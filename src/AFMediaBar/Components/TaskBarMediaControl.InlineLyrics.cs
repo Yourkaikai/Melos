@@ -18,7 +18,7 @@ public partial class TaskBarMediaControl
     private Brush? _inlineLyricForeground;
 
     private bool HasInlineLyricPreview => _currentMode == WindowMode.Taskbar && !_isVertical &&
-        !HasTwoTaskbarRows && SettingsManager.Current.CapsuleNextLinePreviewEnabled &&
+        !_compactGame && !HasTwoTaskbarRows && SettingsManager.Current.CapsuleNextLinePreviewEnabled &&
         !string.IsNullOrWhiteSpace(_activeLyric) && !string.IsNullOrWhiteSpace(_nextLyric) &&
         !string.Equals(_activeLyric, _nextLyric, StringComparison.Ordinal);
 

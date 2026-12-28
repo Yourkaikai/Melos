@@ -17,8 +17,15 @@ public sealed class LyricsService
     private static readonly TimeSpan QqDesktopHeadStart = TimeSpan.FromMilliseconds(650);
 
     internal MusicPlayer2LocalLyrics LocalLyrics { get; init; } = new();
+    internal Func<LyricsRequest, CancellationToken, Task<LyricsResult?>> MyPlayerGoLyrics { get; init; } =
+        MyPlayerGoAudio.FindLyricsAsync;
     private volatile LocalLyricsFolder _folder = new();
-    internal void RefreshLocalFolder() => _folder = new();
+    private volatile LocalLyricsFolder _recordings = new(recordings: true);
+    internal void RefreshLocalFolder()
+    {
+        _folder = new();
+        _recordings = new(recordings: true);
+    }
     private readonly IReadOnlyList<ILyricsProvider> _providers;
     private readonly TimeSpan _perSourceBudget;
     private readonly TimeSpan _totalBudget;
@@ -67,19 +74,23 @@ public sealed class LyricsService
 
     // Only an explicit click opens the full comparison. Automatic playback keeps
     // its fast native path and the user's matching / source restrictions.
-    internal async Task<IReadOnlyList<LyricsAlternative>> FindAlternativesAsync(
+    internal async Task<LyricsChoices> FindAlternativesAsync(
         LyricsRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(request.Title)) return [];
+        if (string.IsNullOrWhiteSpace(request.Title)) return new([], LyricsEmptyReason.None);
         var settings = SettingsManager.Current;
         request = Prepare(request, settings);
         var providers = Sources(request, settings, out _).DistinctBy(p => p.SourceName).ToArray();
         var folder = _folder.FindAsync(settings.LyricsFolder, request, cancellationToken, refresh: true);
-        var results = await Task.WhenAll(providers.Select(p =>
-            TryProviderAsync(p, request, ProviderBudget(p, _totalBudget), cancellationToken))).ConfigureAwait(false);
+        var recordings = settings.PreferEmbeddedLyrics && settings.LyricsFolder is { } path
+            ? _recordings.FindAsync(path, request, cancellationToken, refresh: true) : null;
+        var attempts = Array.ConvertAll(providers, _ => new LyricsLookupDiagnostics());
+        var results = await Task.WhenAll(providers.Select((p, i) =>
+            TryProviderAsync(p, request, ProviderBudget(p, _totalBudget), cancellationToken, attempts[i]))).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var choices = (await folder.ConfigureAwait(false)).ToList();
+        if (recordings is not null) choices.InsertRange(0, await recordings.ConfigureAwait(false));
         cancellationToken.ThrowIfCancellationRequested();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < results.Length; i++)
@@ -89,7 +100,10 @@ public sealed class LyricsService
             if (!string.IsNullOrWhiteSpace(result.TimingKey) && !seen.Add(result.TimingKey)) continue;
             choices.Add(new(providers[i].SourceName, result));
         }
-        return choices;
+        var reason = choices.Count == 0
+            ? LyricsLookupDiagnostics.Miss(true, settings.LyricsSource, providers, attempts)
+            : LyricsEmptyReason.None;
+        return new(choices, reason);
     }
 
     internal async Task<LyricsResult?> GetLyricsAsync(
@@ -101,6 +115,7 @@ public sealed class LyricsService
         var settings = SettingsManager.Current;
         request = Prepare(request, settings);
         var providers = Sources(request, settings, out var preferred);
+        var attempts = Array.ConvertAll(providers, _ => new LyricsLookupDiagnostics());
         var choice = SongLyricsChoice.Match(settings.SongLyricsChoices, request);
         int chosenIndex = choice is null ? -1 : Array.FindIndex(providers, p => p.SourceName == choice.Provider);
         var startedAt = Stopwatch.GetTimestamp();
@@ -112,30 +127,21 @@ public sealed class LyricsService
             var preferredBudget = ProviderBudget(providers[chosenIndex], _totalBudget);
             if (providers.Length > 1 && preferredBudget > _perSourceBudget)
                 preferredBudget = TimeSpan.FromTicks(Math.Max(_perSourceBudget.Ticks, (_totalBudget - _perSourceBudget).Ticks));
-            chosenLookup = TryProviderAsync(providers[chosenIndex], request, preferredBudget, cancellationToken);
+            chosenLookup = TryProviderAsync(providers[chosenIndex], request, preferredBudget, cancellationToken, attempts[chosenIndex]);
             var chosen = await chosenLookup;
             cancellationToken.ThrowIfCancellationRequested();
             if (chosen?.TimingKey == choice!.Entry && LyricsAlternative.CanDisplay(chosen)) return chosen;
         }
-        // An explicit recording choice wins. Otherwise try the user's folder before any online search.
-        if (settings.LyricsFolder is { } path)
-        {
-            var localFiles = await _folder.FindAsync(path, request, cancellationToken, refresh: false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (choice?.Provider == LocalLyricsFolder.Provider &&
-                localFiles.FirstOrDefault(item => item.Lyrics.TimingKey == choice.Entry) is { } saved) return saved.Lyrics;
-            if (localFiles.Count == 1 || (localFiles.Count > 1 && localFiles[0].ArtistConfirmed && !localFiles[1].ArtistConfirmed))
-                return localFiles[0].Lyrics;
-        }
-        // Local lyrics still work with every online catalog disabled.
-        if (MusicPlayer2LocalLyrics.Supports(request.SourceAppId))
-        {
-            var local = await LocalLyrics.FindAsync(request, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (local is not null) return local;
-        }
+        // Explicit choices win. Local lyrics still work with every online catalog disabled.
+        var local = await FindLocalAsync(request, settings, choice, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (local is not null) return local;
 
-        if (providers.Length == 0) return null;
+        if (providers.Length == 0)
+        {
+            LyricsLookupDiagnostics.Miss(false, settings.LyricsSource, providers, attempts);
+            return null;
+        }
 
         var order = providers.Select(provider => provider.SourceName).ToArray();
         var nativeIndex = Array.IndexOf(order, preferred);
@@ -241,6 +247,8 @@ public sealed class LyricsService
             if (winner is not null)
                 return Hit(candidates.First(candidate => order[candidate.Index] == winner).Result);
 
+            cancellationToken.ThrowIfCancellationRequested();
+            LyricsLookupDiagnostics.Miss(false, settings.LyricsSource, providers, attempts);
             AppLogService.Current?.Info("Lyrics",
                 $"全部来源未命中 / no source hit ({Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds:0} ms): " +
                 $"\"{request.Title}\" — \"{request.Artist}\" album=\"{request.Album}\" " +
@@ -267,7 +275,7 @@ public sealed class LyricsService
             if (index == chosenIndex && chosenLookup is not null) return chosenLookup;
             var remaining = _totalBudget - Stopwatch.GetElapsedTime(startedAt);
             return remaining > TimeSpan.Zero
-                ? TryProviderAsync(providers[index], request, ProviderBudget(providers[index], remaining, automatic: true), lookup.Token)
+                ? TryProviderAsync(providers[index], request, ProviderBudget(providers[index], remaining, automatic: true), lookup.Token, attempts[index])
                 : Task.FromResult<LyricsResult?>(null);
         }
 
@@ -281,29 +289,72 @@ public sealed class LyricsService
         }
     }
 
+    private async Task<LyricsResult?> FindLocalAsync(LyricsRequest request, AppSettings settings,
+        SongLyricsChoice? choice, CancellationToken token)
+    {
+        var path = settings.LyricsFolder;
+        bool preferEmbedded = path is not null && settings.PreferEmbeddedLyrics;
+        bool player = MusicPlayer2LocalLyrics.Supports(request.SourceAppId) || MyPlayerGoAudio.IsSource(request.SourceAppId);
+        if (path is null && !player) return null;
+
+        IReadOnlyList<LyricsAlternative>? sidecars = null, recordings = null;
+        if (path is not null && choice?.Provider == LocalLyricsFolder.Provider)
+        {
+            sidecars = await _folder.FindAsync(path, request, token, refresh: false);
+            if (sidecars.FirstOrDefault(x => x.Lyrics.TimingKey == choice.Entry) is { } saved) return saved.Lyrics;
+        }
+        if (preferEmbedded && choice?.Provider == LocalLyricsFolder.Embedded)
+        {
+            recordings = await _recordings.FindAsync(path, request, token, refresh: false);
+            if (recordings.FirstOrDefault(x => x.Lyrics.TimingKey == choice.Entry) is { } saved) return saved.Lyrics;
+        }
+
+        Task<LyricsResult?> CurrentFile() => MyPlayerGoAudio.IsSource(request.SourceAppId)
+            ? MyPlayerGoLyrics(request, token) : LocalLyrics.FindAsync(request, token);
+        LyricsResult? current = null;
+        if (preferEmbedded)
+        {
+            if (player) current = await CurrentFile();
+            if (current is { Source: "LocalEmbedded" or "LocalText" }) return current;
+            recordings ??= await _recordings.FindAsync(path, request, token, refresh: false);
+            if (recordings.Count == 1 && recordings[0].ArtistConfirmed) return recordings[0].Lyrics;
+        }
+        if (path is not null)
+        {
+            sidecars ??= await _folder.FindAsync(path, request, token, refresh: false);
+            if (sidecars.Count == 1 || (sidecars.Count > 1 && sidecars[0].ArtistConfirmed && !sidecars[1].ArtistConfirmed))
+                return sidecars[0].Lyrics;
+        }
+        return !preferEmbedded && player ? await CurrentFile() : current;
+    }
+
     private static async Task<LyricsResult?> TryProviderAsync(
-        ILyricsProvider provider, LyricsRequest request, TimeSpan budget, CancellationToken cancellationToken)
+        ILyricsProvider provider, LyricsRequest request, TimeSpan budget, CancellationToken cancellationToken,
+        LyricsLookupDiagnostics diagnostics)
     {
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         attempt.CancelAfter(budget);
         Task<LyricsResult?>? task = null;
         try
         {
-            task = provider.GetLyricsAsync(request, attempt.Token);
+            task = diagnostics.Start(provider, request, attempt.Token);
             return await task.WaitAsync(attempt.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
             // A library call may ignore the token. Observe a later fault on that abandoned task.
             if (task is not null)
                 _ = task.ContinueWith(static abandoned => _ = abandoned.Exception, CancellationToken.None,
                     TaskContinuationOptions.ExecuteSynchronously | TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             cancellationToken.ThrowIfCancellationRequested();
+            diagnostics.Record(ex);
             AppLogService.Current?.Warn("Lyrics", $"{provider.SourceName} timeout ({budget.TotalMilliseconds:0} ms)");
             return null;
         }
         catch (Exception ex)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            diagnostics.Record(ex);
             AppLogService.Current?.Warn("Lyrics", $"{provider.SourceName} failed ({ex.GetType().Name})");
             return null;
         }

@@ -152,8 +152,9 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
+            LyricsLookupDiagnostics.Observe(ex);
             return default;
         }
     }
@@ -185,8 +186,9 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
+            LyricsLookupDiagnostics.Observe(ex);
             return (null, null);
         }
     }

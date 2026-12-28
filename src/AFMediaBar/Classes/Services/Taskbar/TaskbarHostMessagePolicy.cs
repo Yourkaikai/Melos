@@ -37,6 +37,13 @@ public static class TaskbarHostMessagePolicy
         type == NativeMethods.EVENT_OBJECT_REORDER && objectId == ObjIdClient && childId == 0 &&
         hwnd != 0 && hwnd == NativeMethods.GetDesktopWindow();
 
+    // The permanent hook already handles the tray thread. Reject late notifications
+    // from an expired check or a binding replaced during Explorer recovery.
+    internal static bool IsCrossThreadDockReorder(nint hook, nint activeHook, uint eventThread,
+        TaskbarDockService.DockBinding? pressed, TaskbarDockService.DockBinding current) =>
+        hook != 0 && hook == activeHook && pressed == current &&
+        eventThread != 0 && eventThread != current.ThreadId;
+
     // Focus may belong to a child button. A repaint/reorder of that button
     // alone is not evidence that the tray's top-level Z order changed.
     internal static bool IsDockOrderEvent(uint type, bool tray, bool focusedChild) =>

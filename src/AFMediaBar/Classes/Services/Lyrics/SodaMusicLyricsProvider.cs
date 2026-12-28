@@ -58,8 +58,9 @@ public sealed class SodaMusicLyricsProvider : ILyricsProvider
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
+            LyricsLookupDiagnostics.Observe(ex);
             return null;
         }
 

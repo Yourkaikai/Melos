@@ -154,9 +154,15 @@ public static class TaskbarFreeRangeCalculator
             // slightly different endpoints while buttons settle.
             if (expansionProbe is not null && !ReferenceEquals(expansionProbe, ranges))
             {
+                // BUG-1379: after the last gap vanished there is no occupied slot to
+                // move away from. Rounding may shift a reopened gap by one pixel.
+                // Restore only the intersection, never borrow that pixel from icons.
+                int reopenWidth = Math.Max(1, Math.Min(selected.Length, requiredPrimaryPixels) - 1);
                 var shared = expansionProbe.Select(range => new TaskbarPrimaryRange(
                         Math.Max(range.Start, selected.Start), Math.Min(range.End, selected.End)))
-                    .Where(range => returning
+                    .Where(range => previous.Length == 0
+                        ? range.Length >= reopenWidth && (preferred.Length == 0 || Contains(range, preferredCenterPixel))
+                        : returning
                         ? range.Length >= requiredPrimaryPixels && (returnToEdge || Contains(range, preferredCenterPixel))
                         : range.Length > previous.Length)
                     .ToArray();

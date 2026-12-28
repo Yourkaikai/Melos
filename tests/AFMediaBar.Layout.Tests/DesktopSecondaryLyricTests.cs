@@ -19,6 +19,75 @@ public sealed class DesktopSecondaryLyricTests
 {
     private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic;
 
+    [STATestMethod]
+    public void CustomLineColorTracksTheBackgroundButNotTheTitleOrControls()
+    {
+        var previous = SettingsManager.Current;
+        var card = CreateCard();
+        var type = typeof(DesktopMusicCardWindow);
+        var presentation = new FullPanelPresentationSettings
+        {
+            VisualTheme = PlayerVisualTheme.SolidColor, SolidFollowArtwork = false, SolidBackgroundColor = "#101010"
+        };
+        foreach (string name in new[] { "CurrentLyricText", "WideCurrentLyricText", "BarPrimaryText", "SquareLyricText" })
+            type.GetField(name, Members)!.SetValue(card, ReadText(card, name));
+        Color Ink(TextBlock text) => ((SolidColorBrush)text.Foreground).Color;
+        void Apply(string? chosen, string surface = "#101010")
+        {
+            SettingsManager.Current.FullPanelPresentation = presentation with { CardLyricColor = chosen, SolidBackgroundColor = surface };
+            type.GetMethod("ApplyColorFieldAppearance", Members)!.Invoke(card, [false]);
+        }
+        try
+        {
+            SettingsManager.Current = new AppSettings();
+            Apply(null);
+            var title = Ink(card.BarPrimaryText);
+            var controls = ((SolidColorBrush)card.Resources["HiFiDockInkStrongBrush"]).Color;
+            Apply("#FFD281");
+            Assert.AreEqual(title, Ink(card.BarPrimaryText));
+            type.GetField("_hasCurrentLyric", Members)!.SetValue(card, true);
+            type.GetMethod("UpdateCustomLyricInk", Members)!.Invoke(card, null);
+            var expected = SystemParameters.HighContrast ? title : Color.FromRgb(255, 210, 129);
+            foreach (var text in new[] { card.CurrentLyricText, card.WideCurrentLyricText, card.BarPrimaryText })
+                Assert.AreEqual(expected, Ink(text));
+            Assert.AreEqual(controls, ((SolidColorBrush)card.Resources["HiFiDockInkStrongBrush"]).Color);
+            Apply("#FFD281", "#FFFFFF");
+            if (!SystemParameters.HighContrast)
+            {
+                Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(Ink(card.CurrentLyricText), Colors.White) >= 4.5);
+                Assert.AreEqual(expected, Ink(card.SquareLyricText));
+                Apply("#000000", "#FFFFFF");
+                var scrim = Color.FromRgb(84, 84, 84);
+                var painted = CapsuleContrastPolicy.Composite(Ink(card.SquareLyricText), scrim, card.SquareLyricText.Opacity);
+                Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(painted, scrim) >= 4.5);
+            }
+            Apply("#FFD281");
+            Assert.AreEqual(expected, Ink(card.BarPrimaryText));
+            Apply(null);
+            Assert.AreEqual(title, Ink(card.BarPrimaryText));
+        }
+        finally { SettingsManager.Current = previous; }
+    }
+
+    [TestMethod]
+    public void CustomInkOnAllSolidGraysPreservesReadableChoicesAndHonorsHighContrast()
+    {
+        for (int gray = 0; gray <= 255; gray++)
+        {
+            var bg = Color.FromRgb((byte)gray, (byte)gray, (byte)gray);
+            var field = SolidCardThemePalette.BuildColorFieldPalette(bg, false, false);
+            Assert.IsNull(CardLyricColor.Resolve(null, field, false));
+            Assert.IsNull(CardLyricColor.Resolve("#FFC0A0", field, true));
+            foreach (var hex in new[] { "#000000", "#FFFFFF", "#FBC082", "#026555", "#3F39EA" })
+            {
+                var chosen = SolidCardThemePalette.ParseSolidColor(hex);
+                var ink = CardLyricColor.Resolve(hex, field, false)!.Value;
+                Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(ink, bg) >= 4.5, $"{gray} / {hex} / {ink}");
+                if (PanelArtworkPalettePolicy.ContrastRatio(chosen, bg) >= 4.5) Assert.AreEqual(chosen, ink);
+            }
+        }
+    }
+
     private static TextBlock ReadText(DesktopMusicCardWindow card, string name)
     {
         // Read the real text element, including its resource reference and local opacity.

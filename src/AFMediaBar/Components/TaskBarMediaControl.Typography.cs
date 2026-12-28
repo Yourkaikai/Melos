@@ -47,6 +47,7 @@ public partial class TaskBarMediaControl
 
         var height = ResolveHorizontalTaskbarContentHeight();
         SongTitle.FontSize = FitMediaLine(_requestedTitleSize, height, family.LineSpacing, HasLyricRail);
+        if (_trackNotice) SongArtist.FontSize = Math.Min(_requestedArtistSize, Math.Round(SongTitle.FontSize * .85));
         SongLyrics.FontSize = HasTwoTaskbarRows
             ? FitMediaLine(_requestedTitleSize, TaskbarLyricRowHeight(height) + 1, family.LineSpacing, false)
             : SongTitle.FontSize;

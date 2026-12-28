@@ -99,19 +99,24 @@ internal static class QQMusicDesktopCatalog
                 }
             }, budgetToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
+            {
+                LyricsLookupDiagnostics.Observe(response.StatusCode);
                 return default;
+            }
             var envelope = await response.Content.ReadFromJsonAsync<Envelope>(
                 cancellationToken: budgetToken).ConfigureAwait(false);
             if (envelope is { Code: 0, Req: { Code: 0, Data.Body.Song.List: { } songs } })
                 return (songs, 0);
             return (null, envelope?.Req?.Code);
         }
-        catch (OperationCanceledException) when (!callerToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!callerToken.IsCancellationRequested)
         {
+            LyricsLookupDiagnostics.Observe(ex);
             return default;
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException)
         {
+            LyricsLookupDiagnostics.Observe(ex);
             return default;
         }
     }

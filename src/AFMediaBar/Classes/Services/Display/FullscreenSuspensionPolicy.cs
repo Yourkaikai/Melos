@@ -18,6 +18,21 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public static class FullscreenSuspensionPolicy
 {
+    // The caller first checks display coverage, foreground ownership and shell exclusions.
+    // Reuse the foreground name. Never enumerate processes or inspect game content.
+    private static readonly HashSet<string> GameProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "VALORANT-Win64-Shipping", "cs2", "csgo", "League of Legends", "dota2",
+        "ZenlessZoneZero", "YuanShen", "GenshinImpact", "StarRail", "Overwatch",
+        "r5apex", "r5apex_dx12", "TslGame", "RainbowSix", "RainbowSix_Vulkan",
+        "Destiny2", "GTA5", "GTA5_Enhanced", "Minecraft.Windows", "RocketLeague"
+    };
+
+    internal static bool IsGame(string windowClass, string? processName) =>
+        windowClass is "UnrealWindow" or "UnityWndClass" or "Valve001" ||
+        processName != null && (GameProcesses.Contains(processName) ||
+            processName.EndsWith("-Win64-Shipping", StringComparison.OrdinalIgnoreCase));
+
     // BUG-695: a 4K work area alone can clear a 97% coverage test. Some video
     // surfaces retain WS_CAPTION. Require screen-filling client bounds there;
     // with WS_MAXIMIZE too, they must extend beyond a reserved taskbar band.

@@ -13,19 +13,9 @@ namespace AFMediaBar.Views.Windows;
 
 internal partial class TrayPreviewContent : UserControl
 {
-    private readonly Brush _playingInk, _pausedInk, _labelInk;
-
     internal TrayPreviewContent()
     {
         InitializeComponent();
-        (_playingInk, _pausedInk, _labelInk) = (Playing.Stroke, Paused.Stroke, CenterLabel.Fill);
-        Disc.RimIntensity = .21;
-        if (!SystemParameters.HighContrast)
-        {
-            Status.Opacity = .86;
-            Artist.Opacity = .89;
-            VolumeRow.Opacity = .88;
-        }
         Unloaded += (_, _) => StopFeedback();
         if (!SystemParameters.HighContrast && MotionPolicy.ResolveCurrent().UseDecorativeEffects)
             Plate.Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Direction = 270, Opacity = .26 };
@@ -55,6 +45,14 @@ internal partial class TrayPreviewContent : UserControl
 
     internal void Reveal()
     {
+        // PositionFlyout has already picked the anchor. Keep unused transparent
+        // space on the desktop side when the taskbar runs down a screen edge.
+        Surface.HorizontalAlignment = RenderTransformOrigin switch
+        {
+            { X: 0, Y: .5 } => HorizontalAlignment.Left,
+            { X: 1, Y: .5 } => HorizontalAlignment.Right,
+            _ => HorizontalAlignment.Center
+        };
         if (!Animate) { Opacity = 1; return; }
         FadeIn(this, 85);
         FadeIn(Caption, 105);
@@ -121,27 +119,6 @@ internal partial class TrayPreviewContent : UserControl
         _feedback = default;
     }
 
-    // Fractional scaling rounds the margin-constrained plate and a fixed square
-    // differently. Cut the sleeve from the arranged face, including its corner radii.
-    private void FitSleeve(object sender, SizeChangedEventArgs e)
-    {
-        var (width, height) = (e.NewSize.Width, e.NewSize.Height);
-        double r = Plate.CornerRadius.TopLeft;
-        var cut = new StreamGeometry();
-        using (var path = cut.Open())
-        {
-            path.BeginFigure(new Point(r, 0), true, true);
-            path.LineTo(new Point(width, 0), false, false);
-            path.LineTo(new Point(width - height / 6, height), false, false);
-            path.LineTo(new Point(r, height), false, false);
-            path.ArcTo(new Point(0, height - r), new Size(r, r), 0, false, SweepDirection.Clockwise, false, false);
-            path.LineTo(new Point(0, r), false, false);
-            path.ArcTo(new Point(r, 0), new Size(r, r), 0, false, SweepDirection.Clockwise, false, false);
-        }
-        cut.Freeze();
-        Sleeve.Clip = cut;
-    }
-
     private string? _title, _artist, _hint;
     private PreviewVolume? _volume;
     private LocalizationLanguage _language;
@@ -153,7 +130,7 @@ internal partial class TrayPreviewContent : UserControl
         if (block.Text == clean && clean.Length > 0) return;
         block.Text = clean;
         block.Visibility = clean.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (block != Level && block.Parent is Grid slot) FitCaption(block, slot);
+        if (block != Level && block != Track && block.Parent is Grid slot) FitCaption(block, slot);
     }
 
     private void CaptionWidthChanged(object sender, SizeChangedEventArgs e)
@@ -169,9 +146,90 @@ internal partial class TrayPreviewContent : UserControl
         Dispatcher.InvokeAsync(() =>
         {
             if (!IsLoaded) return;
-            if (Track.Parent is Grid title) FitCaption(Track, title);
-            if (ArtistSlot.IsVisible) FitCaption(Artist, ArtistSlot);
+            FitSurface(measureSong: true);
+            if (Credit.IsVisible) FitCaption(Artist, ArtistSlot);
         });
+    }
+
+    private static FormattedText MeasureCaption(TextBlock block, double? fontSize = null) =>
+        new(block.Text, Translations.ActiveCulture, block.FlowDirection,
+            new Typeface(block.FontFamily, block.FontStyle, block.FontWeight, block.FontStretch),
+            fontSize ?? block.FontSize, Brushes.Black, VisualTreeHelper.GetDpi(block).PixelsPerDip);
+
+    private static double NaturalWidth(FormattedText line) =>
+        Math.Ceiling(line.Width + Math.Max(0, line.OverhangTrailing));
+
+    // Use the same two-line measure for the surface and the title itself.
+    // This keeps a short second line from leaving an empty column to its right.
+    private double? BalancedTitleWidth(FormattedText line, double natural, double available)
+    {
+        double width = Math.Ceiling(natural * .55);
+        if (width + 1 >= available) return null;
+        line.MaxTextWidth = width;
+        return line.Height <= 2 * Track.LineHeight + .5 ? NaturalWidth(line) + 1 : null;
+    }
+
+    private double _songTextWidth;
+
+    private double FitTitle(double available)
+    {
+        // Measure with the user's actual player font. A short title gets the
+        // cover's display size, and a longer one keeps room for two lines.
+        const double compactSize = 15, displaySize = 27;
+        var title = MeasureCaption(Track, compactSize);
+        double span = NaturalWidth(title);
+        // Aim for a single line within the inner four fifths, leaving some
+        // of the cover visible between the motif and the right-aligned type.
+        double target = available * .8;
+        double size = Math.Clamp(Math.Floor(compactSize * target / Math.Max(1, span)), compactSize, displaySize);
+        if (size > compactSize)
+        {
+            var displayWidth = NaturalWidth(MeasureCaption(Track, size));
+            if (displayWidth + 2 <= available) span = displayWidth;
+            else size = compactSize;
+        }
+        Track.FontSize = size;
+        Track.LineHeight = size == compactSize ? 18 : size + 4;
+        if (span <= available) return span;
+
+        title.LineHeight = Track.LineHeight;
+        return BalancedTitleWidth(title, span, available) ?? span;
+    }
+
+    private void FitSurface(bool measureSong = false)
+    {
+        double padding = Plate.Margin.Left + Plate.Margin.Right + Caption.Margin.Left + Caption.Margin.Right;
+        if (measureSong)
+        {
+            // The playback mark leads the artist line. Without an artist it
+            // moves beside the title so there is no empty second line.
+            bool credit = Artist.Text.Length > 0;
+            double available = Width - padding;
+            double inset = ArtistSlot.Margin.Left;
+            Grid.SetRow(Credit, credit ? 1 : 0);
+            Credit.Margin = credit ? Byline.Margin : default;
+            Credit.Width = credit
+                ? Math.Min(available, NaturalWidth(MeasureCaption(Artist)) + inset + 2)
+                : Status.Width;
+            TitleSlot.Margin = new Thickness(0, 0, credit ? 0 : inset, 0);
+            double span = FitTitle(available - TitleSlot.Margin.Right);
+            _songTextWidth = Math.Max(span + TitleSlot.Margin.Right, Credit.Width - 2);
+            FitCaption(Track, TitleSlot);
+        }
+
+        // Normal wheel feedback fits the byline at every size. Only a longer
+        // instruction (e.g. a modifier chord) may need additional reading room.
+        double text = _songTextWidth;
+        if (Footer.Visibility == Visibility.Visible && Hint.Visibility == Visibility.Visible)
+            text = Math.Max(text, NaturalWidth(MeasureCaption(Hint)) + (_pullHint ? Lift.Width + Lift.Margin.Right : 0));
+        if (VolumeRow.Visibility == Visibility.Visible && Gesture.Visibility == Visibility.Visible)
+        {
+            VolumeRow.Measure(new Size(double.PositiveInfinity, Byline.Height));
+            text = Math.Max(text, VolumeRow.DesiredSize.Width);
+        }
+        Byline.Visibility = Footer.Visibility == Visibility.Visible || Artist.Text.Length > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+        Surface.Width = Math.Clamp(Math.Ceiling(text) + 2 + padding, Surface.MinWidth, Width);
     }
 
     private void FitCaption(TextBlock block, Grid slot)
@@ -186,28 +244,19 @@ internal partial class TrayPreviewContent : UserControl
         block.TextTrimming = TextTrimming.CharacterEllipsis;
         if (width < 2 || block.Text.Length == 0) return;
 
-        var typeface = new Typeface(block.FontFamily, block.FontStyle, block.FontWeight, block.FontStretch);
-        var line = new FormattedText(block.Text, Translations.ActiveCulture, block.FlowDirection, typeface,
-            block.FontSize, Brushes.Black, VisualTreeHelper.GetDpi(block).PixelsPerDip);
-        double natural = Math.Ceiling(line.Width + Math.Max(0, line.OverhangTrailing));
+        var line = MeasureCaption(block);
+        double natural = NaturalWidth(line);
         if (natural <= width) return;
 
         if (block == Track)
         {
-            // Leave the edition on a second line when possible, rather than
-            // wrapping the last character or word into a line by itself.
             line.LineHeight = block.LineHeight;
-            double balanced = Math.Ceiling(natural * .55);
-            if (balanced < width - 1)
+            if (BalancedTitleWidth(line, natural, width) is double balanced)
             {
-                line.MaxTextWidth = balanced;
-                if (line.Height <= 2 * block.LineHeight + .5)
-                {
-                    block.HorizontalAlignment = AFMediaBar.Components.KineticLyricPresenter.UseRtlShaping(block.Text) ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-                    block.MaxWidth = balanced + 1;
-                    block.TextWrapping = TextWrapping.Wrap;
-                    return;
-                }
+                block.HorizontalAlignment = HorizontalAlignment.Right;
+                block.MaxWidth = balanced;
+                block.TextWrapping = TextWrapping.Wrap;
+                return;
             }
             line.MaxTextWidth = width - 1;
             if (line.Height <= 2 * block.LineHeight + .5)
@@ -261,16 +310,20 @@ internal partial class TrayPreviewContent : UserControl
         VolumeRow.Visibility = volume.HasValue ? Visibility.Visible : Visibility.Collapsed;
         Footer.Visibility = volume.HasValue ? Visibility.Visible : Hint.Visibility;
         bool showArtist = Footer.Visibility != Visibility.Visible;
-        var slot = showArtist ? ArtistSlot : Footer;
-        bool changed = (ArtistSlot.Visibility == Visibility.Visible) != showArtist;
-        ArtistSlot.Visibility = showArtist ? Visibility.Visible : Visibility.Hidden;
+        var slot = showArtist ? Credit : Footer;
+        bool changed = (Credit.Visibility == Visibility.Visible) != showArtist;
+        Credit.Visibility = showArtist ? Visibility.Visible : Visibility.Hidden;
         if (changed)
         {
             if (showArtist) FitCaption(Artist, ArtistSlot);
             else Artist.RenderTransform = Transform.Identity;
             if (IsLoaded && Animate) FadeIn(slot, 90);
         }
-        if (volume is not { } audio) return;
+        if (volume is not { } audio)
+        {
+            FitSurface();
+            return;
+        }
 
         Gesture.Text = Translations.Get(audio.Modifier switch
         {
@@ -296,6 +349,7 @@ internal partial class TrayPreviewContent : UserControl
         Remaining.Width = new GridLength(100 - percent, GridUnitType.Star);
         Label(Level, audio.Muted ? Translations.Get("Panel.Feedback.Muted")
             : audio.Percent.HasValue ? $"{value}%" : null);
+        FitSurface();
     }
 
     internal void Update(MediaSnapshot song, string? hint, PreviewVolume? volume = null, bool pullHint = false)
@@ -306,90 +360,66 @@ internal partial class TrayPreviewContent : UserControl
 
     internal void UpdateSong(MediaSnapshot song)
     {
+        bool textChanged = _title != song.Title || _artist != song.Artist;
         if (_title != song.Title) Label(Track, _title = song.Title);
         if (_artist != song.Artist) Label(Artist, _artist = song.Artist);
         Playing.Visibility = song.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
         Paused.Visibility = song.IsPlaying ? Visibility.Collapsed : Visibility.Visible;
-        Disc.IsPlaying = song.IsPlaying;
         var contrast = SystemParameters.HighContrast;
-        if (_painted && ReferenceEquals(Cover.ImageSource, song.Artwork) && _contrast == contrast) return;
+        if (_painted && ReferenceEquals(Cover.ImageSource, song.Artwork) && _contrast == contrast)
+        {
+            if (textChanged) FitSurface(measureSong: true);
+            return;
+        }
+        bool showCover = !contrast && song.Artwork != null;
+        bool layoutChanged = !_painted || showCover != (Sleeve.Visibility == Visibility.Visible);
         _painted = true;
         _contrast = contrast;
         Cover.ImageSource = song.Artwork;
-        bool hasArt = song.Artwork != null;
-        Fallback.Visibility = hasArt ? Visibility.Collapsed : Visibility.Visible;
-        Sleeve.Visibility = Record.Visibility = hasArt ? Visibility.Visible : Visibility.Collapsed;
-        Platter.Margin = new Thickness(0, 0, hasArt ? 0 : 2, 0);
-        Status.HorizontalAlignment = hasArt ? HorizontalAlignment.Right : HorizontalAlignment.Center;
-        Status.Margin = new Thickness(0, 0, hasArt ? 8 : 0, 0);
-        if (!hasArt) BareRecord.ApplyAppearance(contrast);
-        if (contrast)
-        {
-            Playing.Stroke = Paused.Stroke = SystemColors.WindowTextBrush;
-            CenterLabel.Fill = SystemColors.WindowBrush;
-            Status.Background = SystemColors.WindowBrush;
-            Status.Opacity = 1;
-        }
-        else
-        {
-            (Playing.Stroke, Paused.Stroke, CenterLabel.Fill) = (_playingInk, _pausedInk, _labelInk);
-            Status.Background = null;
-            Status.Opacity = .86;
-        }
-
+        Sleeve.Visibility = showCover ? Visibility.Visible : Visibility.Collapsed;
+        Caption.Margin = new Thickness(showCover ? 70 : 16, 0, 14, 0);
+        if (layoutChanged || textChanged) FitSurface(measureSong: true);
         if (contrast)
         {
             Plate.Background = SystemColors.WindowBrush;
-            Rim.BorderBrush = SystemColors.WindowTextBrush;
             Track.Foreground = Artist.Foreground = Gesture.Foreground = Hint.Foreground =
-                VolumeInk.Background = Level.Foreground = SystemColors.WindowTextBrush;
+                Playing.Stroke = Paused.Stroke = VolumeInk.Background = Level.Foreground = SystemColors.WindowTextBrush;
             Rail.Background = SystemColors.GrayTextBrush;
             return;
         }
-        // Use the same paper / album field as the open card. Avoid dimming a pale
-        // sleeve into a generic dark tooltip. Only recompute when the artwork changes.
-        var palette = PanelArtworkPalettePolicy.Resolve(song.Artwork);
-        var field = PanelColorFieldPolicy.ResolveCardStage(song.Artwork, palette.Accent, palette.Highlight,
-            SettingsManager.Current.FullPanelPresentation.VisualTheme, highContrast: false);
-        var accent = field.PrintInk ?? palette.Accent;
-        Disc.RimColor = accent;
-        var light = field.IsLightSurface;
-        var ink = light ? Color.FromRgb(22, 22, 26) : Color.FromRgb(252, 252, 252);
-        var paper = light ? Color.FromRgb(249, 248, 246) : Color.FromRgb(18, 18, 21);
-        // Carry the cover's second pigment across the exposed vinyl, then taper
-        // into the same low-contrast field used behind the full player's lyrics.
-        var pigment = field.AccentHighlight ?? accent;
-        var start = Mix(field.FieldStart, pigment, hasArt ? .32 : 0);
-        var middle = Mix(field.FieldMid, paper, .12);
-        var end = Mix(field.FieldEnd, paper, .22);
-        var wash = new RadialGradientBrush(new GradientStopCollection
-        {
-            new(start, 0), new(middle, .59), new(end, 1)
-        }) { Center = new(.23, .04), GradientOrigin = new(.23, .04), RadiusX = .81, RadiusY = 1.36 };
-        wash.Freeze();
-        Plate.Background = wash;
-        Rim.BorderBrush = Solid(Color.FromArgb(light ? (byte)26 : (byte)21, ink.R, ink.G, ink.B));
 
-        // The nearest caption pixel starts at 37% across the plate.
-        var near = Mix(start, middle, .29);
-        Color Print(Color color)
+        var pigment = ArtworkColorSampler.TrySample(song.Artwork, out var sample)
+            ? sample.RawPrimary : Color.FromRgb(32, 32, 35);
+        // The artwork extends behind all text. Bound the contrast even if the
+        // brightest or darkest part of a photo lands under the smaller byline.
+        bool light = PanelArtworkPalettePolicy.ContrastRatio(pigment, Colors.Black) >= 6;
+        var ink = light ? Color.FromRgb(18, 17, 20) : Colors.White;
+        var paper = light ? Colors.White : Colors.Black;
+        var worst = light ? Colors.Black : Colors.White;
+        double opacity = .1;
+        var tone = pigment;
+        for (int i = 0; i < 20 && PanelArtworkPalettePolicy.ContrastRatio(ink, Mix(tone, worst, opacity)) < 4.8; i++)
+            tone = Mix(tone, paper, .04);
+        // Dark or pale artwork has more room to show detail below the lettering.
+        while (opacity < .35 && PanelArtworkPalettePolicy.ContrastRatio(ink, Mix(tone, worst, opacity + .05)) > 5)
+            opacity += .05;
+        Plate.Background = Solid(tone);
+        Cover.Opacity = opacity;
+        var backdrop = Mix(tone, worst, opacity);
+        Brush MutedInk(double minimum)
         {
-            for (int i = 0; i < 8 && (PanelArtworkPalettePolicy.ContrastRatio(color, near) < 4.8 ||
-                PanelArtworkPalettePolicy.ContrastRatio(color, middle) < 4.8 ||
-                PanelArtworkPalettePolicy.ContrastRatio(color, end) < 4.8); i++)
-                color = Mix(color, ink, .25);
-            return color;
+            for (int weight = 76; weight < 100; weight += 2)
+            {
+                var candidate = Mix(tone, ink, weight / 100d);
+                if (PanelArtworkPalettePolicy.ContrastRatio(candidate, backdrop) >= minimum)
+                    return Solid(candidate);
+            }
+            return Solid(ink);
         }
-        var secondary = Solid(Print(Mix(middle, ink, .61)));
-        Track.Foreground = Solid(light ? Print(Mix(ink, accent, .55)) : ink);
-        Artist.Foreground = Solid(Print(Mix(middle, ink, .76)));
-        Gesture.Foreground = Hint.Foreground = secondary;
-        Level.Foreground = Solid(Print(Mix(ink, accent, light ? .58 : .23)));
-        Rail.Background = Solid(Mix(middle, ink, .15));
-        var fill = new LinearGradientBrush(Print(Mix(ink, accent, light ? .55 : .45)),
-            Print(Mix(ink, accent, light ? .42 : .08)), 0);
-        fill.Freeze();
-        VolumeInk.Background = fill;
+        Track.Foreground = Level.Foreground = VolumeInk.Background = Solid(ink);
+        Artist.Foreground = Hint.Foreground = Gesture.Foreground = MutedInk(4.6);
+        Playing.Stroke = Paused.Stroke = MutedInk(3.1);
+        Rail.Background = Solid(Color.FromArgb(64, ink.R, ink.G, ink.B));
     }
 
     private static Color Mix(Color a, Color b, double amount) => Color.FromRgb(

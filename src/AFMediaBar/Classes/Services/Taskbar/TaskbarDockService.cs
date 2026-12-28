@@ -28,6 +28,7 @@ public class TaskbarDockService : ITaskbarDockService
     private const int ToolWindow = 0x80; // WS_EX_TOOLWINDOW
     private const uint Previous = 3; // GW_HWNDPREV
     private const int Topmost = 0x08; // WS_EX_TOPMOST
+    private const int MaxSkippedWindows = 6;
 
     [DllImport("user32.dll", EntryPoint = "SetWindowPos", ExactSpelling = true, SetLastError = true)]
     private static extern bool PositionPopup(nint window, nint after, int x, int y, int width, int height, uint flags);
@@ -42,23 +43,44 @@ public class TaskbarDockService : ITaskbarDockService
     internal static bool AlignIndependent(DockBinding binding, RECT area, bool move, out bool orderMismatch)
     {
         orderMismatch = false;
-        if (!binding.IsCurrent || !IsWindowVisible(binding.Tray) ||
-            (move && (area.Right <= area.Left || area.Bottom <= area.Top)))
-            return false;
-        var after = GetWindow(binding.Tray, Previous);
-        bool top = (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) != 0;
-        bool wasTop = (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != 0;
-        bool aligned = after == binding.Child && top == wasTop;
-        orderMismatch = !aligned;
-        if (aligned && !move)
-            return true;
-        if (after == 0 || after == binding.Child || (!top && (GetWindowLong(after, GWL_EXSTYLE) & Topmost) != 0))
-            after = top ? -1 : wasTop ? -2 : 0; // HWND_TOPMOST / HWND_NOTOPMOST / HWND_TOP
-        if (PositionPopup(binding.Child, after, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top,
-            PopupPositionFlags | (aligned ? SWP_NOZORDER : 0) | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE)))
-            return true;
+        if (move && (area.Right <= area.Left || area.Bottom <= area.Top)) return false;
+        // BUG-1380: another raise can occur inside WM_WINDOWPOSCHANGED. Read back
+        // the result and take at most one fresh anchor, without repeating a resize.
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            if (!binding.IsCurrent || !IsWindowVisible(binding.Tray)) return false;
+            var after = GetWindow(binding.Tray, Previous);
+            bool top = (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) != 0;
+            bool wasTop = (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != 0;
+            bool aligned = after == binding.Child && top == wasTop;
+            orderMismatch |= !aligned;
+            if (aligned && !move) return true;
+            if (after == 0 || after == binding.Child || (!top && (GetWindowLong(after, GWL_EXSTYLE) & Topmost) != 0))
+                after = top ? -1 : wasTop ? -2 : 0; // HWND_TOPMOST / HWND_NOTOPMOST / HWND_TOP
+            if (!PositionPopup(binding.Child, after, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top,
+                PopupPositionFlags | (aligned ? SWP_NOZORDER : 0) | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE)))
+                return TryPositionWithoutNeighbor(binding, area, move, after, Marshal.GetLastPInvokeError());
+            if (HasConfirmedOrder(binding)) return true;
+            orderMismatch = true;
+            move = false;
+        }
+        return false;
+    }
 
-        return TryPositionWithoutNeighbor(binding, area, move, after, Marshal.GetLastPInvokeError());
+    private static bool HasConfirmedOrder(DockBinding binding)
+    {
+        if (!binding.IsCurrent || !IsWindowVisible(binding.Tray) || !SameDockBand(binding)) return false;
+        nint above = GetWindow(binding.Tray, Previous);
+        if (above == binding.Child) return true;
+        // A safe fallback can leave hidden or clipped windows between the two.
+        if (!GetWindowRect(binding.Tray, out var tray)) return false;
+        for (int i = 0; i < MaxSkippedWindows && above != 0; i++)
+        {
+            if (!IsClearOfTray(above, tray)) return false;
+            above = GetWindow(above, Previous);
+            if (above == binding.Child) return true;
+        }
+        return false;
     }
 
     // BUG-685: a foreign predecessor can deny SetWindowPos or disappear between the two calls.
@@ -81,18 +103,44 @@ public class TaskbarDockService : ITaskbarDockService
         bool demote = (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != 0 &&
                       (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) == 0;
         if (!move && !demote) return false;
-        return PositionPopup(binding.Child, demote ? -2 : 0, area.Left, area.Top,
+        // HWND_NOTOPMOST puts a popup at the very front of the normal band.
+        // On a real overlap, yield below the menu until a safe anchor returns.
+        bool yieldToMenu = demote && GetWindow(binding.Tray, Previous) == after &&
+            (!GetWindowRect(binding.Tray, out var tray) || !IsClearOfTray(after, tray));
+        const int bottom = 1, notTopmost = -2;
+        nint target = yieldToMenu ? bottom : demote ? notTopmost : 0;
+        return PositionPopup(binding.Child, target, area.Left, area.Top,
             area.Right - area.Left, area.Bottom - area.Top,
             PopupPositionFlags | (demote ? 0 : SWP_NOZORDER) | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE)) &&
-            binding.IsCurrent && IsWindowVisible(binding.Tray);
+            binding.IsCurrent && IsWindowVisible(binding.Tray) && (move || (!yieldToMenu && HasConfirmedOrder(binding)));
     }
 
-    internal static bool IsClearOfTray(nint rejected, RECT tray) =>
-        tray.Right > tray.Left && tray.Bottom > tray.Top && IsWindow(rejected) &&
-        (!IsWindowVisible(rejected) || TaskbarOccupiedAreaProbe.IsWindowCloaked(rejected) ||
-         (GetWindowRect(rejected, out var overlay) &&
-          (overlay.Left >= tray.Right || overlay.Right <= tray.Left ||
-           overlay.Top >= tray.Bottom || overlay.Bottom <= tray.Top)));
+    internal static bool IsClearOfTray(nint rejected, RECT tray)
+    {
+        if (tray.Right <= tray.Left || tray.Bottom <= tray.Top || !IsWindow(rejected)) return false;
+        if (!IsWindowVisible(rejected) || TaskbarOccupiedAreaProbe.IsWindowCloaked(rejected)) return true;
+        if (!GetWindowRect(rejected, out var outer)) return false;
+        if (Outside(outer, tray)) return true;
+
+        // BUG-1378: GetWindowRect includes clipped margins and maximized resize borders.
+        // A real overlap, even away from today's capsule, still blocks promotion.
+        if (DisplayMonitorService.TryReadWindowClip(rejected, outer, out var clip, out bool hasRegion))
+            return Outside(clip, tray);
+        const int maximizedCaption = 0x01000000 | 0x00C00000; // WS_MAXIMIZE | WS_CAPTION
+        int style = GetWindowLong(rejected, GWL_STYLE);
+        return !hasRegion && (style & maximizedCaption) == maximizedCaption && !IsIconic(rejected) &&
+            DwmGetWindowAttribute(rejected, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT frame, Marshal.SizeOf<RECT>()) == 0 &&
+            IsMaximizedFrameClear(outer, frame, tray) && GetWindowLong(rejected, GWL_STYLE) == style &&
+            GetWindowRect(rejected, out var current) && current.Equals(outer);
+    }
+
+    private static bool Outside(RECT rect, RECT tray) =>
+        rect.Left >= tray.Right || rect.Right <= tray.Left || rect.Top >= tray.Bottom || rect.Bottom <= tray.Top;
+
+    internal static bool IsMaximizedFrameClear(RECT outer, RECT frame, RECT tray) =>
+        frame.Right > frame.Left && frame.Bottom > frame.Top &&
+        frame.Left >= outer.Left && frame.Top >= outer.Top &&
+        frame.Right <= outer.Right && frame.Bottom <= outer.Bottom && Outside(frame, tray);
 
     internal static bool SameDockBand(DockBinding binding) =>
         ((GetWindowLong(binding.Child, GWL_EXSTYLE) ^ GetWindowLong(binding.Tray, GWL_EXSTYLE)) & Topmost) == 0;
@@ -121,7 +169,7 @@ public class TaskbarDockService : ITaskbarDockService
 
         return AlignPastClearWindows(rejected, binding.Tray, band != 0,
             h => GetWindow(h, Previous), h => (GetWindowLong(h, GWL_EXSTYLE) & Topmost) == band,
-            h => IsClearOfTray(h, tray), Place);
+            h => IsClearOfTray(h, tray), Place) && HasConfirmedOrder(binding);
     }
 
     // Denied ShellHost/Start/Search references can be stacked. A visible overlap
@@ -130,13 +178,19 @@ public class TaskbarDockService : ITaskbarDockService
         Func<nint, nint> previous, Func<nint, bool> sameBand, Func<nint, bool> clear, Func<nint, int> place)
     {
         const int accessDenied = 5;
-        Span<nint> skipped = stackalloc nint[6];
+        Span<nint> skipped = stackalloc nint[MaxSkippedWindows];
         for (int i = 0; i < skipped.Length; i++)
         {
             if (rejected == 0 || rejected == tray || !sameBand(rejected) || !clear(rejected)) return false;
             skipped[i] = rejected;
             nint anchor = previous(rejected);
             if (anchor == tray || skipped[..(i + 1)].Contains(anchor)) return false;
+            // A second denied placement gives a flyout time to expand its clip
+            // without moving the outer HWND. Revalidate the chain before crossing it.
+            for (int j = 0; j < i; j++)
+                if (previous(skipped[j]) != skipped[j + 1] || !sameBand(skipped[j]) || !clear(skipped[j]))
+                    return false;
+            if (i > 0 && previous(rejected) != anchor) return false;
             // A normal window must stay below the topmost band.
             if (anchor == 0 || !sameBand(anchor))
                 return (anchor == 0 || !topmost) && place(topmost ? -1 : 0) == 0;

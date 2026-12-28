@@ -11,6 +11,27 @@ public sealed class SupportDiagnosticsTests
     private static readonly DateTime Now = new(2026, 12, 19, 12, 0, 0);
 
     [TestMethod]
+    public void Bug1383_LyricEventsAcceptOnlyKnownSourcesAndOutcomes()
+    {
+        var events = SupportDiagnostics.RecentEvents([
+            "2026-12-19 11:00:00.000 [INF] [LyricsLookup] auto Netease=Dns QQMusic=Timeout",
+            "2026-12-19 11:00:01.000 [INF] [LyricsLookup] manual Disabled",
+            "2026-12-19 11:00:02.000 [INF] [LyricsLookup] manual NeteaseSearch=AccessDenied LRCLIB=Empty",
+            "2026-12-19 11:00:03.000 [INF] [Lyrics] retrieving: title=Private",
+            "2026-12-19 11:00:04.000 [INF] [LyricsLookup] manual QQMusic=Timeout title=Private",
+            "2026-12-19 11:00:05.000 [INF] [LyricsLookup] manual Unknown=Timeout",
+            "2026-12-19 11:00:06.000 [INF] [LyricsLookup] manual QQMusic=123",
+            "2026-12-19 11:00:07.000 [INF] [LyricsLookup] auto Netease=Proxy https://private.invalid",
+            "2026-12-19 11:00:08.000 [INF] [LyricsLookup] auto Netease=Empty\nprivate"
+        ], Now);
+        CollectionAssert.AreEqual(new[] {
+            "12-19 11:00:00  lyrics.auto  Netease=Dns QQMusic=Timeout",
+            "12-19 11:00:01  lyrics.manual  Disabled",
+            "12-19 11:00:02  lyrics.manual  NeteaseSearch=AccessDenied LRCLIB=Empty"
+        }, events);
+    }
+
+    [TestMethod]
     public void Bug688_ExportsOnlyKnownITunesBridgeStates()
     {
         var events = SupportDiagnostics.RecentEvents([

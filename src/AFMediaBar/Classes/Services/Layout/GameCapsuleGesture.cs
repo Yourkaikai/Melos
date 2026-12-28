@@ -1,11 +1,66 @@
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
 using Pixel = System.Drawing.Point;
 
 namespace AFMediaBar.Classes.Services.Layout;
 
+// The taskbar host outlives each brief window. Keep only the displayed
+// identity so artwork, seek, reconnect and resume cannot replay the notice.
+internal sealed class GameTrackNotice
+{
+    internal const int DurationMs = 4000;
+    private nint _owner;
+    private string? _source, _title, _artist;
+    internal long HideAt { get; private set; }
+
+    internal bool Observe(nint owner, MediaSnapshot track, long now)
+    {
+        if (owner == 0 || !track.IsConnected || !track.IsPlaying || string.IsNullOrWhiteSpace(track.Title))
+            return false;
+        var source = string.IsNullOrWhiteSpace(track.SourceId) ? track.SourceName : track.SourceId;
+        if (owner != _owner || !string.Equals(_source, source, StringComparison.OrdinalIgnoreCase) ||
+            _title != track.Title || (!string.IsNullOrWhiteSpace(_artist) &&
+            !string.IsNullOrWhiteSpace(track.Artist) && _artist != track.Artist))
+        {
+            _owner = owner;
+            _source = source;
+            _title = track.Title;
+            _artist = track.Artist;
+            HideAt = now + DurationMs;
+        }
+        else if (!string.IsNullOrWhiteSpace(track.Artist)) _artist = track.Artist;
+        return now < HideAt;
+    }
+
+    internal void Reset()
+    {
+        _owner = 0;
+        _source = _title = _artist = null;
+        HideAt = 0;
+    }
+}
+
 internal static class GameCapsuleGesture
 {
+    // These presets live in the existing drag coordinate space. A drag to an
+    // arbitrary point stays there until the user explicitly selects a preset.
+    private static readonly FullscreenCapsulePosition?[] Anchors =
+        [null, new(0, 0), new(.5, 0), new(1, 0), new(0, 1), new(1, 1)];
+
+    internal static int PositionChoice(FullscreenCapsulePosition? position)
+    {
+        int index = Array.IndexOf(Anchors, position);
+        return index < 0 ? Anchors.Length : index;
+    }
+
+    internal static bool TrySelectPosition(int index, out FullscreenCapsulePosition? position)
+    {
+        bool valid = (uint)index < Anchors.Length;
+        position = valid ? Anchors[index] : null;
+        return valid;
+    }
+
     internal static bool ShouldDock(int clickCount, int resizeEdge, bool onPlaybackButton) =>
         clickCount == 2 && resizeEdge == 0 && !onPlaybackButton;
 

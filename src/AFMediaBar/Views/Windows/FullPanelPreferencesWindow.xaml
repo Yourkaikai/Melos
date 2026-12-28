@@ -1368,6 +1368,21 @@
                                           Checked="CapsuleNextLine_Toggled"
                                           Unchecked="CapsuleNextLine_Toggled" />
                             </Grid>
+                            <DockPanel Margin="2,0,2,2">
+                                <components:GradFlowColorPicker x:Name="LyricColorPicker" DockPanel.Dock="Right"
+                                    VerticalAlignment="Center" Margin="12,0,0,0" Padding="8,4" UseSettingsPalette="True"
+                                    ToolTip="{DynamicResource Loc.Panel.Preferences.LyricColor.Choose}"
+                                    AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.LyricColor.Choose}"
+                                    ColorChanged="LyricColorPicker_ColorChanged" />
+                                <CheckBox x:Name="AutoLyricColor" DockPanel.Dock="Right" Style="{StaticResource PanelToggle}"
+                                    Content="{DynamicResource Loc.Panel.Preferences.LyricColor.Auto}"
+                                    AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.LyricColor.Reset}"
+                                    ToolTip="{DynamicResource Loc.Panel.Preferences.LyricColor.Reset}"
+                                    Click="AutoLyricColor_Click" />
+                                <TextBlock Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.LyricColor.Title}" />
+                            </DockPanel>
+                            <TextBlock Style="{StaticResource Note}" Margin="2,0,2,12"
+                                       Text="{DynamicResource Loc.Panel.Preferences.LyricColor.Hint}" />
                             <Border Background="{DynamicResource AfSettingsWellBrush}"
                                     CornerRadius="11" Padding="10,7" SnapsToDevicePixels="False">
                                 <components:PanelLyricTimingControl x:Name="LyricTimingControl" />

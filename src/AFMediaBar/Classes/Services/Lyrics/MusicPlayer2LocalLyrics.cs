@@ -34,13 +34,8 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
             {
                 if (MediaSourceKindPolicy.TryResolveCanonicalFamily(request.SourceAppId) == "musicbee")
                 {
-                    if (MusicBeePath() is not { } recording || !MusicBeeCurrentFile.IsLocalRecording(recording)) return null;
-                    limited.ThrowIfCancellationRequested();
-                    using var audio = OpenTags(recording);
-                    if (audio is null || string.IsNullOrWhiteSpace(audio.Tag.Title) ||
-                        (!string.IsNullOrWhiteSpace(request.Artist) && string.IsNullOrWhiteSpace(audio.Tag.FirstPerformer)) ||
-                        !Matches(audio.Tag, recording, request)) return null;
-                    var lyrics = ReadLyrics(audio, recording, request, embeddedOnly: true);
+                    if (MusicBeePath() is not { } recording) return null;
+                    var lyrics = ReadEmbeddedRecording(recording, request, limited);
                     limited.ThrowIfCancellationRequested();
                     return lyrics is not null && recording == MusicBeePath() ? lyrics : null;
                 }
@@ -145,6 +140,19 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
             track.LyricsAlbum ?? "", track.Duration, null, SourceAppId: track.SourceId));
     }
 
+    internal static LyricsResult? ReadEmbeddedRecording(string path, LyricsRequest request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!MusicBeeCurrentFile.IsLocalRecording(path)) return null;
+        using var audio = OpenTags(path);
+        if (audio is null || string.IsNullOrWhiteSpace(audio.Tag.Title) ||
+            (!string.IsNullOrWhiteSpace(request.Artist) && TrackMetadataNormalizer.IsPlaceholderArtist(audio.Tag.FirstPerformer ?? "")) ||
+            !Matches(audio.Tag, path, request)) return null;
+        token.ThrowIfCancellationRequested();
+        var lyrics = ReadLyrics(audio, path, request, embeddedOnly: true);
+        return lyrics is { TimingKey: null } ? lyrics with { TimingKey = FileTimingKey("LocalEmbedded", path) } : lyrics;
+    }
+
     private static bool Matches(TagLib.Tag? tag, string path, LyricsRequest request)
     {
         var title = string.IsNullOrWhiteSpace(tag?.Title) ? Path.GetFileNameWithoutExtension(path) : tag.Title;
@@ -169,11 +177,8 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
     {
         // Use the verified recording, never a transient title or duration. A user can
         // save an adjustment without putting their library path in the settings file.
-        LyricsResult Synchronized(string source, LyricDocument document)
-        {
-            var identity = SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant()));
-            return new(source, document) { TimingKey = $"{source}:file:{Convert.ToHexString(identity)}" };
-        }
+        LyricsResult Synchronized(string source, LyricDocument document) =>
+            new(source, document) { TimingKey = FileTimingKey(source, path) };
 
         var id3 = file?.GetTag(TagLib.TagTypes.Id3v2) as TagLib.Id3v2.Tag;
         if (file is not null && id3 is not null)
@@ -215,6 +220,25 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
             Parse(lrc, request, ref plain) is { } sidecar)
             return Synchronized("LocalSidecar", sidecar);
 
+        return PlainText(plain, request);
+    }
+
+    // mpv publishes text tags, not a filesystem path. Retain the player's line breaks and prefer
+    // synchronized tags even when an untimed translation is returned first.
+    internal static LyricsResult? ReadPlayerTags(IEnumerable<string> values, LyricsRequest request)
+    {
+        string? plain = null;
+        foreach (string text in values)
+        {
+            if (Parse(text, request, ref plain) is not { } doc) continue;
+            var key = SongLyricsChoice.Key(request);
+            return new("LocalEmbedded", doc) { TimingKey = key is null ? null : "LocalEmbedded:track:" + key };
+        }
+        return PlainText(plain, request);
+    }
+
+    private static LyricsResult? PlainText(string? plain, LyricsRequest request)
+    {
         // Plain local words take precedence over a different online recording. Spread the text for
         // reading, explicitly marking it as unsynced so it is not used as vocal or seek evidence.
         if (plain is null) return null;
@@ -271,8 +295,8 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
             yield return asf.GetDescriptorStrings("LYRICS").FirstOrDefault();
     }
 
-    private static bool IsLyricsField(string? field) => field?.Trim().ToUpperInvariant() is
-        "LYRICS" or "SYNCEDLYRICS" or "UNSYNCEDLYRICS" or "SYNCED LYRICS" or "UNSYNCED LYRICS" or
+    internal static bool IsLyricsField(string? field) => field?.Trim().ToUpperInvariant() is
+        "LYRICS" or "LRC" or "SYNCEDLYRICS" or "UNSYNCEDLYRICS" or "SYNCED LYRICS" or "UNSYNCED LYRICS" or
         "LYRICS-ENG" or "LYRICS-CHI" or "LYRICS-ZHO" or "LYRICS-UND";
 
     private static string? DecodeLyrics(string? text, TagLib.StringType encoding)
@@ -425,12 +449,17 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
         return merged is null ? doc : doc with { Lines = merged };
     }
 
+    private static string FileTimingKey(string source, string path)
+    {
+        var id = SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant()));
+        return $"{source}:file:{Convert.ToHexString(id)}";
+    }
+
     internal static LyricsResult? ReadFolderEntry(string path, string raw, LyricsRequest request)
     {
         string? unused = null;
         if (Parse(raw, request, ref unused) is not { } doc) return null;
-        var id = SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant()));
-        return new("LocalSidecar", doc) { TimingKey = "LocalSidecar:file:" + Convert.ToHexString(id) };
+        return new("LocalSidecar", doc) { TimingKey = FileTimingKey("LocalSidecar", path) };
     }
 
     internal static string? ReadSidecar(string path)

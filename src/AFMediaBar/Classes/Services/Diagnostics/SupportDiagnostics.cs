@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Services.Audio;
+using AFMediaBar.Classes.Services.Lyrics;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
@@ -12,7 +13,7 @@ namespace AFMediaBar.Classes.Services;
 internal static class SupportDiagnostics
 {
     private static readonly Regex Entry = new(
-        @"^(?<time>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]{3} \[(?:INF|WRN|ERR)\] \[(?<tag>App|Watchdog|PanelOpen|QQSeek|Transport|Artwork|Perf|Prune|iTunes|Audio)\] (?<body>.+)$",
+        @"^(?<time>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]{3} \[(?:INF|WRN|ERR)\] \[(?<tag>App|Watchdog|PanelOpen|QQSeek|Transport|Artwork|Perf|Prune|iTunes|Audio|LyricsLookup)\] (?<body>.+)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Detail = new(
         @"\b(?:(?:elapsed|queueMs|dispatchMs|layoutMs|ageMs|waitMs|showMs|maxFps)=[0-9]{1,8}(?:ms|Hz)?|(?:cached|down|up|paused|visible|minimized|completed|battery|saver|rdp|retried)=(?:True|False)|(?:tier|prune)=(?:None|Idle|DisplayOff|Suspended|Minimal|Efficiency|Balanced|High)|lastPanel=(?:ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|ProbePreparedIndependent|ProbePreparedChild|PreparedHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned)|route=(?:smtc|netease-smtc|spotify-ambiguous|spotify-connect|spotify-smtc|selected-smtc|apple-smtc|qq-client|provider)|stage [0-9]|[0-9]{1,8} ms)\b",
@@ -97,6 +98,17 @@ internal static class SupportDiagnostics
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) || time > now || now - time > TimeSpan.FromDays(1)) continue;
             var tag = match.Groups["tag"].Value;
             var body = match.Groups["body"].Value;
+            if (tag == "LyricsLookup")
+            {
+                int split = body.IndexOf(' ');
+                if (split > 0 && body[..split] is "auto" or "manual" &&
+                    LyricsLookupDiagnostics.IsSafeReport(body[(split + 1)..]))
+                {
+                    var lookup = "lyrics." + body[..split];
+                    records.Add((lookup, $"{time:MM-dd HH:mm:ss}  {lookup}  {body[(split + 1)..]}"));
+                }
+                continue;
+            }
             string? kind = tag switch
             {
                 "App" when body.Contains("session start: Melos ", StringComparison.Ordinal) => "session.start",

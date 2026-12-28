@@ -23,7 +23,7 @@ public sealed class QuickPanelTests
     {
         var sheet = XElement.Load(Path.Combine(Windows, "FullPanelPreferencesWindow.xaml"));
         XElement Named(string name) => sheet.Descendants().Single(x => (string?)x.Attribute(Xaml + "Name") == name);
-        foreach (string key in new[] { "LyricTimingControl", "LyricDrumCheckBox", "CapsuleNextLineCheckBox" })
+        foreach (string key in new[] { "LyricTimingControl", "LyricDrumCheckBox", "CapsuleNextLineCheckBox", "LyricColorPicker", "AutoLyricColor" })
             Assert.IsTrue(Named(key).Ancestors().Contains(Named("LyricsPage")), key);
         foreach (string key in new[] { "SectionPicker", "MotionSlider", "InterludeChoices", "MelodyChoices", "DotsInLyricLineCheckBox" })
             Assert.IsTrue(Named(key).Ancestors().Contains(Named("ControlsPage")), key);
@@ -98,6 +98,22 @@ public sealed class QuickPanelTests
         var handler = source[start..source.IndexOf("private void OpenFullPanelMenuItem_Click", start, StringComparison.Ordinal)];
         StringAssert.Contains(handler, "ExternalLinkLauncher.TryOpen(\"https://www.shazam.com/zh\")");
         Assert.IsFalse(handler.Contains("Capture", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
+    public void GameModeIsOneCheckableActionInBothContextMenus()
+    {
+        foreach (var (window, item) in new[] { ("TaskbarWindow", "GameModeMenuItem"), ("MainWindow", "TrayGameModeMenuItem") })
+        {
+            var markup = XElement.Load(Path.Combine(Windows, window + ".xaml"));
+            var entry = markup.Descendants().Single(e => (string?)e.Attribute(Xaml + "Name") == item);
+            Assert.AreEqual("ContextMenu", entry.Parent!.Name.LocalName);
+            Assert.AreEqual("True", (string?)entry.Attribute("IsCheckable"));
+            Assert.AreEqual(item + "_Click", (string?)entry.Attribute("Click"));
+            Assert.AreEqual("{DynamicResource Loc.DisplayModes.GameCapsule.Mode.Title}", (string?)entry.Attribute("Header"));
+            var source = File.ReadAllText(Path.Combine(Windows, window + ".xaml.cs"));
+            StringAssert.Contains(source, $"SettingsManager.SetGameMode({item}.IsChecked)");
+        }
     }
 
     [TestMethod]

@@ -601,21 +601,75 @@
                                     IsEnabled="{Binding ViewModel.IsTaskbarHostingActive}"
                                     IsChecked="{Binding ViewModel.FloatingCapsuleEnabled, Mode=TwoWay}" />
                             </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.GameCapsule.Mode.Title}"
+                                Description="{DynamicResource Loc.DisplayModes.GameCapsule.Mode.Description}"
+                                Icon="{ui:SymbolIcon Games24}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Mode.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
+                                    IsChecked="{Binding ViewModel.GameModeEnabled, Mode=TwoWay}" />
+                            </components:SettingsRow>
                             <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.GameCapsule.Title}"
+                                Visibility="{Binding ViewModel.ShowNormalFullscreenSwitch, Converter={StaticResource BooleanToVisibilityConverter}}"
                                 Description="{DynamicResource Loc.DisplayModes.GameCapsule.Description}"
                                 Icon="{ui:SymbolIcon FullScreenMaximize24}">
                                 <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Title}"
                                     Style="{StaticResource AfSettingsToggleStyle}"
                                     IsChecked="{Binding ViewModel.FullscreenCapsuleEnabled, Mode=TwoWay}" />
                             </components:SettingsRow>
-                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.GameCapsule.Click.Title}"
-                                Description="{DynamicResource Loc.DisplayModes.GameCapsule.Click.Description}"
-                                Icon="{ui:SymbolIcon CursorClick24}">
-                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Click.Title}"
-                                    Style="{StaticResource AfSettingsToggleStyle}"
-                                    IsEnabled="{Binding ViewModel.FullscreenCapsuleEnabled}"
-                                    IsChecked="{Binding ViewModel.FullscreenCapsuleClickable, Mode=TwoWay}" />
-                            </components:SettingsRow>
+                            <StackPanel x:Name="GameCapsuleOptions"
+                                Visibility="{Binding ViewModel.ShowFullscreenOptions, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <components:SettingsRow IsNested="True" Title="{DynamicResource Loc.DisplayModes.GameCapsule.Style.Title}"
+                                    Visibility="{Binding ViewModel.GameModeEnabled, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    Description="{Binding ViewModel.GameStyleHint}">
+                                    <ComboBox MinWidth="164" AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Style.Title}"
+                                        SelectedIndex="{Binding ViewModel.GameStyleIndex, Mode=TwoWay}">
+                                        <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.GameCapsule.Style.Lyrics}" />
+                                        <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.GameCapsule.Style.Notice}" />
+                                        <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.GameCapsule.Style.Full}" />
+                                    </ComboBox>
+                                </components:SettingsRow>
+                                <components:SettingsRow IsNested="True" Title="{DynamicResource Loc.DisplayModes.GameCapsule.Position.Title}"
+                                    Description="{DynamicResource Loc.DisplayModes.GameCapsule.Position.Description}">
+                                    <ComboBox MinWidth="164" AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Position.Title}"
+                                        SelectedIndex="{Binding ViewModel.FullscreenCapsulePositionIndex, Mode=TwoWay}">
+                                        <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.GameCapsule.Position.Bottom}" />
+                                        <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.GameCapsule.Position.TopLeft}" />
+                                        <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.GameCapsule.Position.Top}" />
+                                        <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.GameCapsule.Position.TopRight}" />
+                                        <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.GameCapsule.Position.BottomLeft}" />
+                                        <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.GameCapsule.Position.BottomRight}" />
+                                        <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.GameCapsule.Position.Custom}" IsEnabled="False" />
+                                    </ComboBox>
+                                </components:SettingsRow>
+                                <components:SettingsRow IsNested="True" Title="{DynamicResource Loc.DisplayModes.GameCapsule.Compact.Title}"
+                                    Visibility="{Binding ViewModel.ShowNormalFullscreenSwitch, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    Description="{DynamicResource Loc.DisplayModes.GameCapsule.Compact.Description}">
+                                    <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Compact.Title}"
+                                        Style="{StaticResource AfSettingsToggleStyle}"
+                                        IsChecked="{Binding ViewModel.FullscreenCapsuleCompact, Mode=TwoWay}" />
+                                </components:SettingsRow>
+                                <components:SettingsRow IsNested="True" Title="{DynamicResource Loc.DisplayModes.GameCapsule.Click.Title}"
+                                    Visibility="{Binding ViewModel.ShowPersistentControls, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    Description="{Binding ViewModel.FullscreenClickHint}">
+                                    <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Click.Title}"
+                                        Style="{StaticResource AfSettingsToggleStyle}"
+                                        IsChecked="{Binding ViewModel.FullscreenCapsuleClickable, Mode=TwoWay}" />
+                                </components:SettingsRow>
+                                <components:SettingsRow IsNested="True" Title="{DynamicResource Loc.DisplayModes.GameCapsule.Paused.Title}"
+                                    Visibility="{Binding ViewModel.ShowPersistentControls, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    Description="{DynamicResource Loc.DisplayModes.GameCapsule.Paused.Description}">
+                                    <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Paused.Title}"
+                                        Style="{StaticResource AfSettingsToggleStyle}"
+                                        IsChecked="{Binding ViewModel.FullscreenCapsuleKeepPaused, Mode=TwoWay}" />
+                                </components:SettingsRow>
+                                <components:SettingsRow IsNested="True" Title="{DynamicResource Loc.DisplayModes.GameCapsule.Motion.Title}"
+                                    Visibility="{Binding ViewModel.ShowPersistentControls, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    Description="{DynamicResource Loc.DisplayModes.GameCapsule.Motion.Description}">
+                                    <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.GameCapsule.Motion.Title}"
+                                        Style="{StaticResource AfSettingsToggleStyle}"
+                                        IsChecked="{Binding ViewModel.FullscreenCapsuleMotion, Mode=TwoWay}" />
+                                </components:SettingsRow>
+                            </StackPanel>
                             <components:SettingsRow x:Name="WidthModeRow" Title="{DynamicResource Loc.Common.Group.MediaBarWidth}">
                                 <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}" HorizontalAlignment="Stretch">
                                     <UniformGrid Columns="2" MinWidth="164">

@@ -419,6 +419,27 @@ public static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetCursorPos(out POINT lpPoint);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CURSORINFO
+    {
+        internal int cbSize, flags;
+        internal nint cursor;
+        internal POINT screen;
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetCursorInfo(ref CURSORINFO info);
+
+    // A hidden or touch-suppressed pointer can be parked over the HUD for an entire match.
+    internal static bool TryGetVisibleCursor(out POINT point)
+    {
+        var info = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        bool visible = GetCursorInfo(ref info) && (info.flags & 3) == 1;
+        point = info.screen;
+        return visible;
+    }
+
     /// <summary>获取当前线程持有鼠标捕获的窗口句柄。 / Gets the handle of the window holding mouse capture on the current thread.</summary>
     [LibraryImport("user32.dll")]
     public static partial IntPtr GetCapture();

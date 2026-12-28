@@ -459,6 +459,13 @@
                         <TextBlock x:Name="FolderError" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive"
                             Style="{StaticResource AfSettingsRowDescriptionStyle}"
                             Text="{DynamicResource Loc.Lyrics.Folder.Error}" TextWrapping="Wrap" />
+                        <components:SettingsRow x:Name="EmbeddedFolderRow" IsNested="True" Visibility="Collapsed"
+                            Title="{DynamicResource Loc.Lyrics.Folder.Embedded.Title}"
+                            Description="{DynamicResource Loc.Lyrics.Folder.Embedded.Description}">
+                            <ui:ToggleSwitch x:Name="PreferEmbeddedLyricsSwitch" Style="{StaticResource AfSettingsToggleStyle}"
+                                AutomationProperties.Name="{DynamicResource Loc.Lyrics.Folder.Embedded.Title}"
+                                Click="OnToggleEmbeddedLyrics" />
+                        </components:SettingsRow>
                         <!--
                             当前单曲临时取词工具：明确与长期设置区分，仅临时补救当前这一首歌，切歌后自动恢复默认匹配；
                             可直接粘贴整段带中文推广文案的分享口令（支持汽水、酷我与酷狗直链/短链）。

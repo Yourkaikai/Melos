@@ -45,6 +45,10 @@
                          Visibility="Collapsed" />
             <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TrayFocusLyricsItem" Header="{DynamicResource Loc.Panel.Utility.FocusLyrics}"
                          Icon="{ui:SymbolIcon Desktop24}" Click="TrayFocusLyricsItem_Click" />
+            <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TrayGameModeMenuItem"
+                         Header="{DynamicResource Loc.DisplayModes.GameCapsule.Mode.Title}" Icon="{ui:SymbolIcon Games24}"
+                         ToolTip="{DynamicResource Loc.DisplayModes.GameCapsule.Mode.Description}"
+                         IsCheckable="True" Click="TrayGameModeMenuItem_Click" />
             <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TrayDesktopCardMenuItem" Header="{DynamicResource Loc.Common.DesktopMusicCard}"
                          Icon="{ui:SymbolIcon Window24}" IsCheckable="True" Click="TrayDesktopCardMenuItem_Click" />
             <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TrayRestoreDesktopCardInput" Header="{DynamicResource Loc.Tray.RestoreDesktopCardInput}"

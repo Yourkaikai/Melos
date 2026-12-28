@@ -13,6 +13,35 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class FullPanelPresentationSettingsTests
 {
     [TestMethod]
+    public void CardLyricColorIsOptionalNormalizedAndResetWithPanelColorsOnly()
+    {
+        Assert.IsNull(JsonSerializer.Deserialize<FullPanelPresentationSettings>("{}").Normalize().CardLyricColor);
+        Assert.IsNull(new FullPanelPresentationSettings { CardLyricColor = "bad" }.Normalize().CardLyricColor);
+        var custom = new FullPanelPresentationSettings { CardLyricColor = "80ffaa22" }.Normalize();
+        var saved = JsonSerializer.Deserialize<FullPanelPresentationSettings>(JsonSerializer.Serialize(custom));
+        Assert.AreEqual("#FFAA22", saved.CardLyricColor);
+        var original = SettingsManager.Current;
+        var defaults = SettingsManager.UserDefaults;
+        try
+        {
+            SettingsManager.SetUserDefaults(null);
+            SettingsManager.Current = new AppSettings { FullPanelPresentation = saved };
+            var plan = new SurfaceResetPlan(SettingsResetScope.FullPanel);
+            Assert.AreEqual("Settings.Reset.PanelColor", plan.Groups.Single().LabelKey);
+            Assert.IsNull(plan.GetConfirmedSettings()!.FullPanelPresentation.CardLyricColor);
+            SettingsManager.ResetLyrics();
+            Assert.AreEqual("#FFAA22", SettingsManager.Current.FullPanelPresentation.CardLyricColor);
+            SettingsManager.ResetFullPanel();
+            Assert.IsNull(SettingsManager.Current.FullPanelPresentation.CardLyricColor);
+        }
+        finally
+        {
+            SettingsManager.SetUserDefaults(defaults);
+            SettingsManager.Current = original;
+        }
+    }
+
+    [TestMethod]
     public void TranslationShortcutFollowsWholeDocumentEvenWhenCurrentLineHasNoSecondRow()
     {
         static bool Available(string? translation, string? romanization = null) =>

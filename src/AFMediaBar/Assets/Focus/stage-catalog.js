@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  // 28-stage catalog (21 GradFlow stages and 7 curated stages).
+  // 29 stages split into 22 dynamic and 7 curated backgrounds.
   // - Kept 21 cohesive official GradFlow 0.4.0 presets from Mercury AI Assistant
   //   (Pruned `electric` for glaring washed-out white bottom half & `mercury` for harsh full-bleed white diagonal band;
   //    upgraded `borealis` to sculpted vertical-curtain Aurora & refined `twilight` bottom glow + `newsprint` clearing.)
@@ -36,6 +36,7 @@
     rays: '光束',
     topo: '等高线',
     glass: '玻璃',
+    billow: '烟雾',
     fold: '折面',
     halftone: '网点',
     prism: '棱镜',
@@ -64,7 +65,8 @@
     andromeda: { color1: { r: 50, g: 70, b: 230 },   color2: { r: 6, g: 6, b: 24 },     color3: { r: 255, g: 140, b: 70 },  speed: 0.5,  scale: 1.0, type: 'nebula',   noise: 0.10 },
     cathedral: { color1: { r: 255, g: 150, b: 60 },  color2: { r: 8, g: 12, b: 40 },    color3: { r: 255, g: 236, b: 200 }, speed: 0.6,  scale: 1.0, type: 'rays',     noise: 0.12 },
     atlas:     { color1: { r: 24, g: 70, b: 190 },   color2: { r: 8, g: 20, b: 64 },    color3: { r: 255, g: 170, b: 90 },  speed: 0.5,  scale: 1.0, type: 'topo',     noise: 0.06 },
-    reeded:    { color1: { r: 30, g: 80, b: 235 },   color2: { r: 6, g: 14, b: 56 },    color3: { r: 255, g: 120, b: 50 },  speed: 0.6,  scale: 1.0, type: 'glass',    noise: 0.10 },
+    reeded:    { color1: { r: 31, g: 75, b: 255 },    color2: { r: 5, g: 8, b: 23 },     color3: { r: 237, g: 242, b: 255 }, speed: 1.0,  scale: 1.0, type: 'glass',    noise: 0 },
+    icecloud:  { color1: { r: 31, g: 75, b: 255 },    color2: { r: 5, g: 8, b: 23 },     color3: { r: 237, g: 242, b: 255 }, speed: 1.0,  scale: 1.0, type: 'billow',   noise: 0 },
     maelstrom: { color1: { r: 30, g: 60, b: 200 },   color2: { r: 6, g: 8, b: 30 },     color3: { r: 150, g: 215, b: 255 }, speed: 0.5,  scale: 1.0, type: 'fold',     noise: 0.12 },
     newsprint: { color1: { r: 16, g: 24, b: 64 },    color2: { r: 243, g: 236, b: 222 }, color3: { r: 240, g: 80, b: 30 },  speed: 0.6,  scale: 1.0, type: 'halftone', noise: 0.00 },
     spectrum:  { color1: { r: 255, g: 90, b: 30 },   color2: { r: 40, g: 90, b: 255 },  color3: { r: 120, g: 210, b: 255 }, speed: 0.5,  scale: 1.0, type: 'prism',    noise: 0.10 },
@@ -110,12 +112,13 @@
       refractAlpha: extra.refractAlpha ?? 0.18,
       ink: extra.ink,
       type: extra.type || ['sans', 640, 0.082, 0.098, 0.492],
+      poster: extra.poster,
       note: extra.note || '',
     };
   }
 
   const STAGES = [
-    // ── AI 助手动态背景 · 21 款精选官方 GradFlow ──────────────────────────────
+    // Animated backgrounds. Timeline order is shared with the gallery atlas.
     gfStage('cyber', '赛博蓝绸', {
       inkStyle: 'silk', inkVariant: 'silk', softFocus: 10, pocketStrength: 0.15, refractAlpha: 0.22,
       accent: '#6edcff',
@@ -222,11 +225,11 @@
       note: '笔画内蚀刻铜金等高微纹，随海拔浮雕凝实',
     }),
     gfStage('reeded', '长虹玻璃', {
-      inkStyle: 'prism', inkVariant: 'fluted', softFocus: 0, pocketStrength: 0.18, refractAlpha: 0.22,
-      accent: '#ff8a4c',
-      ink: { stops: ['#f2efec', '#dbd8d5', '#bdb9b8'], dust: ['#b3b8c9', '#cacdd9', '#dfe0e6', '#eeeef2', '#f8f8fa', '#e8aa8e'], shadow: 'rgba(6,12,42,.80)', rim: '#ffe2ce', etch: 'rgba(8,14,44,.66)' },
+      inkStyle: 'prism', inkVariant: 'fluted', softFocus: 0, pocketStrength: 0, refractAlpha: 0,
+      poster: 'reeded.webp?v=20261228-mode', accent: '#8db0ff',
+      ink: { stops: ['#ffffff', '#edf2ff', '#d7e4ff'], dust: ['#94b8ff', '#c6dbff', '#e4edff', '#f4f7ff', '#fff', '#b6cfff'], shadow: 'rgba(3,6,18,.86)', rim: '#fff' },
       type: ['sans', 650, 0.082, 0.098, 0.492],
-      note: '竖向玻璃棱纹穿过笔画，静时微映柱光',
+      note: '透亮玻璃映着白字',
     }),
     gfStage('maelstrom', '漩涡折光', {
       inkStyle: 'prism', inkVariant: 'fold', softFocus: 2.5, pocketStrength: 0.14, refractAlpha: 0.22,
@@ -291,7 +294,7 @@
       en: 'gold',
       group: 'curated',
       engine: 'gold',
-      poster: 'gold.webp?v=20261227-focus',
+      poster: 'gold.webp?v=20261228-mode',
       texture: TEXTURE_NAMES.stardust,
       shaderType: 'stardust',
       swatch: ['#120e0d', '#62473f', '#ffdb85'],
@@ -381,7 +384,7 @@
       group: 'curated',
       engine: 'sea',
       texture: '浅海实拍',
-      poster: 'sea/water.webp?v=20261227-focus',
+      poster: 'sea/water.webp?v=20261228-mode',
       semanticMode: 'poetic',
       swatch: ['#b8e4ee', '#67b7cf', '#3888aa'],
       accent: '#4f9bb8',
@@ -394,6 +397,14 @@
       type: ['serif', 680, 0.088, 0.098, 0.490],
       note: '柔光掠过清蓝浅海，水纹舒缓流过海底',
     },
+    // Keep the previous atlas indices stable. This scene has its own poster.
+    gfStage('icecloud', '冰蓝云烟', {
+      inkStyle: 'mist', inkVariant: 'billow', softFocus: 0, pocketStrength: 0,
+      poster: 'icecloud.webp?v=20261228-mode', accent: '#8db0ff',
+      ink: { stops: ['#ffffff', '#eef4ff', '#d9e5ff'], dust: ['#aac4ff', '#ccdcff', '#e4edff', '#f5f8ff', '#ffffff', '#8db0ff'], shadow: 'rgba(5,8,23,.82)', rim: '#f2f7ff' },
+      type: ['serif', 620, 0.098, 0.099, 0.492],
+      note: '云烟凝成字，再轻轻散开',
+    }),
   ];
 
   const STAGE_MAP = Object.fromEntries(STAGES.map(s => [s.id, s]));

@@ -98,6 +98,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _lyricsInfoLineFilterEnabled = true;
     private LyricsMatchStrictness _lyricsMatchStrictness = LyricsMatchStrictness.Balanced;
     private string? _lyricsFolder;
+    private bool _preferEmbeddedLyrics;
     private LyricsSourceSettings _lyricsSource = LyricsSourceSettings.Default;
     private ImmutableList<SongLyricsChoice> _songLyricsChoices = [];
     private ImmutableDictionary<string, int> _lyricTimingOffsets = ImmutableDictionary<string, int>.Empty;
@@ -253,10 +254,27 @@ public sealed class AppSettings : INotifyPropertyChanged
     /// <summary>搜索型歌词来源的匹配严格度。/ Match strictness for search-based lyric sources.</summary>
     public LyricsMatchStrictness LyricsMatchStrictness { get => _lyricsMatchStrictness; set => Set(ref _lyricsMatchStrictness, value); }
 
-    /// <summary>启用的歌词来源与它们的优先级顺序。/ The enabled lyric sources and their priority order.</summary>
     internal void RefreshLyricsFolder() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LyricsFolder)));
-    public string? LyricsFolder { get => _lyricsFolder; set => Set(ref _lyricsFolder, string.IsNullOrWhiteSpace(value) ? null : value.Trim()); }
+    public string? LyricsFolder
+    {
+        get => _lyricsFolder;
+        set
+        {
+            string? next = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            // Permission to inspect matching audio tags applies to the selected directory only.
+            if (_lyricsFolder != next) _preferEmbeddedLyrics = false;
+            Set(ref _lyricsFolder, next);
+        }
+    }
 
+    /// <summary>在选定目录中优先匹配音频的内嵌歌词。 / Prefer embedded lyrics in the selected folder.</summary>
+    public bool PreferEmbeddedLyrics
+    {
+        get => _preferEmbeddedLyrics;
+        set => Set(ref _preferEmbeddedLyrics, value && _lyricsFolder is not null);
+    }
+
+    /// <summary>启用的歌词来源与它们的优先级顺序。/ The enabled lyric sources and their priority order.</summary>
     public LyricsSourceSettings LyricsSource { get => _lyricsSource; set => Set(ref _lyricsSource, value.Normalize()); }
 
     /// <summary>按最近选择排序的单曲歌词。 / Per-recording selections, most recent first.</summary>
@@ -505,6 +523,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         LyricsInfoLineFilterEnabled = LyricsInfoLineFilterEnabled,
         LyricsMatchStrictness = LyricsMatchStrictness,
         LyricsFolder = LyricsFolder,
+        PreferEmbeddedLyrics = PreferEmbeddedLyrics,
         LyricsSource = LyricsSource,
         _songLyricsChoices = _songLyricsChoices,
         _lyricTimingOffsets = _lyricTimingOffsets,
@@ -681,6 +700,13 @@ public static class SettingsManager
     public static void SetLyricsArtistSeparators(ArtistSeparatorSettings settings) => Current.LyricsArtistSeparators = settings;
     public static void SetAppearanceSettings(AppearanceSettings appearance) => Current.Appearance = appearance;
     public static void SetTaskbarExperienceSettings(TaskbarExperienceSettings settings) => Current.TaskbarExperience = settings;
+
+    internal static void SetGameMode(bool enabled)
+    {
+        var current = Current.TaskbarExperience;
+        if (current.GameModeEnabled != enabled)
+            SetTaskbarExperienceSettings(current with { GameModeEnabled = enabled });
+    }
     public static void SetFullPanelPresentationSettings(FullPanelPresentationSettings settings) => Current.FullPanelPresentation = settings;
     /// <summary>更新独立桌面音乐卡片设置。 / Updates the standalone desktop music card settings.</summary>
     public static void SetDesktopCardSettings(DesktopCardSettings settings) => Current.DesktopCard = settings;
@@ -810,6 +836,7 @@ public static class SettingsManager
             case nameof(AppSettings.LyricsMatchStrictness):
             case nameof(AppSettings.SongLyricsChoices):
             case nameof(AppSettings.LyricsFolder):
+            case nameof(AppSettings.PreferEmbeddedLyrics):
             case nameof(AppSettings.LyricsSource): LyricsSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.LyricsTextAlignment): LyricsSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.TaskbarExperience): TaskbarExperienceSettingsChanged?.Invoke(null, EventArgs.Empty); break;

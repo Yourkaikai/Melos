@@ -61,6 +61,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private ImageSource? _paletteArtwork;
     private PanelColorFieldPolicy.CardAlbum _paletteAlbum;
     private bool _hasPalette;
+    private bool _hasCurrentLyric;
+    private string? _appliedLyricColor;
     private PanelColorFieldPolicy.ColorFieldPalette _activeColorField =
         PanelColorFieldPolicy.BuildFromColor(Color.FromRgb(0x28, 0x36, 0x52), null, isLightCover: false, isChromatic: true);
 
@@ -1427,7 +1429,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             _appliedFocusPalette != focusPalette ||
             (isSolidTheme && (_appliedSolidFollowArtwork != presentation.SolidFollowArtwork || _appliedSolidSurfaceColor != resolvedSolidColor));
         if (!appearanceChanged)
+        {
+            if (_appliedLyricColor != presentation.CardLyricColor) UpdateCustomLyricInk();
             return;
+        }
 
         _paletteArtwork = _snapshot.Artwork;
         _paletteAlbum = album;
@@ -1569,6 +1574,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             WideCurrentLyricText.Effect = CurrentLyricText.Effect = BarPrimaryText.Effect = contour;
         }
         ApplyCurrentLyricInk(field, useAlbumInk);
+        UpdateCustomLyricInk();
         TintResourceSolid("HiFiDockHoverBrush", field.DockHover);
         TintResourceSolid("HiFiDockDividerBrush", field.DockBorder);
         TintResourceSolid("HiFiContextLyricBrush", field.LyricContext);
@@ -1769,6 +1775,28 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         Resources["CardWideSubOpacity"] = Math.Max(0.82, minimumOpacity);
         Resources["CardPortraitSubOpacity"] = Math.Max(0.78, minimumOpacity);
         Resources["CardSeekLyricOpacity"] = Math.Clamp(minimumOpacity * 0.82, field.IsLightSurface ? 0.65 : useAlbumInk ? 0.62 : 0.52, 0.82);
+    }
+
+    private void UpdateCustomLyricInk()
+    {
+        var chosen = SettingsManager.Current.FullPanelPresentation.CardLyricColor;
+        if (chosen is null && _appliedLyricColor is null) return;
+        _appliedLyricColor = chosen;
+        // Title, artist and interlude fallbacks keep their original dynamic brushes.
+        if (_hasCurrentLyric && CardLyricColor.Resolve(chosen, _activeColorField, SystemParameters.HighContrast) is { } ink)
+        {
+            CurrentLyricText.Foreground = WideCurrentLyricText.Foreground = BarPrimaryText.Foreground = CreateFrozenBrush(ink);
+            // The lyric sits in the last third of either 128 DIP square caption
+            // scrim. Allow for white artwork behind its lightest edge and 90% ink.
+            var squareSurface = Color.FromRgb(0x54, 0x54, 0x54);
+            var requested = SolidCardThemePalette.ParseSolidColor(chosen);
+            SquareLyricText.Foreground = CreateFrozenBrush(CardLyricColor.Fit(requested, squareSurface, SquareLyricText.Opacity));
+            return;
+        }
+        CurrentLyricText.SetResourceReference(TextBlock.ForegroundProperty, "CardCurrentLyricBrush");
+        WideCurrentLyricText.SetResourceReference(TextBlock.ForegroundProperty, "CardCurrentLyricBrush");
+        BarPrimaryText.SetResourceReference(TextBlock.ForegroundProperty, "CardCurrentLyricBrush");
+        SquareLyricText.SetResourceReference(TextBlock.ForegroundProperty, "CardSquareLyricInk");
     }
 
     private void TintResourceSolid(string key, Color color)

@@ -259,4 +259,161 @@ public sealed class LocalLyricsFolderTests
         var hits = await new LocalLyricsFolder().FindAsync(_folder.FullName, Track with { Title = "AB" }, default, true);
         Assert.AreEqual(0, hits.Count);
     }
+
+    private string AddRecording(string name, string artist = "测试员", string album = "Album",
+        string title = "测试样本", string text = "[00:01]内嵌甲\n[00:03]内嵌乙")
+    {
+        var path = Path.Combine(_folder.FullName, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using (var audio = File.Create(path)) MusicPlayer2LocalLyricsTests.WriteAudio(audio);
+        using var file = TagLib.File.Create(path);
+        file.Tag.Title = title;
+        file.Tag.Performers = [artist];
+        file.Tag.Album = album;
+        file.Tag.Lyrics = text;
+        file.Save();
+        return path;
+    }
+
+    [TestMethod]
+    public async Task MatchingAudioFilesRequireConsentAndKeepManualLrcSelection()
+    {
+        var path = AddRecording(@"音乐\01 - 测试员 - 测试样本.mp3");
+        var bytes = File.ReadAllBytes(path);
+        Add("测试样本.lrc");
+        var settings = SettingsManager.Current;
+        var service = new LyricsService();
+        Assert.IsFalse(settings.PreferEmbeddedLyrics);
+        Assert.AreEqual("LocalSidecar", (await service.GetLyricsAsync(Track, default))?.Source);
+        Assert.AreEqual(1, (await service.FindAlternativesAsync(Track, default)).Count);
+        settings.PreferEmbeddedLyrics = true;
+        using var player = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+        var result = await service.GetLyricsAsync(Track, default);
+        Assert.AreEqual("LocalEmbedded", result?.Source);
+        Assert.AreEqual("内嵌乙", result!.Document.Lines[1].Text);
+        Assert.AreEqual(3, result.Document.Lines[1].Start);
+        var choices = await service.FindAlternativesAsync(Track, default);
+        Assert.AreEqual(2, choices.Count);
+        Assert.IsTrue(SongLyricsChoice.Remember(settings, Track, choices.Single(x => x.Provider == "LocalSidecar")));
+        Assert.AreEqual("LocalSidecar", (await service.GetLyricsAsync(Track, default))?.Source);
+        Assert.IsTrue(SongLyricsChoice.Remember(settings, Track, choices.Single(x => x.Provider == "LocalEmbedded")));
+        Assert.IsFalse(JsonSerializer.Serialize(settings.SongLyricsChoices).Contains(_folder.FullName));
+        SettingsManager.Current = settings.Clone();
+        Assert.IsTrue(SettingsManager.Current.PreferEmbeddedLyrics);
+        Assert.AreEqual("LocalEmbedded", (await service.GetLyricsAsync(Track, default))?.Source);
+        SettingsManager.Current.PreferEmbeddedLyrics = false;
+        Assert.AreEqual("LocalSidecar", (await service.GetLyricsAsync(Track, default))?.Source);
+        player.Dispose();
+        CollectionAssert.AreEqual(bytes, File.ReadAllBytes(path));
+    }
+
+    [TestMethod]
+    public async Task RealFlacTagsAndAmbiguousVersionsRespectExactManualChoices()
+    {
+        var song = new LyricsRequest("Song", "Artist", "Album", 120, null, SourceAppId: "AIMP.exe");
+        var settings = SettingsManager.Current;
+        settings.PreferEmbeddedLyrics = true;
+        var service = new LyricsService();
+        MusicBeeLocalLyricsTests.WriteFlac(Path.Combine(_folder.FullName, "Song.flac"), "SYNCEDLYRICS");
+        Assert.AreEqual(3.5, (await service.GetLyricsAsync(song, default))?.Document.Lines[1].Start);
+        AddRecording(@"其他版本\Song - Artist.mp3", "Artist", "Album", "Song");
+        var choices = await service.FindAlternativesAsync(song, default);
+        Assert.AreEqual(2, choices.Count);
+        Assert.IsNull(await service.GetLyricsAsync(song, default));
+        var chosen = choices.Single(x => x.LocalName!.EndsWith(".mp3", StringComparison.Ordinal));
+        Assert.IsTrue(SongLyricsChoice.Remember(settings, song, chosen));
+        Assert.AreEqual("内嵌乙", (await service.GetLyricsAsync(song, default))?.Document.Lines[1].Text);
+        Assert.IsFalse(JsonSerializer.Serialize(settings.SongLyricsChoices).Contains("mp3"));
+        settings.LyricsFolder = null;
+        Assert.IsFalse(settings.PreferEmbeddedLyrics);
+        Assert.IsNull(await service.GetLyricsAsync(song, default));
+    }
+
+    [TestMethod]
+    public async Task ConflictingOrMissingAudioTagsDoNotPreventTheOnlineFallback()
+    {
+        var settings = SettingsManager.Current;
+        settings.PreferEmbeddedLyrics = true;
+        settings.LyricsSource = new([LyricsSourceCatalog.QQMusic]);
+        AddRecording("测试员 - 测试样本.mp3", "另一个人");
+        AddRecording(@"其他\测试样本.mp3", album: "Live");
+        AddRecording(@"现场\测试样本.mp3", title: "测试样本 (Live)");
+        AddRecording(@"空\测试样本.mp3", artist: "");
+        AddRecording("未匹配.mp3");
+        Add("测试样本.mp3", "broken");
+        var provider = new SongLyricsChoiceTests.Provider(LyricsSourceCatalog.QQMusic, _ => Task.FromResult<LyricsResult?>(null));
+        var service = new LyricsService(provider);
+        Assert.IsNull(await service.GetLyricsAsync(Track, default));
+        Assert.AreEqual(1, provider.Calls);
+        settings.LyricsFolder = Path.Combine(_folder.FullName, "其他");
+        Assert.IsFalse(settings.PreferEmbeddedLyrics);
+        Assert.IsTrue(LyricsCacheInvalidationPolicy.ShouldClearCache(nameof(AppSettings.PreferEmbeddedLyrics), null));
+    }
+
+    [TestMethod]
+    public async Task NumericArtistNameIsNotLostAndExplicitOnlineChoiceWins()
+    {
+        var song = Track with { Artist = "50 Cent" };
+        var settings = SettingsManager.Current;
+        settings.PreferEmbeddedLyrics = true;
+        settings.LyricsSource = new([LyricsSourceCatalog.QQMusic]);
+        AddRecording("50 Cent - 测试样本.mp3", artist: song.Artist);
+        var online = new LyricsResult(LyricsSourceCatalog.QQMusic, LyricsTextParser.Parse(Text)) { TimingKey = "QQ:1234" };
+        var provider = new SongLyricsChoiceTests.Provider(online.Source, _ => Task.FromResult<LyricsResult?>(online));
+        var service = new LyricsService(provider);
+        Assert.AreEqual("LocalEmbedded", (await service.GetLyricsAsync(song, default))?.Source);
+        Assert.AreEqual(0, provider.Calls);
+        Assert.IsTrue(SongLyricsChoice.Remember(settings, song, new(online.Source, online)));
+        Assert.AreSame(online, await service.GetLyricsAsync(song, default));
+        Assert.AreEqual(1, provider.Calls);
+    }
+
+    [TestMethod]
+    public void PermissionSurvivesSettingsSerializationButDoesNotTransferToAnotherDirectory()
+    {
+        var settings = SettingsManager.Current;
+        settings.PreferEmbeddedLyrics = true;
+        var restored = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!;
+        Assert.IsTrue(restored.PreferEmbeddedLyrics);
+        Assert.AreEqual(settings.LyricsFolder, restored.LyricsFolder);
+        restored.LyricsFolder = Path.Combine(_folder.FullName, "新目录");
+        Assert.IsFalse(restored.PreferEmbeddedLyrics);
+        var legacy = JsonSerializer.Deserialize<AppSettings>("""{"LyricsFolder":"C:\\Test"}""")!;
+        Assert.IsFalse(legacy.PreferEmbeddedLyrics);
+        Assert.IsFalse(SettingsResetPolicy.WithPersonalDataFrom(settings, legacy).PreferEmbeddedLyrics);
+    }
+
+    [TestMethod]
+    public async Task MyPlayerGoPrefersVerifiedPlayerTagsBeforeNetworkAndDoesNotProbeEveryTick()
+    {
+        var settings = SettingsManager.Current;
+        settings.LyricsFolder = null;
+        settings.LyricsSource = new([LyricsSourceCatalog.QQMusic]);
+        var provider = new SongLyricsChoiceTests.Provider(LyricsSourceCatalog.QQMusic, _ => Task.FromResult<LyricsResult?>(null));
+        int probes = 0;
+        var service = new LyricsService(provider)
+        {
+            MyPlayerGoLyrics = (request, _) =>
+            {
+                probes++;
+                return Task.FromResult(MusicPlayer2LocalLyrics.ReadPlayerTags([Text], request));
+            }
+        };
+        var builder = new MediaSnapshotBuilder(service);
+        try
+        {
+            LyricsResult? Read() => builder.GetLyrics("test", "WhiteBr1ck.MyPlayerGO", Track.Title, Track.Artist,
+                Track.Album, 31, 120, false);
+            for (int i = 0; i < 32; i++) Assert.AreEqual("LocalEmbedded", Read()?.Source);
+            Assert.AreEqual(1, probes);
+            builder.ResetSelectedLyrics();
+            Assert.AreEqual("LocalEmbedded", Read()?.Source);
+            Assert.AreEqual(2, probes);
+            Assert.AreEqual(0, provider.Calls);
+            Assert.IsNull(await service.GetLyricsAsync(Track, default));
+            Assert.AreEqual(1, provider.Calls);
+            Assert.AreEqual(2, probes);
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
 }

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '20261227-focus';
+  const VERSION = '20261228-mode';
   const { poster: posterPath, swatch } = window.focusCatalog.STAGE_MAP.sea;
   const hd = { poster: posterPath, video: `sea/water.mp4?v=${VERSION}` };
   const uhd = { poster: `sea/water-4k.webp?v=${VERSION}`, video: `sea/water-4k.mp4?v=${VERSION}` };

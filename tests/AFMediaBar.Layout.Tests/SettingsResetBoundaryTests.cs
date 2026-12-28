@@ -147,7 +147,9 @@ public sealed class SettingsResetBoundaryTests
         {
             IdleComponents = [], ComponentSpacingDip = 14, CapsuleSolidColor = "#AABBCC",
             FloatingCapsuleWidth = 480, FloatingCapsuleOpacityPercent = 70,
+            GameModeEnabled = true, GameCapsule = new(GameCapsuleStyle.Full, true, true, true), GameCapsulePosition = new(.17, .32),
             TaskbarCornerEnabled = true, FullscreenCapsuleClickable = true, FullscreenPosition = new(0, 1),
+            FullscreenCapsuleKeepPaused = true, FullscreenCapsuleMotion = true, FullscreenCapsuleCompact = true,
             CapsuleMotionIntensityPercent = 60, VolumeVisible = true, HoverLayerEnabled = !current.TaskbarExperience.HoverLayerEnabled
         };
         var plan = new SurfaceResetPlan(scope);
@@ -165,8 +167,14 @@ public sealed class SettingsResetBoundaryTests
         Assert.IsTrue(history.Reset(plan));
         var saved = SettingsManager.Current;
         Assert.AreEqual(TaskbarExperienceSettings.Default.CapsuleSolidColor, saved.TaskbarExperience.CapsuleSolidColor);
+        Assert.IsFalse(saved.TaskbarExperience.GameModeEnabled);
+        Assert.AreEqual(default(GameCapsuleOptions), saved.TaskbarExperience.GameCapsule);
+        Assert.AreEqual(new FullscreenCapsulePosition(1, 0), saved.TaskbarExperience.GameCapsulePosition);
         Assert.IsFalse(saved.TaskbarExperience.TaskbarCornerEnabled);
         Assert.IsFalse(saved.TaskbarExperience.FullscreenCapsuleClickable);
+        Assert.IsFalse(saved.TaskbarExperience.FullscreenCapsuleKeepPaused);
+        Assert.IsFalse(saved.TaskbarExperience.FullscreenCapsuleMotion);
+        Assert.IsFalse(saved.TaskbarExperience.FullscreenCapsuleCompact);
         Assert.IsNull(saved.TaskbarExperience.FullscreenPosition);
         Assert.AreEqual(100, saved.TaskbarExperience.FloatingCapsuleOpacityPercent);
         Assert.AreEqual(384, saved.TaskbarExperience.FloatingCapsuleWidth);

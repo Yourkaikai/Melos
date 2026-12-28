@@ -48,6 +48,7 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
             using var lookup = new HttpRequestMessage(HttpMethod.Get, url);
             lookup.Headers.UserAgent.ParseAdd("AFMediaBar");
             using var response = await _client.SendAsync(lookup, budget.Token);
+            LyricsLookupDiagnostics.Observe(response.StatusCode);
             if (StopOnRefusal(response.StatusCode))
                 return (null, true);
             if (!response.IsSuccessStatusCode)
@@ -65,13 +66,15 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
 
             return (CreateResult(request, item, TimelineScoreCeiling), false);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
+            LyricsLookupDiagnostics.Observe(ex);
             return default;
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            LyricsLookupDiagnostics.Observe(ex);
             return default;
         }
     }
@@ -145,18 +148,21 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
                 using var lookup = new HttpRequestMessage(HttpMethod.Get, url);
                 lookup.Headers.UserAgent.ParseAdd("AFMediaBar");
                 using var response = await _client.SendAsync(lookup, queryBudget.Token).ConfigureAwait(false);
+                LyricsLookupDiagnostics.Observe(response.StatusCode);
                 if (StopOnRefusal(response.StatusCode))
                     return null;
                 response.EnsureSuccessStatusCode();
                 items = await response.Content.ReadFromJsonAsync<SearchResultItem[]>(queryBudget.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {
+                LyricsLookupDiagnostics.Observe(ex);
                 continue;
             }
             catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                LyricsLookupDiagnostics.Observe(ex);
                 if (query.Album is not null)
                     continue;
                 return null;

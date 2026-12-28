@@ -330,16 +330,16 @@ internal sealed partial class GameCapsuleWindow
     internal void SyncFocus()
     {
         if (!_landed || _closed || _returning || _inFlight || _landing) return;
+        var options = SettingsManager.Current.TaskbarExperience;
         bool covered = FocusLyricsWindow.FullscreenOn(MonitorUtil.GetMonitor(_handle)) != 0 ||
-            _passive && (_awaitingTrack || !SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled ||
-                         _snapshot is not { IsConnected: true, IsPlaying: true });
+            _passive && (_awaitingTrack || !EligibleForOverlay || !CanShowTrack(_snapshot, options));
         if (_pointerAvoidance.IsHidden)
         {
             if (!covered && !_passive) return;
             _pointerAvoidance.Restore();
         }
-        AcceptDrag(!_passive && !covered,
-            _passive && !covered && SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable);
+        _bar.ApplyHostVisibilitySuspension(covered);
+        AcceptDrag(!_passive && !covered, _passive && !covered && FullscreenInputAllowed);
         if (Topmost == covered) Topmost = !covered;
         if (covered || Opacity < 1)
         {
@@ -348,6 +348,7 @@ internal sealed partial class GameCapsuleWindow
                 _back.BeginAnimation(OpacityProperty,DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(0,_back.Opacity,TimeSpan.FromMilliseconds(153))
                     { FillBehavior = FillBehavior.Stop }));
             Opacity = covered ? 0 : 1;
+            _bar.NotifyAudioPresentationChanged();
         }
     }
 }

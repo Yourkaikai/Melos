@@ -892,7 +892,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             var continuation = ContinueSpotifyLyrics(sessionId, sourceId, title, artist, album, duration);
             // Recheck the active file on re-selection, even after a cached online hit or miss.
             // Ordinary clock ticks keep the existing result without touching the disk.
-            if (MusicPlayer2LocalLyrics.Supports(sourceId))
+            if (MusicPlayer2LocalLyrics.Supports(sourceId) || MyPlayerGoAudio.IsSource(sourceId))
                 _lyricsCache.Remove(key);
             _selectedLyricsKey = key;
             _selectedLyricsSessionId = sessionId;

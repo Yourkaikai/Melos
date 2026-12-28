@@ -21,7 +21,7 @@ public partial class LyricsPage
 
     private readonly ShareLookupCancellationScope _choiceScope = new();
     private (MediaSnapshot Track, long Generation)? _comparison;
-    private IReadOnlyList<LyricsAlternative>? _alternatives;
+    private LyricsChoices? _alternatives;
     private MediaSnapshot? _lastChoiceTrack;
     private string? _lastChoiceSource;
 
@@ -36,6 +36,8 @@ public partial class LyricsPage
         AutomationProperties.SetName(FolderButton, choose + context);
         AutomationProperties.SetName(ForgetFolderButton, Translations.Get("Lyrics.Folder.Remove") + context);
         ForgetFolderButton.Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
+        EmbeddedFolderRow.Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
+        PreferEmbeddedLyricsSwitch.IsChecked = SettingsManager.Current.PreferEmbeddedLyrics;
         // FolderError uses a DynamicResource, so translation need not hide a rejected path.
     }
 
@@ -68,6 +70,12 @@ public partial class LyricsPage
         _lyricsService.RefreshLocalFolder();
         SettingsManager.Current.LyricsFolder = null;
         FolderError.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnToggleEmbeddedLyrics(object sender, RoutedEventArgs e)
+    {
+        _lyricsService.RefreshLocalFolder();
+        SettingsManager.Current.PreferEmbeddedLyrics = PreferEmbeddedLyricsSwitch.IsChecked == true;
     }
 
     private void OnChoiceSettingsChanged(object? sender, SettingsChangedEventArgs e)
@@ -191,7 +199,7 @@ public partial class LyricsPage
         ChoicePanel.Visibility = Visibility.Visible;
         ChooseLyricsButton.SetResourceReference(ContentControl.ContentProperty, Key(_alternatives is null ? "Cancel" : "Close"));
         ChoiceStatus.SetResourceReference(TextBlock.TextProperty,
-            Key(_alternatives is null ? "Loading" : _alternatives.Count == 0 ? "None" : "Hint"));
+            Key(_alternatives is null ? "Loading" : _alternatives.Count == 0 ? _alternatives.EmptyReason.ToString() : "Hint"));
         var playing = _mediaSessionService.CurrentSnapshot?.Lyrics;
         ChoiceList.ItemsSource = _alternatives?.Select(choice =>
         {

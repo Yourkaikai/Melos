@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 
 const read = name => readFileSync(new URL('../src/AFMediaBar/Assets/Focus/' + name, import.meta.url), 'utf8');
 
-test('BUG-646 focus restores explicit mood and fine tuning, not scene defaults', () => {
+function studioFixture(initial) {
   const viewer = read('viewer.js');
   function block(from, until) {
     const start = viewer.indexOf(from);
@@ -18,18 +18,24 @@ test('BUG-646 focus restores explicit mood and fine tuning, not scene defaults',
     block('let inkOverride', 'let savedScene'),
     block('function applyStudioPreset', 'function setCustomLyric'),
     block('function chooseInk', 'function seekLine'),
-    'function scene(next) {', block('semanticMode = semanticChoice || next.semanticMode', ';'), '; }',
-    '({ applyStudioPreset, chooseInk, chooseMode, chooseBlur, scene, read: () => [semanticMode,mode,blurMode,inkOverride].join("/") })'
+    'let activeStage = {}; function scene(next) { activeStage = next;',
+    block('semanticMode = semanticChoice || next.semanticMode', ';'), '; }',
+    '({ applyStudioPreset, chooseInk, chooseMode, chooseBlur, scene, mode: () => lyricMode(activeStage),',
+    'read: () => [semanticMode,lyricMode(activeStage),blurMode,inkOverride].join("/") })'
   ].join('\n');
-  let stored;
+  let stored = { 'melos.focus.studio.v1': JSON.stringify(initial) };
   const noop = () => {};
-  const open = (localStorage = {
+  return (localStorage = {
     getItem: key => stored?.[key],
     setItem: (key, value) => { stored = { [key]: value }; }
   }) => runInNewContext(model, {
     localStorage, catalog: { INK_ENGINES: [{ id: 'test-ink' }] }, syncChrome: noop,
     jumpLine: noop, closePopovers: noop, wake: noop, dockEl: {}, animationFrame: 1, bgNeedsRepaint: false
   });
+}
+
+test('BUG-646 focus restores explicit mood and fine tuning, not scene defaults', () => {
+  const open = studioFixture();
   assert.equal(open().read(), 'cute/letters/smart/auto');
   open().chooseBlur('crisp');
   const automatic = open();
@@ -59,6 +65,89 @@ test('BUG-646 focus restores explicit mood and fine tuning, not scene defaults',
   const privateView = open({ getItem: fail, setItem: fail });
   privateView.applyStudioPreset('minimal');
   assert.equal(privateView.read(), 'off/line/soft/auto');
+});
+
+test('Icecloud defaults to whole lines and remembers its choice separately from all other backgrounds', () => {
+  const cloud = { id: 'icecloud' };
+  for (const initial of [undefined, { mode: 'letters' }, { mode: 'line' }, { icecloudMode: 'bad' }]) {
+    const open = studioFixture(initial);
+    const shared = initial?.mode ?? 'letters';
+    const first = open();
+    first.scene(cloud);
+    assert.equal(first.mode(), 'line');
+    first.chooseBlur('crisp');
+    first.scene({ id: 'reeded' });
+    assert.equal(first.mode(), shared);
+    const next = open();
+    assert.equal(next.mode(), shared);
+    next.scene(cloud);
+    next.chooseMode('letters');
+    next.scene({ id: 'mist' });
+    assert.equal(next.mode(), shared);
+    next.chooseMode('line');
+    const restored = open();
+    restored.scene(cloud);
+    assert.equal(restored.mode(), 'letters');
+    restored.scene({ id: 'personal' });
+    assert.equal(restored.mode(), 'line');
+    restored.scene(cloud);
+    restored.applyStudioPreset('poetic');
+    assert.equal(open().mode(), 'line');
+    restored.chooseMode('line');
+    restored.scene({ id: 'reeded' });
+    restored.applyStudioPreset('vivid');
+    restored.scene(cloud);
+    assert.equal(restored.mode(), 'line');
+    assert.equal(open().mode(), 'letters');
+  }
+});
+
+test('FEAT-044 gentle motion is independent of lyric presets and stops all Focus audio demand', () => {
+  const viewer = read('viewer.js');
+  const block = (start, end) => viewer.slice(viewer.indexOf(start), viewer.indexOf(end, viewer.indexOf(start)));
+  const model = [
+    read('gold-music.js'),
+    block('const STUDIO_PRESETS', '// Runtime state'),
+    block('let inkOverride', 'let savedScene'),
+    block('function applyStudioPreset', 'function setCustomLyric'),
+    block('function chooseBackgroundMotion', 'function seekLine'),
+    block('function applyBackgroundMotion', 'function paintFrame'),
+    block('function advanceClock', 'function stopFrames'),
+    '({ chooseBackgroundMotion, applyStudioPreset, enabled: () => followBeat,',
+    'draw(now) { const frame = {}; applyBackgroundMotion(frame, advanceClock(now), 0, 0);',
+    'return { music: frame.music, time: sceneTime, travel: currentTravel }; } })'
+  ].join('\n');
+  const messages = [];
+  const noop = () => {};
+  const data = new Map();
+  const open = () => runInNewContext(model, {
+    localStorage: { getItem: k => data.get(k), setItem: (k, v) => data.set(k, v) },
+    catalog: { INK_ENGINES: [] }, syncChrome: noop, wake: noop, tick: noop, jumpLine: noop, closePopovers: noop,
+    dockEl: {}, bgNeedsRepaint: false, window: {}, document: { body: { dataset: { perfTier: 'high' } } },
+    host: { postMessage: msg => messages.push(msg.type) }, media: { isPlaying: true, isConnected: true, trackId: 1, canFollowAudio: true },
+    lastStamp: 0, currentTravel: 4, sceneTime: 0, playbackPaused: () => false, lyrics: [],
+    motionQuery: {}, forcedColors: {}, activeStage: {}, pictureStage: {}, previewLine: null,
+    couplingTelemetry: { enterImpulse: 1, flow: 2 }, neutralCoupling: {}
+  });
+  const first = open();
+  assert.equal(first.enabled(), true);
+  first.draw(1);
+  first.chooseBackgroundMotion('gentle');
+  first.chooseBackgroundMotion('gentle');
+  first.applyStudioPreset('vivid', 'studio');
+  const reopened = open();
+  assert.equal(reopened.enabled(), false);
+  for (let time = 10; time <= 3000; time += 10) {
+    assert.equal(reopened.draw(time).music, undefined);
+  }
+  const last = reopened.draw(3010);
+  assert.ok(Math.abs(last.time - 3 * .88) < 1e-6);
+  assert.equal(last.travel, 4);
+  assert.deepEqual(messages, ['focusPulse', 'focusPulseStop']);
+  reopened.chooseBackgroundMotion('beat');
+  reopened.draw(3020);
+  assert.equal(open().enabled(), true);
+  assert.deepEqual(messages, ['focusPulse', 'focusPulseStop', 'focusPulse']);
 });
 
 test('BUG-596 local pictures stay outside the scrolling list and only bounded pixels are kept', async () => {

@@ -479,8 +479,7 @@ public partial class TaskbarFullPanelWindow
                 AnimateColor(CardTopSheenStop, GradientStop.ColorProperty, Alpha(reflectedLight, sheenAlpha), animate, fieldDuration);
 
             // Sync kinetic lyric stage, 3D optical lyric drum geometry, & melody stage palettes along the same perceptual OKLCH curve.
-            KineticLyricStage?.ConfigurePalette(field.LyricSung, field.LyricPeak, field.LyricUnsung, field.LyricHalo,
-                focus, animate, detailDuration);
+            ApplyCurrentLyricColor(focus, animate, detailDuration);
             ApplyRestingDrumGeometry();
             bool animateMelodyPalette = animate && ResolvePanelMotion().UseContinuousMotion &&
                 !SystemParameters.HighContrast && ShowsMelody && (playing || !EmphasizesNextLyric);
@@ -920,6 +919,19 @@ public partial class TaskbarFullPanelWindow
         }
 
         return (secondary, primary, shadow, silk);
+    }
+
+    internal Color AutomaticCardLyricColor => _activeColorField.LyricSung;
+
+    private void ApplyCurrentLyricColor(bool focus, bool animate, TimeSpan duration)
+    {
+        var field = _activeColorField;
+        var custom = CardLyricColor.Resolve(PanelPreferences.CardLyricColor, field, SystemParameters.HighContrast);
+        var peak = custom is { } ink
+            ? Mix(ink, field.IsLightSurface && !field.ProjectedLight ? Colors.Black : Colors.White, .44)
+            : field.LyricPeak;
+        var halo = custom is not null ? Alpha(peak, field.LyricHalo.A) : field.LyricHalo;
+        KineticLyricStage?.ConfigurePalette(custom ?? field.LyricSung, peak, field.LyricUnsung, halo, focus, animate, duration);
     }
 
     private static Color Mix(Color first, Color second, double amount) => Color.FromRgb(

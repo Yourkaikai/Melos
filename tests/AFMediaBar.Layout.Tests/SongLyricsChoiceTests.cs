@@ -1,8 +1,12 @@
 using System.Reflection;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Windows.Controls;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Views.Pages;
@@ -23,6 +27,8 @@ public sealed class SongLyricsChoiceTests
         page.FolderButton = new Wpf.Ui.Controls.Button();
         page.FolderLabel = new TextBlock();
         page.ForgetFolderButton = new Wpf.Ui.Controls.Button();
+        page.EmbeddedFolderRow = new AFMediaBar.Components.SettingsRow();
+        page.PreferEmbeddedLyricsSwitch = new Wpf.Ui.Controls.ToggleSwitch();
         page.FolderError = new TextBlock();
         page.SongChoiceRow = new AFMediaBar.Components.SettingsRow();
         page.ChooseLyricsButton = new Wpf.Ui.Controls.Button();
@@ -66,6 +72,90 @@ public sealed class SongLyricsChoiceTests
 
     [TestCleanup]
     public void After() => SettingsManager.Current = _old;
+
+    [TestMethod]
+    public async Task Bug1383_DisabledSourcesAndMissingSongIdAreNotConnectionFailures()
+    {
+        var source = new Provider(LyricsSourceCatalog.NetEase, _ => Task.FromResult<LyricsResult?>(null));
+        var service = new LyricsService(source);
+        SettingsManager.Current.LyricsSource = new([]);
+        Assert.AreEqual(LyricsEmptyReason.Disabled, (await service.FindAlternativesAsync(Track, default)).EmptyReason);
+        SettingsManager.Current.LyricsSource = new([LyricsSourceCatalog.NetEase]);
+        Assert.AreEqual(LyricsEmptyReason.NoSource, (await service.FindAlternativesAsync(Track, default)).EmptyReason);
+        Assert.AreEqual(0, source.Calls);
+        var withId = Track with { NetEaseSongId = "42" };
+        Assert.AreEqual(LyricsEmptyReason.None, (await service.FindAlternativesAsync(withId, default)).EmptyReason);
+        Assert.AreEqual(1, source.Calls);
+    }
+
+    [TestMethod]
+    public async Task Bug1383_SwallowedSearchFaultsStayWithTheirSourceAndNeverExposeQueries()
+    {
+        var root = Directory.CreateTempSubdirectory("Melos-Lyrics-");
+        try
+        {
+            using var log = new AppLogService(root.FullName);
+            var dns = new Provider(A, async token =>
+            {
+                await Task.Yield();
+                throw new HttpRequestException("secret", new SocketException((int)SocketError.HostNotFound));
+            });
+            var denied = new Provider(B, async token =>
+            {
+                await LyricsSearch.FindAsync(LyricsSearch.ToTrackMetadata(Track),
+                    _ => throw new SocketException((int)SocketError.AccessDenied),
+                    Lyricify.Lyrics.Searchers.Helpers.CompareHelper.MatchType.High, token);
+                return null;
+            });
+            var service = new LyricsService(dns, denied);
+            var result = await service.FindAlternativesAsync(Track, default);
+            Assert.AreEqual(LyricsEmptyReason.Network, result.EmptyReason);
+            Assert.IsNull(await service.GetLyricsAsync(Track, default));
+            log.Flush(TimeSpan.FromSeconds(2));
+            var report = SupportDiagnostics.RecentEvents(log.SnapshotForDiagnostics(), DateTime.Now);
+            Assert.AreEqual(2, report.Length);
+            StringAssert.Contains(report[0], "lyrics.manual  QQMusic=Dns NeteaseSearch=AccessDenied");
+            StringAssert.Contains(report[1], "lyrics.auto  QQMusic=Dns NeteaseSearch=AccessDenied");
+            Assert.IsFalse(report.Any(line => line.Contains("secret") || line.Contains(Track.Title)));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task Bug1383_TimeoutOrFaultNeverOverwritesAValidChoiceOrLaterEmptyLookup()
+    {
+        var slow = new Provider(A, async token => { await Task.Delay(Timeout.Infinite, token); return null; });
+        var timeout = new LyricsService(TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(1), slow);
+        Assert.AreEqual(LyricsEmptyReason.Timeout, (await timeout.FindAlternativesAsync(Track, default)).EmptyReason);
+        var refused = new Provider(A, _ => throw new SocketException((int)SocketError.ConnectionRefused));
+        var good = new Provider(B, _ => Task.FromResult<LyricsResult?>(Second));
+        var choices = await new LyricsService(refused, good).FindAlternativesAsync(Track, default);
+        Assert.AreSame(Second, choices.Single().Lyrics);
+        Assert.AreEqual(LyricsEmptyReason.None, choices.EmptyReason);
+        var absent = new Provider(A, _ => throw new HttpRequestException("missing", null, HttpStatusCode.NotFound));
+        Assert.AreEqual(LyricsEmptyReason.None, (await new LyricsService(absent).FindAlternativesAsync(Track, default)).EmptyReason);
+    }
+
+    private sealed class OfflineReply(HttpStatusCode status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage(status));
+    }
+
+    [TestMethod]
+    [DataRow(404, "None")]
+    [DataRow(407, "Network")]
+    [DataRow(429, "Unavailable")]
+    [DataRow(504, "Timeout")]
+    public async Task Bug1383_CatalogRefusalsAreDistinctFromNormalMisses(int status, string reason)
+    {
+        SettingsManager.Current.LyricsSource = new([LyricsSourceCatalog.Lrclib]);
+        using var http = new HttpClient(new OfflineReply((HttpStatusCode)status));
+        var service = new LyricsService(new LrclibLyricsProvider(http));
+        var results = await service.FindAlternativesAsync(Track, default);
+        Assert.AreEqual(0, results.Count);
+        Assert.AreEqual(reason, results.EmptyReason.ToString());
+    }
 
     [TestMethod]
     public async Task OnlyEnabledDistinctSourcesInPreferenceOrderEvenWhenSlower()

@@ -92,6 +92,7 @@ internal static class NetEaseLyricFetcher
         }
         catch (Exception ex)
         {
+            LyricsLookupDiagnostics.Observe(ex);
             AppLogService.Current?.Warn("Lyrics", $"NetEase lookup failed ({ex.GetType().Name})");
             return null;
         }

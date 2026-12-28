@@ -185,8 +185,12 @@ public static class LyricsSearch
                 return await LyricifyHttpTimeoutConfig.AwaitObservingFaultAsync(rawTask, token)
                     .ConfigureAwait(false);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                // Returning an early match cancels the parallel search lane.
+                // Only the owner of a canceled search window knows if it expired.
+                if (ex is not OperationCanceledException || !token.IsCancellationRequested)
+                    LyricsLookupDiagnostics.Observe(ex);
                 return null; // The caller checks its cancellation separately.
             }
         }
@@ -202,8 +206,9 @@ public static class LyricsSearch
                 LyricifyHttpTimeoutConfig.ObserveFault(raw);
                 return raw;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                LyricsLookupDiagnostics.Observe(ex);
                 return Task.FromResult<List<ISearchResult>?>(null);
             }
         }
@@ -318,7 +323,10 @@ public static class LyricsSearch
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            return SelectRecording(track, tentative, minimumMatch, out _, artistSeparators);
+            var result = SelectRecording(track, tentative, minimumMatch, out _, artistSeparators);
+            if (result is null && searchToken.IsCancellationRequested)
+                LyricsLookupDiagnostics.ObserveTimeout();
+            return result;
         }
         finally
         {

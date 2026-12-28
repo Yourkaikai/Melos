@@ -1591,39 +1591,39 @@ public static partial class PanelColorFieldPolicy
             (byte)Math.Clamp(Math.Round((b + m) * 255.0), 0, 255));
     }
 
-    internal static ColorFieldPalette ForProjectedLight(ColorFieldPalette field, Color ground)
+    internal static Color ProjectedInk(Color ink, double minimum = 3)
     {
         // GradFlow caps each channel at .46, but any point can fade to black.
         // Treat the cap as an upper bound, not a flat gray surface on which
         // dark ink would also pass. Measure after compositing translucent text.
         var limit = Color.FromRgb(118, 118, 118);
         double reference = PanelArtworkPalettePolicy.Luminance(limit) + .05;
-        Color Ink(Color ink, double minimum = 3)
+        bool Readable(Color sample) =>
+            PanelArtworkPalettePolicy.Luminance(Mix(limit, sample, sample.A / 255d)) + .05 >= minimum * reference;
+        if (Readable(ink)) return ink;
+
+        // Lift toward opaque white just enough to keep previews distinct from sung words.
+        Color Lift(int step) => Alpha(Mix(ink, Colors.White, step / 255d),
+            (byte)Math.Round(ink.A + (255 - ink.A) * step / 255d));
+        int low = 1, high = 255;
+        while (low < high)
         {
-            bool Readable(Color sample) =>
-                PanelArtworkPalettePolicy.Luminance(Mix(limit, sample, sample.A / 255d)) + .05 >= minimum * reference;
-            if (Readable(ink)) return ink;
-
-            // Lift toward opaque white just enough to keep previews distinct from sung words.
-            Color Lift(int step) => Alpha(Mix(ink, Colors.White, step / 255d),
-                (byte)Math.Round(ink.A + (255 - ink.A) * step / 255d));
-            int low = 1, high = 255;
-            while (low < high)
-            {
-                int step = (low + high) / 2;
-                if (Readable(Lift(step))) high = step;
-                else low = step + 1;
-            }
-            return Lift(low);
+            int step = (low + high) / 2;
+            if (Readable(Lift(step))) high = step;
+            else low = step + 1;
         }
+        return Lift(low);
+    }
 
+    internal static ColorFieldPalette ForProjectedLight(ColorFieldPalette field, Color ground)
+    {
         return field with
         {
             ProjectedLight = true, FieldMid = ground,
-            LyricSung = Ink(field.LyricSung, 4.5), LyricPeak = Ink(field.LyricPeak, 4.5),
-            LyricUnsung = Ink(field.LyricUnsung), LyricContext = Ink(field.LyricContext),
-            DockInk = Ink(field.DockInk), DockInkStrong = Ink(field.DockInkStrong),
-            HeartActive = Ink(field.HeartActive)
+            LyricSung = ProjectedInk(field.LyricSung, 4.5), LyricPeak = ProjectedInk(field.LyricPeak, 4.5),
+            LyricUnsung = ProjectedInk(field.LyricUnsung), LyricContext = ProjectedInk(field.LyricContext),
+            DockInk = ProjectedInk(field.DockInk), DockInkStrong = ProjectedInk(field.DockInkStrong),
+            HeartActive = ProjectedInk(field.HeartActive)
         };
     }
 

@@ -32,9 +32,10 @@ namespace AFMediaBar.Views.Pages
         private void OnBackdropLoaded(object sender, RoutedEventArgs e)
         {
             ViewModel.PropertyChanged += AccentChanged;
-        DisplayModesPage.SelectSwatch(AccentSwatches, ViewModel.AccentColorHex);
-        SystemParameters.StaticPropertyChanged += OnMotionChanged;
-        HardwarePerformanceTierPolicy.TierChanged += OnBudgetChanged;
+            DisplayModesPage.SelectSwatch(AccentSwatches, ViewModel.AccentColorHex);
+            SystemParameters.StaticPropertyChanged += OnMotionChanged;
+            HardwarePerformanceTierPolicy.TierChanged += OnBudgetChanged;
+            System.Windows.Media.RenderCapability.TierChanged += OnBudgetChanged;
             ViewModel.RefreshMotion();
             if (_owner != null || Window.GetWindow(this) is not SettingsWindow owner) return;
             _owner = owner;
@@ -43,7 +44,12 @@ namespace AFMediaBar.Views.Pages
         }
 
         private void OnBudgetChanged(object? sender, EventArgs e) =>
-        Dispatcher.InvokeAsync(() => { if (IsLoaded) ViewModel.RefreshMotion(); });
+            Dispatcher.InvokeAsync(() => { if (IsLoaded) ViewModel.RefreshMotion(); });
+
+        private void OpenMotionSetting_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { Tag: string key }) _owner?.NavigateToSetting(key);
+        }
 
     private void AccentChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -61,8 +67,9 @@ namespace AFMediaBar.Views.Pages
         private void OnBackdropUnloaded(object sender, RoutedEventArgs e)
         {
             ViewModel.PropertyChanged -= AccentChanged;
-        SystemParameters.StaticPropertyChanged -= OnMotionChanged;
-        HardwarePerformanceTierPolicy.TierChanged -= OnBudgetChanged;
+            SystemParameters.StaticPropertyChanged -= OnMotionChanged;
+            HardwarePerformanceTierPolicy.TierChanged -= OnBudgetChanged;
+            System.Windows.Media.RenderCapability.TierChanged -= OnBudgetChanged;
             if (_owner != null) _owner.BackdropChanged -= ApplyBackdrop;
             _owner = null;
         }

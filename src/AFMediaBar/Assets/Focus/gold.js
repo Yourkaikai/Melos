@@ -307,9 +307,11 @@ window.focusGold = (() => {
     sky.time = t;
     // Hold the cruise through rests. The two halves of the acceleration
     // meet across the line break, even when no word cues are available.
-    const relay = frame.relay;
+    // Quiet backgrounds keep cruising while the lyric particles still hand off between lines.
+    const follow = frame.followBeat !== false;
+    const relay = follow && frame.relay;
     const pulse = relay ? Math.sin(Math.PI * relay.progress) ** 2 : 0;
-    const push = relay ? pulse : text && duration > 1.2
+    const push = relay ? pulse : follow && text && duration > 1.2
       ? smooth(1 - Math.min(age / Math.min(.49, duration * .29), (duration - age) / Math.min(.54, duration * .33))) : 0;
     sky.boost += (push - sky.boost) * (1 - Math.exp(-dt * 10));
     const { kick = 0, spark = 0, drive = 0 } = frame.music || {};

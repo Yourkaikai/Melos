@@ -129,6 +129,7 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         }
         catch (Exception ex) when (!fromShare || ex is not (System.Net.Http.HttpRequestException or System.IO.IOException))
         {
+            LyricsLookupDiagnostics.Observe(ex);
             return null;
         }
 
@@ -180,8 +181,9 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
+            LyricsLookupDiagnostics.Observe(ex);
             return null;
         }
 

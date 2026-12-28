@@ -250,8 +250,7 @@ public partial class TaskbarFullPanelWindow
             field.IsLightSurface ? Alpha(field.DockInkStrong, 0x12) : Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF), animate, duration);
         AnimateColor(CardContourBrush, SolidColorBrush.ColorProperty, field.OuterAura, animate, duration);
 
-        KineticLyricStage?.ConfigurePalette(field.LyricSung, field.LyricPeak, field.LyricUnsung, field.LyricHalo,
-            UsesFocusPalette, animate, duration);
+        ApplyCurrentLyricColor(UsesFocusPalette, animate, duration);
         ApplyRestingDrumGeometry();
         MelodyStage?.ConfigurePalette(field, animate: false);
 

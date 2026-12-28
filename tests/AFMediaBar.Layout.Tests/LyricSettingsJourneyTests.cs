@@ -112,6 +112,23 @@ public sealed class LyricSettingsJourneyTests
     }
 
     [TestMethod]
+    public void Bug1383_EveryEmptyResultHasAnExplanationInEachLanguage()
+    {
+        foreach (var language in Enum.GetValues<LocalizationLanguage>())
+        {
+            var prompt = Translations.Get("Lyrics.Sources.Callout", language);
+            StringAssert.Contains(prompt, Translations.Get("Lyrics.Choose.Open", language));
+            foreach (var reason in Enum.GetValues<LyricsEmptyReason>())
+            {
+                string key = "Lyrics.Choose." + reason;
+                string message = Translations.Get(key, language);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(message));
+                Assert.AreNotEqual(key, message);
+            }
+        }
+    }
+
+    [TestMethod]
     public void Bug270_LyricSourcesCanBeReorderedSkippedOrPromotedByThePlayer()
     {
         ILyricsProvider[] providers = [new OfflineProvider(LyricsSourceCatalog.QQMusic), new OfflineProvider(LyricsSourceCatalog.Kugou)];
@@ -228,6 +245,9 @@ public sealed class LyricSettingsJourneyTests
                 StringAssert.Contains(AutomationProperties.GetName(page.FolderButton), "MyLyrics");
                 StringAssert.Contains(AutomationProperties.GetName(page.FolderButton), Translations.Get("Lyrics.Folder.Select"));
                 StringAssert.Contains(AutomationProperties.GetName(page.ForgetFolderButton), "MyLyrics");
+                Assert.AreEqual(System.Windows.Visibility.Visible, page.EmbeddedFolderRow.Visibility);
+                Assert.IsFalse(page.PreferEmbeddedLyricsSwitch.IsChecked == true);
+                Assert.IsFalse(Translations.Get("Lyrics.Folder.Embedded.Title").StartsWith("Lyrics.", StringComparison.Ordinal));
                 StringAssert.Contains(AutomationProperties.GetName(page.ForgetFolderButton), Translations.Get("Lyrics.Folder.Title"));
                 Assert.AreEqual(System.Windows.Visibility.Visible, page.FolderError.Visibility);
             }
@@ -235,6 +255,7 @@ public sealed class LyricSettingsJourneyTests
             update.Invoke(page, null);
             Assert.AreEqual(Translations.Get("Lyrics.Folder.Select"), AutomationProperties.GetName(page.FolderButton));
             Assert.AreEqual(System.Windows.Visibility.Collapsed, page.ForgetFolderButton.Visibility);
+            Assert.AreEqual(System.Windows.Visibility.Collapsed, page.EmbeddedFolderRow.Visibility);
         }
         finally { Translations.SetActiveLanguage(language); SettingsManager.Current = previous; }
     }

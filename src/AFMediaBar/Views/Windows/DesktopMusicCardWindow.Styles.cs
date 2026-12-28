@@ -647,6 +647,11 @@ public partial class DesktopMusicCardWindow
 
         // 3. Minimal Lyric Bar (crisp 2-line lyric focus, falling back cleanly to Title/Artist)
         bool hasRealLyric = _snapshot.IsConnected && !string.IsNullOrWhiteSpace(curView.PrimaryText);
+        if (_hasCurrentLyric != (_lyricsVisible && hasRealLyric))
+        {
+            _hasCurrentLyric = _lyricsVisible && hasRealLyric;
+            UpdateCustomLyricInk();
+        }
         if (_lyricsVisible && hasRealLyric)
         {
             BarPrimaryText.Text = activePrimary;

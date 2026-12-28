@@ -185,7 +185,11 @@
                          Header="{DynamicResource Loc.Quick.IdentifySong}" Icon="{ui:SymbolIcon Open24, FontSize=15}"
                          ToolTip="{DynamicResource Loc.Quick.IdentifySongHint}" AutomationProperties.HelpText="{DynamicResource Loc.Quick.IdentifySongHint}"
                          Click="IdentifySongMenuItem_Click" />
-            <ui:MenuItem x:Name="QuickOpenMenuItem" Grid.Row="6" Grid.ColumnSpan="4" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="GameModeMenuItem" Grid.Row="6" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+                         Header="{DynamicResource Loc.DisplayModes.GameCapsule.Mode.Title}" Icon="{ui:SymbolIcon Games24, FontSize=16}"
+                         ToolTip="{DynamicResource Loc.DisplayModes.GameCapsule.Mode.Description}" IsCheckable="True"
+                         Click="GameModeMenuItem_Click" />
+            <ui:MenuItem x:Name="QuickOpenMenuItem" Grid.Row="6" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Quick.Launch}" Icon="{ui:SymbolIcon Open24, FontSize=15}"
                          ToolTip="{DynamicResource Loc.Common.QuickOpen}" AutomationProperties.Name="{DynamicResource Loc.Common.QuickOpen}"
                          Visibility="Collapsed" />

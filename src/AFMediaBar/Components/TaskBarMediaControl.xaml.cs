@@ -1547,7 +1547,7 @@ namespace AFMediaBar.Components
                 LyricsTextAlignment.Right => TextAlignment.Right,
                 _ => TextAlignment.Center
             };
-            SongMetadataPanel.Orientation = Orientation.Vertical;
+            SongMetadataPanel.Orientation = _trackNotice ? Orientation.Horizontal : Orientation.Vertical;
             SongArtistContainer.Margin = new Thickness(0, _currentMode == WindowMode.Taskbar && _isVertical ? 1 : -1.5, 0, 0);
             var metadataAlignment = _currentMode == WindowMode.Taskbar && _isVertical ? TextAlignment.Center : experience.MediaTextAlignment switch
             {
@@ -1567,7 +1567,7 @@ namespace AFMediaBar.Components
                 SongTitleContainer.MinHeight = 22;
                 SongTitleContainer.ClipToBounds = true;
                 ApplySongTitleText(ResolveCurrentTitleText());
-                SongArtistContainer.Visibility = Visibility.Collapsed;
+                SongArtistContainer.Visibility = HasNoticeArtist ? Visibility.Visible : Visibility.Collapsed;
                 ConfigureTaskbarLyricRowGeometry(ResolveHorizontalTaskbarContentHeight(), HasTwoTaskbarRows);
             }
             else
@@ -1629,7 +1629,7 @@ namespace AFMediaBar.Components
 
         private string ResolveCurrentTitleText()
         {
-            if (_currentMode != WindowMode.Taskbar || _isVertical || string.IsNullOrEmpty(_actualArtist)) return _actualTitle;
+            if (_trackNotice || _currentMode != WindowMode.Taskbar || _isVertical || string.IsNullOrEmpty(_actualArtist)) return _actualTitle;
             if (string.IsNullOrEmpty(_actualTitle)) return _actualArtist;
 
             // Measure against the design column, never against a spring's intermediate width.
@@ -1732,7 +1732,7 @@ namespace AFMediaBar.Components
             var secondaryText = lyricsVisible && SongLyricsSecondaryContainer.Visibility == Visibility.Visible
                 ? _secondaryLyric
                 : string.Empty;
-            var artist = !lyricsVisible && SongArtistContainer.Visibility != Visibility.Collapsed
+            var artist = !lyricsVisible && (HasNoticeArtist || SongArtistContainer.Visibility != Visibility.Collapsed)
                 ? _actualArtist
                 : string.Empty;
             var primaryElement = lyricsVisible ? SongLyrics : SongTitle;
@@ -1752,10 +1752,17 @@ namespace AFMediaBar.Components
                 return _measuredMediaTextWidth;
 
             _measuredMediaTextKey = key;
-            _measuredMediaTextWidth = Math.Max(
-                Math.Max(MeasureTextWidth(visibleText, primaryElement),
-                    MeasureTextWidth(secondaryText, SongLyricsSecondary)),
-                MeasureTextWidth(artist, SongArtist));
+            var titleWidth = MeasureTextWidth(visibleText, primaryElement);
+            var artistWidth = MeasureTextWidth(artist, SongArtist);
+            if (HasNoticeArtist)
+            {
+                // A brief notification cannot rely on a second marquee pass.
+                _noticeTitleWidth = Math.Ceiling(titleWidth) + 1;
+                _noticeArtistWidth = Math.Ceiling(artistWidth) + 1;
+                _measuredMediaTextWidth = _noticeTitleWidth + NoticeGap + _noticeArtistWidth;
+            }
+            else _measuredMediaTextWidth = Math.Max(Math.Max(titleWidth,
+                MeasureTextWidth(secondaryText, SongLyricsSecondary)), artistWidth);
             return _measuredMediaTextWidth;
         }
 
@@ -2272,7 +2279,7 @@ namespace AFMediaBar.Components
 
             var settings = SettingsManager.Current;
             var experience = settings.TaskbarExperience.Normalize();
-            var showLyrics = settings.LyricsEnabled && !string.IsNullOrEmpty(_activeLyric);
+            var showLyrics = ShowCurrentLyric;
 
             var lyricsAlignment = settings.LyricsTextAlignment switch
             {
@@ -2328,6 +2335,17 @@ namespace AFMediaBar.Components
                 SongLyricsSecondaryContainer.Width = anchorWidth;
                 SongLyricsSecondary.Width = anchorWidth;
                 ApplyConfiguredTextAlignment(SongLyricsSecondary, lyricsAlignment);
+            }
+            else if (HasNoticeArtist)
+            {
+                EnsureMeasuredMediaTextWidth();
+                double space = Math.Max(0, textWidth - NoticeGap);
+                double artistWidth = Math.Min(_noticeArtistWidth, Math.Max(space - _noticeTitleWidth, space * .36));
+                SongTitle.Width = SongTitleContainer.Width = Math.Min(_noticeTitleWidth, space - artistWidth);
+                SongArtist.Width = SongArtistContainer.Width = artistWidth;
+                SongArtistContainer.Margin = new Thickness(NoticeGap, 0, 0, 0);
+                ApplyConfiguredTextAlignment(SongTitle, TextAlignment.Left);
+                ApplyConfiguredTextAlignment(SongArtist, TextAlignment.Left);
             }
             else
             {
@@ -2457,7 +2475,7 @@ namespace AFMediaBar.Components
             var hoverMinimum = ResolveHoverLayerMinimumWidth(experience);
             var protectedTextWidth = Math.Max(TaskbarCompactTextWidth, hoverMinimum);
             var settings = SettingsManager.Current;
-            var showLyrics = settings.LyricsEnabled && !string.IsNullOrEmpty(_activeLyric);
+            var showLyrics = ShowCurrentLyric;
             var alignment = showLyrics
                 ? (settings.LyricsTextAlignment switch
                 {
@@ -2566,7 +2584,7 @@ namespace AFMediaBar.Components
         }
 
         private double ResolveHoverLayerMinimumWidth(in TaskbarExperienceSettings experience) =>
-            experience.HoverLayerEnabled
+            !UsesGameLayout(experience) && experience.HoverLayerEnabled
                 ? TaskbarExperiencePolicy.CalculateHoverLayerWidth(
                     experience.HoverControls,
                     _snapshot.Duration > 0,
@@ -2581,7 +2599,40 @@ namespace AFMediaBar.Components
                    SongInfoStackPanel.Width + 0.01 >= required;
         }
 
-        private bool _fullscreenTransport;
+        internal bool IsAutomaticOverlay { get; init; }
+        private bool UsesGameLayout(in TaskbarExperienceSettings settings) =>
+            _compactGame || (IsAutomaticOverlay && settings.GameModeEnabled);
+
+        private bool _fullscreenTransport, _compactGame, _gameTitle, _trackNotice;
+        private const double NoticeGap = 8;
+        private double _noticeTitleWidth, _noticeArtistWidth;
+        private bool HasNoticeArtist => _trackNotice && !string.IsNullOrWhiteSpace(_snapshot.Artist);
+        private bool ShowCurrentLyric =>
+            !_gameTitle && SettingsManager.Current.LyricsEnabled && !string.IsNullOrEmpty(_activeLyric);
+
+        internal void SetGameText(bool compact, bool showTitle, bool trackNotice = false)
+        {
+            showTitle &= compact;
+            if (_compactGame == compact && _gameTitle == showTitle && _trackNotice == trackNotice) return;
+            if (_trackNotice != trackNotice)
+            {
+                _trackNotice = trackNotice;
+                _measuredMediaTextKey = default;
+                SongMetadataPanel.Orientation = trackNotice ? Orientation.Horizontal : Orientation.Vertical;
+                SongArtistContainer.Visibility = HasNoticeArtist ? Visibility.Visible : Visibility.Collapsed;
+                SongArtist.Opacity = trackNotice ? .76 : .5;
+                if (_isConnected)
+                {
+                    ApplySongTitleText(ResolveCurrentTitleText());
+                    ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
+                }
+            }
+            _compactGame = compact;
+            _gameTitle = showTitle;
+            if (!_isConnected) return;
+            ApplyLyricPresentation(animate: false);
+            UpdateTaskbarProgress(advanceLyrics: false);
+        }
 
         internal void SetFullscreenTransport(bool visible)
         {
@@ -2592,7 +2643,11 @@ namespace AFMediaBar.Components
 
         /// <summary>把当前设置与快照解析成静置层显隐判定所需的输入。/ Resolves the current settings and snapshot into the rest-layer visibility inputs.</summary>
         private TaskbarRestLayoutPolicy.Visibility ResolveRestVisibility(in TaskbarExperienceSettings experience) =>
-            new(
+            // Full games keep the musical layout, but only show buttons that
+            // the overlay actually accepts. Desktop widgets remain on the taskbar.
+            UsesGameLayout(experience) ? new(_isConnected, experience.IdleComponents,
+                !_compactGame && experience.SpectrumVisible, false, false, false,
+                _fullscreenTransport, experience.HideCapsuleArtwork) : new(
                 _isConnected,
                 experience.IdleComponents,
                 // 频谱只看它自己的开关：它采的是"当前输出设备的全部声音"（WASAPI 回环），与前台 SMTC 会话是否在播无关，
@@ -3001,8 +3056,8 @@ namespace AFMediaBar.Components
             SongArtistContainer.Visibility = ShowArtistRow ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        private bool ShowArtistRow => !_isSmallTaskbar && !string.IsNullOrEmpty(_actualArtist) &&
-            (_currentMode == WindowMode.Taskbar ? _isVertical : !_isVertical);
+        private bool ShowArtistRow => HasNoticeArtist || (!_isSmallTaskbar && !string.IsNullOrEmpty(_actualArtist) &&
+            (_currentMode == WindowMode.Taskbar ? _isVertical : !_isVertical));
 
         /// <summary>
         /// 设置小任务栏模式：任务栏高度较小时隐藏艺术家信息。
@@ -3817,12 +3872,12 @@ namespace AFMediaBar.Components
         private void ApplyLyricPresentation(bool animate = true)
         {
             var settings = SettingsManager.Current;
-            var showLyrics = settings.LyricsEnabled && !string.IsNullOrEmpty(_activeLyric);
+            var showLyrics = ShowCurrentLyric;
             // 第二行按用户在歌词页里排的顺序取第一个有内容的来源（默认 翻译 → 音译 → 下一句）：某个来源缺失时不再空着。
             // The second line takes the first source with content along the order the user arranged on the Lyrics page (translation,
             // romanization, next line by default), so a missing source no longer leaves the row blank.
             bool horizontalTaskbar = _currentMode == WindowMode.Taskbar && !_isVertical;
-            _secondaryLyric = !settings.TwoLineLyricsEnabled ? string.Empty : LyricsSecondaryLinePolicy.Resolve(
+            _secondaryLyric = _compactGame || !settings.TwoLineLyricsEnabled ? string.Empty : LyricsSecondaryLinePolicy.Resolve(
                 settings.LyricsSecondaryLine,
                 _nextLyric,
                 _translatedLyric,
@@ -4305,7 +4360,7 @@ namespace AFMediaBar.Components
                 // restore the requested width when taskbar icons move out of the way.
                 request = request with
                 {
-                    Width = _snapshot.IsConnected
+                    Width = _snapshot.IsConnected && !_trackNotice
                         ? TaskbarExperiencePolicy.ResolvePrimaryLength(
                             contentWidth,
                             _minimumPrimaryLength,
@@ -4842,7 +4897,7 @@ namespace AFMediaBar.Components
             if (_currentMode == WindowMode.Taskbar)
             {
                 var experience = SettingsManager.Current.TaskbarExperience;
-                var restVisibility = hasDuration && experience.RestProgressVisible && SongInfoStackPanel.Visibility == Visibility.Visible
+                var restVisibility = !_compactGame && hasDuration && experience.RestProgressVisible && SongInfoStackPanel.Visibility == Visibility.Visible
                     ? Visibility.Visible
                     : Visibility.Collapsed;
                 if (TaskbarRestProgress.Visibility != restVisibility)

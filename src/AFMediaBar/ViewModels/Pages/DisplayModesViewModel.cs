@@ -502,8 +502,91 @@ public partial class DisplayModesViewModel : ObservableObject
 
     public bool FullscreenCapsuleClickable
     {
-        get => SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable;
-        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { FullscreenCapsuleClickable = value });
+        get => SettingsManager.Current.TaskbarExperience.OverlayClickable;
+        set
+        {
+            var current = SettingsManager.Current.TaskbarExperience;
+            if (current.TrackNoticeOnly) return;
+            UpdateExperience(current.GameModeEnabled
+                ? current with { GameCapsule = current.GameCapsule with { Clickable = value } }
+                : current with { FullscreenCapsuleClickable = value });
+        }
+    }
+
+    public bool FullscreenCapsuleKeepPaused
+    {
+        get => SettingsManager.Current.TaskbarExperience.OverlayKeepPaused;
+        set
+        {
+            var current = SettingsManager.Current.TaskbarExperience;
+            if (current.TrackNoticeOnly) return;
+            UpdateExperience(current.GameModeEnabled
+                ? current with { GameCapsule = current.GameCapsule with { KeepPaused = value } }
+                : current with { FullscreenCapsuleKeepPaused = value });
+        }
+    }
+
+    public bool FullscreenCapsuleMotion
+    {
+        get => SettingsManager.Current.TaskbarExperience.OverlayMotion;
+        set
+        {
+            var current = SettingsManager.Current.TaskbarExperience;
+            if (current.TrackNoticeOnly) return;
+            UpdateExperience(current.GameModeEnabled
+                ? current with { GameCapsule = current.GameCapsule with { Motion = value } }
+                : current with { FullscreenCapsuleMotion = value });
+        }
+    }
+
+    public bool GameModeEnabled
+    {
+        get => SettingsManager.Current.TaskbarExperience.GameModeEnabled;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { GameModeEnabled = value });
+    }
+
+    public int GameStyleIndex
+    {
+        get => (int)SettingsManager.Current.TaskbarExperience.GameCapsule.Style;
+        set
+        {
+            var current = SettingsManager.Current.TaskbarExperience;
+            if (!current.GameModeEnabled || !Enum.IsDefined((GameCapsuleStyle)value) || value == GameStyleIndex) return;
+            UpdateExperience(current with { GameCapsule = current.GameCapsule with { Style = (GameCapsuleStyle)value } });
+        }
+    }
+
+    public string FullscreenClickHint => Translations.Get(GameModeEnabled
+        ? "DisplayModes.GameCapsule.Click.GameHint" : "DisplayModes.GameCapsule.Click.Description");
+
+    public bool ShowPersistentControls => !SettingsManager.Current.TaskbarExperience.TrackNoticeOnly;
+    public string GameStyleHint => Translations.Get(SettingsManager.Current.TaskbarExperience.GameCapsule.Style switch
+    {
+        GameCapsuleStyle.TrackNotice => "DisplayModes.GameCapsule.Style.NoticeHint",
+        GameCapsuleStyle.Full => "DisplayModes.GameCapsule.Style.FullHint",
+        _ => "DisplayModes.GameCapsule.Style.LyricsHint"
+    });
+
+    public bool ShowNormalFullscreenSwitch => !GameModeEnabled;
+    public bool ShowFullscreenOptions => SettingsManager.Current.TaskbarExperience.OverlayEnabled;
+
+    public bool FullscreenCapsuleCompact
+    {
+        get => SettingsManager.Current.TaskbarExperience.FullscreenCapsuleCompact;
+        set
+        {
+            if (!GameModeEnabled) UpdateExperience(SettingsManager.Current.TaskbarExperience.WithOverlayCompact(value));
+        }
+    }
+
+    public int FullscreenCapsulePositionIndex
+    {
+        get => GameCapsuleGesture.PositionChoice(SettingsManager.Current.TaskbarExperience.OverlayPosition);
+        set
+        {
+            if (GameCapsuleGesture.TrySelectPosition(value, out var position))
+                UpdateExperience(SettingsManager.Current.TaskbarExperience.WithOverlayPosition(position));
+        }
     }
 
     public bool FullscreenCapsuleEnabled
@@ -1720,7 +1803,18 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(CapsuleRimLightInEfficiency));
         OnPropertyChanged(nameof(TaskbarCornerEnabled));
         OnPropertyChanged(nameof(FullscreenCapsuleClickable));
+        OnPropertyChanged(nameof(GameModeEnabled));
+        OnPropertyChanged(nameof(GameStyleIndex));
+        OnPropertyChanged(nameof(ShowPersistentControls));
+        OnPropertyChanged(nameof(FullscreenClickHint));
+        OnPropertyChanged(nameof(GameStyleHint));
+        OnPropertyChanged(nameof(ShowNormalFullscreenSwitch));
+        OnPropertyChanged(nameof(ShowFullscreenOptions));
         OnPropertyChanged(nameof(FullscreenCapsuleEnabled));
+        OnPropertyChanged(nameof(FullscreenCapsuleKeepPaused));
+        OnPropertyChanged(nameof(FullscreenCapsuleMotion));
+        OnPropertyChanged(nameof(FullscreenCapsuleCompact));
+        OnPropertyChanged(nameof(FullscreenCapsulePositionIndex));
         OnPropertyChanged(nameof(FloatingCapsuleEnabled));
         OnPropertyChanged(nameof(FloatingCapsuleHint));
         OnPropertyChanged(nameof(CapsuleProgressSeekEnabled));

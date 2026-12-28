@@ -14,7 +14,7 @@
   const TYPE_NUMBER = {
     linear: 0, conic: 1, animated: 2, wave: 3, silk: 4, smoke: 5, stripe: 6,
     mesh: 7, aurora: 8, eclipse: 9, caustics: 10, nebula: 11, rays: 12, topo: 13,
-    glass: 14, fold: 15, halftone: 16, prism: 17, dunes: 18, horizon: 19,
+    glass: 14, fold: 15, halftone: 16, prism: 17, dunes: 18, horizon: 19, billow: 20,
   };
 
   const VERTEX_SOURCE = `
@@ -93,6 +93,53 @@
   `;
 
   const GLSL_HELPERS = {
+    ribbon: `
+      // Active seconds, CSS width, lyric presence, stacked verses.
+      uniform vec4 u_ribbon;
+      uniform vec3 u_light[5];
+
+      vec3 ribbonColor(float t) {
+        vec3 lab = mix(u_light[0], u_light[1], smoothstep(0.0, 0.32, t));
+        lab = mix(lab, u_light[2], smoothstep(0.18, 0.47, t));
+        lab = mix(lab, u_light[3], smoothstep(0.35, 0.61, t));
+        lab = mix(lab, u_light[4], smoothstep(0.515, 0.692, t));
+        lab = mix(lab, u_light[0], smoothstep(0.668, 1.0, t));
+        vec3 lms = lab.x + lab.y * vec3(0.39633778,-0.10556135,-0.08948418) + lab.z * vec3(0.21580376,-0.06385417,-1.29148555);
+        vec3 rgb = mat3(4.07674166,-1.268438, -0.00419609,
+                       -3.30771159, 2.6097574,-0.70341861,
+                        0.23096993,-0.34131940,1.70761470) * (lms * lms * lms);
+        rgb = max(rgb, vec3(0.0));
+        return mix(rgb * 12.92, 1.055 * pow(rgb, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), rgb));
+      }
+
+      float readingWeight(float x) {
+        float w = clamp(u_lyricBand.z, 0.20, 0.41);
+        return u_ribbon.z * (1.0 - smoothstep(w * 0.58, w + 0.22, abs(x - 0.5)));
+      }
+
+      // Bend the ribbon below the words before applying the material. The
+      // original wave remains visible in the margins and in instrumental gaps.
+      float ribbonTop(float x, float room) {
+        float phase = TAU * u_ribbon.x / 9.0;
+        float a = TAU * (x - 0.48) - phase;
+        float wave = -0.178 * cos(a) + 0.044 * sin(a * 2.0 - phase + 0.32);
+        float top = 0.484 + wave;
+        return mix(top, 0.669 + 0.116 * u_ribbon.w + 0.44 * wave, room);
+      }
+
+      vec3 finishRibbon(vec3 color, vec2 uv) {
+        float room = readingWeight(uv.x);
+        float row = 1.0 - smoothstep(0.075, 0.225, abs(uv.y - u_lyricBand.y));
+        float rows = 1.0 - smoothstep(0.27, 0.47, abs(uv.y - 0.5));
+        float light = dot(color, vec3(0.213, 0.715, 0.072));
+        float coverage = max(row, rows * u_ribbon.w);
+        float shoulder = max(0.0, light - 0.115);
+        color *= 1.0 - room * coverage * shoulder * shoulder / ((light + 0.001) * (shoulder + 0.097));
+        // A fixed sub-LSB threshold prevents contours without crawling grain.
+        float dither = fract(52.982 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+        return color + (dither - 0.5) / 255.0;
+      }
+    `,
     radiance: `
       uniform float u_album;
       // An additive light source can exceed the full RGB range. Roll its
@@ -638,38 +685,74 @@
       `,
     },
     [TYPE_NUMBER.glass]: {
-      helpers: ['hash21', 'vnoise', 'vfbm3'],
+      customMain: true,
+      helpers: ['ribbon'],
       code: `
-        vec3 softField(vec2 p, float t) {
-          float a = vfbm3(p * 0.9 + vec2(t * 0.08, t * 0.05));
-          float b = vfbm3(p * 0.9 + vec2(4.1, 2.7) - vec2(t * 0.06, -t * 0.07));
-          vec3 c = mix(u_color1, u_color2, smoothstep(0.3, 0.7, a));
-          return mix(c, u_color3, smoothstep(0.42, 0.75, b));
+        void main() {
+          float width = u_ribbon.y;
+          float ribs = width / 60.0;
+          float f = fract(vUv.x * ribs);
+          float room = readingWeight(vUv.x);
+          // A fixed 60 CSS px cylinder compresses a wider slice and slants it.
+          // The ridge is discontinuous, while the light behind it is continuous.
+          float x = vUv.x + (f - 0.5) * min(0.120, 1.36 / ribs);
+          float slope = 0.239 + 0.018 * u_music.z;
+          float y = 1.0 - vUv.y - (f - 0.5) * slope;
+          float t = (y - ribbonTop(x, room) + 0.009 * u_music.x) / 0.40;
+          // The core spans 40% of the height, with a soft falloff on either side.
+          vec3 color = ribbonColor(0.20 + 0.56 * t);
+          float pixel = ribs / u_resolution.x;
+          float glint = 1.0 - smoothstep(0.0, max(0.090, pixel * 1.8), f);
+          float shade = smoothstep(0.73, 1.0, f);
+          float clear = 1.0 - 0.96 * room * (1.0 - smoothstep(0.09, 0.37, abs(vUv.y - 0.5)));
+          color *= 1.0 - 0.16 * shade;
+          color += vec3(0.96, 0.98, 1.0) * glint * (0.135 + 0.023 * u_music.y) * clear;
+          gl_FragColor = vec4(finishRibbon(color, vUv), 1.0);
+        }
+      `,
+    },
+    [TYPE_NUMBER.billow]: {
+      customMain: true,
+      helpers: ['ribbon', 'hash21', 'vnoise'],
+      code: `
+        float cloud(vec2 p) {
+          mat2 octave = mat2(1.60, 1.32, -1.32, 1.60);
+          float h = 0.565 * vnoise(p);
+          p = octave * p + 12.64;
+          h += 0.257 * vnoise(p);
+          p = octave * p + 7.28;
+          h += 0.121 * vnoise(p);
+          p = octave * p + 27.16;
+          return h + 0.057 * vnoise(p) - 0.5;
         }
 
-        vec3 shade(vec2 uv, float time) {
-          vec2 p = centered(uv) * 2.0;
-          float ribs = 9.0 * u_scale;
-          float x = p.x * ribs;
-          float f = fract(x) - 0.5;
-          // Fixed glass ribs refract a passing light. Their edges never
-          // slide relative to one another, even on a strong attack.
-          float pass = 0.5 + 0.5 * sin(floor(x) * 0.41 - u_travel);
-          float lens = 1.7 + pass * (0.49 * u_music.x + 1.02 * u_music.w);
-          // The flutes remain fixed. Reduce the refraction and specular
-          // contrast only where their edges would bisect a glyph.
-          float clarity = readingArea() * (1.0 - smoothstep(0.23, 0.47, abs(uv.y - 0.5)));
-          float bent = (floor(x) + 0.5 + sin(f * PI) * lens) / ribs;
-          bent = mix(bent, p.x, 0.74 * clarity);
-          float caustic = pass * pass * (0.18 * u_music.x + 0.36 * u_music.w);
-          vec3 color = softField(vec2(bent + caustic, p.y + 0.19 * pass * u_music.z - caustic), time);
-          color = mix(color, u_color3, caustic * 0.68);
-          float edge = smoothstep(0.38, 0.5, abs(f));
-          float sheen = pow(1.0 - abs(f) * 2.0, 4.0);
-          float contrast = 1.0 - 0.77 * clarity;
-          color *= 1.0 - edge * 0.22 * contrast;
-          color += sheen * (0.07 + 0.19 * pass * u_music.y + 0.27 * caustic) * contrast;
-          return clamp(color, 0.0, 1.0);
+        void main() {
+          float room = readingWeight(vUv.x);
+          float top = mix(ribbonTop(vUv.x, room), 0.50 + 0.068 * room, 0.39);
+          float y = 1.0 - vUv.y;
+          float t = u_ribbon.x;
+          vec2 p = vec2(vUv.x * u_resolution.x / u_resolution.y, y - 0.45 * top) / 0.31;
+          vec2 drift = vec2(-t * 0.108, t * 0.074);
+          vec2 warp = vec2(cloud(p + drift), cloud(p + vec2(4.12, 19.65) - drift.yx));
+          vec2 q = p + warp * 1.24 + 0.47 * drift;
+          float billow = cloud(q + 17.23);
+          float light = cloud(q - vec2(0.0, 0.14) + 17.23);
+          // Smaller eddies rise over the slow bank, with grazing light
+          // on folds facing upwards. Keep the fine detail below the line.
+          vec2 eddy = q * vec2(3.75, 2.6) + vec2(billow, light) * 3.15 + drift.yx;
+          float wisp = cloud(eddy);
+          float curl = vnoise(eddy * 2.85 + wisp * 4.5 + vec2(.0, t * .19)) - .5;
+          float plume = wisp + .27 * curl;
+          float rise = 0.88 * warp.x + 1.09 * billow + .33 * plume;
+          float lift = 0.20 * clamp(rise * 1.95, -1.0, 1.0);
+          float band = 0.20 + 0.60 * (y - top + lift * (1.0 - 0.39 * room) + u_music.z * 0.016) / 0.40;
+          float shadow = clamp(0.94 + (billow - light) * 2.7 + plume * .53, .44, 1.09);
+          float depth = smoothstep(0.60, 1.30, band + .16 * plume);
+          float silver = min(band, 0.675) + 0.325 * depth;
+          vec3 color = ribbonColor(silver);
+          float relief = mix(1.0, shadow, smoothstep(0.32, 0.75, band) * (1.0 - depth));
+          color *= relief;
+          gl_FragColor = vec4(finishRibbon(color, vUv), 1.0);
         }
       `,
     },
@@ -977,7 +1060,7 @@
   const SINGLE_UNIFORM_NAMES = [
     'u_time', 'u_time2', 'u_color1', 'u_color2', 'u_color3', 'u_scale',
     'u_noise', 'u_resolution', 'u_pointer', 'u_lyricBand', 'u_wordFocus',
-    'u_pocket', 'u_applyPost', 'u_open', 'u_album', 'u_music', 'u_travel', 'u_weave',
+    'u_pocket', 'u_applyPost', 'u_open', 'u_album', 'u_music', 'u_travel', 'u_weave', 'u_ribbon', 'u_light[0]',
   ];
 
   const MORPH_UNIFORM_NAMES = [
@@ -993,7 +1076,7 @@
   function buildFragmentSource(typeNum) {
     const spec = SHADER_SPECS[typeNum] || SHADER_SPECS[TYPE_NUMBER.silk];
     const helpers = spec.helpers.map(name => GLSL_HELPERS[name]).join('\n');
-    return `${GLSL_HEADER}\n${helpers}\n${spec.code}\n${GLSL_SINGLE_MAIN}`;
+    return `${GLSL_HEADER}\n${helpers}\n${spec.code}\n${spec.customMain ? '' : GLSL_SINGLE_MAIN}`;
   }
 
   // Four silk folds share a compiled program. Interpolate their coefficients
@@ -1003,6 +1086,43 @@
     matrix: [0, 0, 1, 0], plasma: [0, 0, 0, 1],
     mono:   [1, 0, 0, 0], amber: [1, 0, 0, 0],
   };
+
+  // OKLab conversion runs on sleeve changes only. Five stops suffice as
+  // the tail returns to the same dark floor. The shader blends them in Lab.
+  function toLab(color) {
+    const [r, g, b] = color.map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
+    const l = Math.cbrt(.4122214708*r + .5363325363*g + .0514459929*b);
+    const m = Math.cbrt(.2119034982*r + .6806995451*g + .1073969566*b);
+    const s = Math.cbrt(.0883024619*r + .2817188376*g + .6299787005*b);
+    return [.2104542553*l + .793617785*m - .0040720468*s,
+      1.9779984951*l - 2.428592205*m + .4505937099*s,
+      .0259040371*l + .7827717662*m - .808675766*s];
+  }
+  const iceLight = [[5,8,23], [11,31,134], [31,75,255], [141,176,255], [237,242,255]]
+    .flatMap(c => toLab(c.map(x => x / 255)));
+
+  function dissolveLight(a, b, t) {
+    // During a material change either side may have no ribbon at all.
+    if (!a || !b || a === b) return b || a;
+    if (t <= 0) return a;
+    if (t >= 1) return b;
+    // Rotate chromatic pairs along the shorter hue arc. A direct chord
+    // through grey makes complementary sleeves look muddy mid-transition.
+    const lab = [];
+    for (let i = 0; i < a.length; i += 3) {
+      const x = a[i+1], y = a[i+2], u = b[i+1], v = b[i+2];
+      const ca = Math.hypot(x, y), cb = Math.hypot(u, v);
+      lab.push(lerp(a[i], b[i], t));
+      if (Math.min(ca, cb) < .002) {
+        lab.push(lerp(x, u, t), lerp(y, v, t));
+      } else {
+        const angle = Math.atan2(y, x) + t * Math.atan2(x*v - y*u, x*u + y*v);
+        const c = lerp(ca, cb, t);
+        lab.push(c * Math.cos(angle), c * Math.sin(angle));
+      }
+    }
+    return lab;
+  }
 
   function packConfig(stage) {
     const preset = window.focusCatalog.GRADFLOW_PRESETS[stage.gradflowPreset || stage.id]
@@ -1015,6 +1135,8 @@
     const [color1, color2, color3] = material?.colors || window.focusAlbum?.recolor(stops, stage) || stops;
     return {
       color1, color2, color3,
+      light: preset.type === 'glass' || preset.type === 'billow'
+        ? material?.ribbon?.flatMap(toLab) || iceLight : null,
       weave: WEAVE[stage.id] || [0, 0, 0, 0],
       album: Number(Boolean(material)),
       speed: preset.speed,
@@ -1068,6 +1190,7 @@
     speedMultiplier: 1,
     music: [0, 0, 0, 0],
     travel: 0,
+    ribbon: [0, 1, 1, 0],
     open: 0,
   };
 
@@ -1308,6 +1431,8 @@
     gl.uniform1f(u.u_open, state.open);
     gl.uniform4fv(u.u_music, state.music);
     gl.uniform1f(u.u_travel, state.travel);
+    if (u.u_ribbon) gl.uniform4fv(u.u_ribbon, state.ribbon);
+    if (u['u_light[0]'] && current.light) gl.uniform3fv(u['u_light[0]'], current.light);
     if (u.u_weave) gl.uniform4fv(u.u_weave, current.weave);
   }
 
@@ -1328,6 +1453,7 @@
         color1: [...current.color1],
         color2: [...current.color2],
         color3: [...current.color3],
+        light: current.light,
         weave: current.weave,
         album: current.album,
         speed: current.speed,
@@ -1401,6 +1527,7 @@
         color1: lerp3(fromCfg.color1, targetCfg.color1, ease),
         color2: lerp3(fromCfg.color2, targetCfg.color2, ease),
         color3: lerp3(fromCfg.color3, targetCfg.color3, ease),
+        light: dissolveLight(fromCfg.light, targetCfg.light, ease),
         weave: lerp4(fromCfg.weave, targetCfg.weave, ease),
         album: lerp(fromCfg.album, targetCfg.album, ease),
         speed: lerp(fromCfg.speed, targetCfg.speed, ease),
@@ -1485,11 +1612,19 @@
     state.travel += dt * (m[0] * (2.8 + 1.9 * m[3]) + m[2] * .52 + m[3] * 2.68);
   }
 
-  function render(w, h, dt, stage, coupling, reduced, paused = false, targetMaxEdge = 0, music) {
+  function render(w, h, dt, stage, coupling, reduced, paused = false, targetMaxEdge = 0, music, followBeat = true, reading = 1) {
     if (w < 1 || h < 1) return null;
     if (!current) setStage(stage, true);
     updateCoupling(paused ? 0 : dt, coupling, reduced);
-    updateMusic(Math.min(dt, .08), music, reduced, paused);
+    updateMusic(Math.min(dt, .08), music, reduced || !followBeat, paused);
+    // Layout and time are independent of the render scale, audio and lyric tempo.
+    // Preserve both across framebuffer switches, including a paused resize.
+    const ribbon = state.ribbon;
+    if (!reduced && !paused) ribbon[0] += dt;
+    ribbon[1] = w;
+    const ease = reduced || paused || !hasFrame ? 1 : 1 - Math.exp(-dt * 6);
+    ribbon[2] = lerp(ribbon[2], Number(reading > 0), ease);
+    ribbon[3] = lerp(ribbon[3], Number(reading > 1), ease);
     if (!ensureGL() || lost) return null;
 
     let targetProg = requestProgram(state.type);
@@ -1666,6 +1801,7 @@
       hasFrame = false;
       state.music.fill(0);
       state.travel = 0;
+      state.ribbon[0] = 0;
       transitionStart = 0;
       state.mix = 1;
       state.prevType = state.type;
@@ -1695,6 +1831,7 @@
     getState: () => ({
       time: state.time,
       time2: state.time2,
+      ribbonTime: state.ribbon[0],
       scale: current ? current.scale : 1,
       type: state.type,
       colors: current ? [current.color1, current.color2, current.color3] : null,

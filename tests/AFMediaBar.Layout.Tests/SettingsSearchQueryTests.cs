@@ -346,6 +346,12 @@ public class SettingsSearchQueryTests
         foreach (var (key, gate) in new[]
         {
             ("Lyrics.Row.TwoLine.Title", "Lyrics.Row.ShowLyrics.Title"),
+            ("DisplayModes.GameCapsule.Style.Title", "DisplayModes.GameCapsule.Mode.Title"),
+            ("DisplayModes.GameCapsule.Paused.Title", "DisplayModes.GameCapsule.Title"),
+            ("DisplayModes.GameCapsule.Position.Title", "DisplayModes.GameCapsule.Title"),
+            ("DisplayModes.GameCapsule.Click.Title", "DisplayModes.GameCapsule.Title"),
+            ("DisplayModes.GameCapsule.Compact.Title", "DisplayModes.GameCapsule.Title"),
+            ("DisplayModes.GameCapsule.Motion.Title", "DisplayModes.GameCapsule.Title"),
             ("Appearance.Row.CustomPlayerFont.Title", "Appearance.Row.ApplyFontsToPlayerAndLyrics.Title"),
             ("DisplayModes.Row.EfficiencyRimLight.Title", "DisplayModes.Row.CapsuleRimLight.Title")
         })
@@ -363,6 +369,58 @@ public class SettingsSearchQueryTests
             Assert.IsTrue(result.FollowAfterActivation);
             Assert.IsFalse(toggle.IsChecked);
         }
+    }
+
+    [STATestMethod]
+    public void HiddenGameControlsLeadBackToDisplayChoiceWithoutSwitchingIt()
+    {
+        var combo = new ComboBox { Items = { "Lyrics", "Notice", "Full" }, SelectedIndex = 1 };
+        var row = new SettingsRow { Title = Translations.Get("DisplayModes.GameCapsule.Style.Title"), Content = combo };
+        var group = new SettingsGroup { Content = new StackPanel { Children = { row } } };
+        group.Measure(new Size(440, 480));
+        group.Arrange(new Rect(0, 0, 440, 480));
+        foreach (var name in new[] { "Click", "Motion", "Paused", "Compact" })
+        {
+            var hit = SettingsSearchIndex.Entries.Single(x => x.TargetKey == $"DisplayModes.GameCapsule.{name}.Title").ToHit();
+            var result = SettingsSearchLocator.Locate(group, hit);
+            Assert.AreSame(combo, result.Focus, name);
+            Assert.IsNotNull(result.Notice);
+            Assert.AreEqual(1, combo.SelectedIndex);
+        }
+    }
+
+    [STATestMethod]
+    public void GameModeSearchReturnsToTheActiveSwitchWithoutChangingTheProfile()
+    {
+        var toggle = new CheckBox { IsChecked = true };
+        var row = new SettingsRow { Title = Translations.Get("DisplayModes.GameCapsule.Mode.Title"), Content = toggle };
+        var hidden = new SettingsRow { Title = Translations.Get("DisplayModes.GameCapsule.Title"),
+            Visibility = Visibility.Collapsed, Content = new CheckBox() };
+        var group = new SettingsGroup { Content = new StackPanel { Children = { row, hidden } } };
+        group.Measure(new Size(440, 480));
+        group.Arrange(new Rect(0, 0, 440, 480));
+        foreach (var key in new[] { "DisplayModes.GameCapsule.Mode.Title", "DisplayModes.GameCapsule.Title" })
+        {
+            var hit = SettingsSearchIndex.Entries.Single(x => x.TargetKey == key).ToHit();
+            var result = SettingsSearchLocator.Locate(group, hit);
+            Assert.AreSame(toggle, result.Focus, key);
+            Assert.IsTrue(toggle.IsChecked);
+        }
+    }
+
+    [STATestMethod]
+    public void EmbeddedLyricsSearchDirectsToFolderBeforeTheSwitchExists()
+    {
+        var choose = new Button();
+        var item = new SettingsRow { Title = Translations.Get("Lyrics.Folder.Title"), Content = choose };
+        var group = new SettingsGroup { Content = new StackPanel { Children = { item } } };
+        group.Measure(new Size(440, 480));
+        group.Arrange(new Rect(0, 0, 440, 480));
+        var hit = SettingsSearchIndex.Entries.Single(x => x.TargetKey == "Lyrics.Folder.Embedded.Title").ToHit();
+        var result = SettingsSearchLocator.Locate(group, hit);
+        Assert.AreSame(choose, result.Focus);
+        Assert.IsNotNull(result.Notice);
+        Assert.IsFalse(result.FollowAfterActivation);
     }
 
     [STATestMethod]

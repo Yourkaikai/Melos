@@ -766,7 +766,7 @@ public sealed class FocusLyricsWindow : Window
             _core.WebMessageReceived += OnWebMessage;
             _core.ProcessFailed += OnProcessFailed;
             string initialTier = Uri.EscapeDataString(HardwarePerformanceTierPolicy.CurrentBudget.FocusTierName ?? "high");
-            _core.Navigate($"{PageUrl}?v=20261227-focus&tier={initialTier}&lang={FocusLocale}");
+            _core.Navigate($"{PageUrl}?v=20261228-mode&tier={initialTier}&lang={FocusLocale}");
             if (ShouldSuspendBrowser)
                 SyncBrowserSuspension();
         }
@@ -939,6 +939,10 @@ public sealed class FocusLyricsWindow : Window
             var snapshot = _media.CurrentSnapshot;
             switch (type.GetString())
             {
+                case "focusPulseStop":
+                    // Focus owns this capture pump. Never stop the taskbar's visualizer.
+                    _audio.StopPlayer();
+                    break;
                 // A visible frame pulls the selected player's latest measurement.
                 // Keep these replies out of the lyrics/clock acknowledgement path.
                 case "focusPulse":

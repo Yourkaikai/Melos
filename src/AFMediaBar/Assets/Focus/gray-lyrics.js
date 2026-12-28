@@ -71,7 +71,7 @@
   // Register once without fetching. Only flag sequences in CSS or a canvas cue
   // request the bundled glyphs. Ordinary prose keeps the selected family.
   if (typeof FontFace === 'function' && document.fonts?.add) {
-    flagFace = new FontFace('Focus Lyric Flags', 'url("./lyric-flags.woff2?v=20261227-focus")',
+    flagFace = new FontFace('Focus Lyric Flags', 'url("./lyric-flags.woff2?v=20261228-mode")',
       { unicodeRange: 'U+1F1E6-1F1FF, U+1F3F4, U+E0061-E007A, U+E007F', display: 'swap' });
     document.fonts.add(flagFace);
     flagFace.loaded.then(() => {

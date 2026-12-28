@@ -156,8 +156,14 @@ public static class SettingsSearchIndex
         Group(0, "Settings.Capsule.Taskbar", "Search.DisplayModes.MediaBarWidth.Description",
             "任务栏胶囊", "任务栏", "显示模式", "其他显示模式", "模式", "承载模式", "taskbar", "display mode", "宽度与材质", "寬度與材質", "width and material", "width and finish");
         Row("FloatingCapsule.OnDesktop", "桌面胶囊", "悬浮胶囊", "边缘吸附", "固定角落", "锁定位置", "桌面膠囊", "懸浮膠囊", "鎖定位置", "desktop capsule", "floating", "snap", "lock position");
+        Row("DisplayModes.GameCapsule.Mode.Title", "自动识别游戏", "游戏胶囊", "仅游戏", "遊戲膠囊", "game mode", "game detection");
         Row("DisplayModes.GameCapsule.Title", "游戏常驻", "全屏胶囊", "游戏歌词", "遊戲常駐", "全螢幕膠囊", "game overlay", "fullscreen capsule");
-        Row("DisplayModes.GameCapsule.Click.Title", "全屏允许点击", "游戏切歌", "鼠标穿透", "允許點擊", "fullscreen controls", "click through");
+        Row("DisplayModes.GameCapsule.Style.Title", "仅切歌时", "切歌提示", "单行歌词", "完整胶囊", "僅切歌時", "單行歌詞", "完整膠囊", "track changes", "one lyric line", "full capsule");
+        Row("DisplayModes.GameCapsule.Position.Title", "游戏位置", "游戏角落", "遊戲位置", "fullscreen position", "game corner");
+        Row("DisplayModes.GameCapsule.Compact.Title", "精简歌词", "游戏单行", "精簡歌詞", "game lyrics", "compact overlay");
+        Row("DisplayModes.GameCapsule.Click.Title", "全屏允许点击", "游戏切歌", "鼠标穿透", "鼠标避让", "自动让开", "滑鼠避讓", "pointer", "允許點擊", "fullscreen controls", "click through");
+        Row("DisplayModes.GameCapsule.Paused.Title", "暂停常驻", "全屏暂停", "暫停常駐", "fullscreen pause");
+        Row("DisplayModes.GameCapsule.Motion.Title", "全屏动效", "游戏逐字高亮", "全螢幕動效", "fullscreen animation", "game highlight");
         Row("DisplayModes.Corner.Title", "左下角", "盲点", "贴边", "无边框", "左下角貼齊", "bottom left", "borderless");
         Row("Common.Group.MediaBarWidth", "宽度", "自动宽度", "尺寸", "长度", "width", "length");
         Row("DisplayModes.Width.Row.Fixed.Title", "固定宽度", "固定长度", "fixed width", "set fixed width");
@@ -409,6 +415,7 @@ public static class SettingsSearchIndex
         LyricSource(LyricsSourceCatalog.SodaMusic, "汽水", "汽水歌词", "汽水歌詞", "soda", "soda lyrics");
         LyricSource(LyricsSourceCatalog.Lrclib);
         Row("Lyrics.Folder.Title", "本地", "本機", "歌词文件夹", "lrc", "folder", "local");
+        Row("Lyrics.Folder.Embedded.Title", "内嵌歌词", "嵌入歌词", "音频标签", "內嵌歌詞", "embedded lyrics", "tags");
         Row("Lyrics.Row.MatchStrictness.Title", "匹配", "严格", "match", "strict");
         Row("Lyrics.Separators.Title", "艺术家分隔符", "藝術家分隔符", "歌手分隔符", "artist separators");
         Row("Lyrics.Sources.Reset.Title");
@@ -442,7 +449,7 @@ public static class SettingsSearchIndex
         Row("Appearance.Row.Backdrop.Title", "backdrop", "mica", "云母", "雲母", "acrylic", "亚克力", "壓克力", "背景材质", "背景材質");
         Row("Appearance.Row.BackdropTint.Title", "浓度", "濃度", "material concentration", "backdrop tint");
         Row("Appearance.Row.Accent.Title", "强调色", "accent");
-        Row("Appearance.Row.Motion.Title", "动效", "动画", "减少动画", "減少動畫", "关闭动画", "motion", "reduce motion");
+        Row("Appearance.Row.Motion.Title", "动效", "动画", "减少动画", "減少動畫", "关闭动画", "轻量动效", "輕量動效", "motion", "reduce motion", "reduced motion");
 
         Page(SettingsPageKey.Application);
         Group(0, "Common.Group.Application", "Search.Application.Application.Description", "应用", "應用程式", "Application");

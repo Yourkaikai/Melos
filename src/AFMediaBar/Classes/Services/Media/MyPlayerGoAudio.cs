@@ -1,5 +1,7 @@
 using System.IO;
 using System.Text.Json;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services.Lyrics;
 using Windows.Media;
 
 namespace AFMediaBar.Classes.Services;
@@ -11,6 +13,7 @@ namespace AFMediaBar.Classes.Services;
 internal static partial class MyPlayerGoAudio
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    private static readonly SemaphoreSlim LyricsGate = new(1, 1);
     internal enum Evidence { Unknown, Unavailable, Audio, Rejected }
 
     internal static bool IsSource(string? sourceId) =>
@@ -25,9 +28,51 @@ internal static partial class MyPlayerGoAudio
         if (!IsSource(sourceId) || string.IsNullOrWhiteSpace(title) ||
             playbackType is not (null or MediaPlaybackType.Music) || cancellationToken.IsCancellationRequested) return false;
 
+        var evidence = await QueryAsync(title, Gate, cancellationToken).ConfigureAwait(false);
+        return !cancellationToken.IsCancellationRequested && Accept(evidence, playbackType, artist, album);
+    }
+
+    internal static async Task<LyricsResult?> FindLyricsAsync(LyricsRequest request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!IsSource(request.SourceAppId) || string.IsNullOrWhiteSpace(request.Title)) return null;
+        LyricsResult? result = null;
+        var evidence = await QueryAsync(request.Title, LyricsGate, token, tags => result = ReadLyrics(tags, request))
+            .ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return evidence == Evidence.Audio ? result : null;
+    }
+
+    private static string? TagValue(JsonElement tags, string key)
+    {
+        foreach (var item in tags.EnumerateObject())
+            if (item.Name.Equals(key, StringComparison.OrdinalIgnoreCase) && item.Value.ValueKind == JsonValueKind.String)
+                return item.Value.GetString();
+        return null;
+    }
+
+    internal static LyricsResult? ReadLyrics(JsonElement tags, LyricsRequest request)
+    {
+        // A replacement file may have the same display title. Never accept a conflicting album or performer.
+        static bool Same(string a, string b) => a.Trim().Equals(b.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (TagValue(tags, "title") is { Length: > 0 } title && !SameTitle(request.Title, title)) return null;
+        if (TagValue(tags, "album") is { Length: > 0 } album && !string.IsNullOrWhiteSpace(request.Album) &&
+            !Same(album, request.Album)) return null;
+        if (TagValue(tags, "artist") is { Length: > 0 } artist && !string.IsNullOrWhiteSpace(request.Artist) &&
+            !Same(artist, request.Artist) &&
+            !QQMusicDesktopCatalog.MatchArtists(ArtistSeparatorPolicy.Split(request.Artist, request.ArtistSeparators),
+                ArtistSeparatorPolicy.Split(artist, request.ArtistSeparators), Same)) return null;
+        return MusicPlayer2LocalLyrics.ReadPlayerTags(tags.EnumerateObject()
+            .Where(item => item.Value.ValueKind == JsonValueKind.String && MusicPlayer2LocalLyrics.IsLyricsField(item.Name))
+            .Select(item => item.Value.GetString()!), request);
+    }
+
+    private static async Task<Evidence> QueryAsync(string title, SemaphoreSlim gate, CancellationToken cancellationToken,
+        Action<JsonElement>? onVerifiedTags = null)
+    {
         try
         {
-            if (!await Gate.WaitAsync(180, cancellationToken).ConfigureAwait(false)) return false;
+            if (!await gate.WaitAsync(180, cancellationToken).ConfigureAwait(false)) return Evidence.Rejected;
             // A blocked native call must retain the only slot until the worker actually returns.
             var worker = Task.Run(async () =>
             {
@@ -35,16 +80,15 @@ internal static partial class MyPlayerGoAudio
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     timeout.CancelAfter(220);
-                    var result = await ProbeAsync(title, timeout.Token).ConfigureAwait(false);
+                    var result = await ProbeAsync(title, timeout.Token, onVerifiedTags).ConfigureAwait(false);
                     return timeout.IsCancellationRequested ? Evidence.Rejected : result;
                 }
                 catch (Exception) { return Evidence.Rejected; } // Never log player metadata or pipe contents.
-                finally { Gate.Release(); }
+                finally { gate.Release(); }
             });
-            var evidence = await worker.WaitAsync(TimeSpan.FromMilliseconds(300), cancellationToken).ConfigureAwait(false);
-            return !cancellationToken.IsCancellationRequested && Accept(evidence, playbackType, artist, album);
+            return await worker.WaitAsync(TimeSpan.FromMilliseconds(300), cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { return false; }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { return Evidence.Rejected; }
     }
 
     // MyPlayerGO v0.2.1 mediaObserve only fills these tags for audio. Never override video or stale IPC.

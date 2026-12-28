@@ -599,12 +599,9 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             if (!seen.Add(candidate))
                 return;
 
-            if (!GetWindowRect(candidate, out var windowRect))
-                return;
-
             // 普通桌面窗口（TooTall / TooWide / 不重叠）在触碰 OpenProcess 或格式化日志前直接剔除，杜绝 Alt-Tab Z 序抖动刷屏与进程句柄开销。
             // Reject normal desktop windows (TooTall / TooWide / non-overlapping) before touching OpenProcess or formatting logs.
-            if (!TaskbarOverlayRangePolicy.TryResolve(windowRect, taskbarRect, orientation, out var range, out _))
+            if (!TryResolveOverlayBounds(candidate, hit, taskbarRect, orientation, out var windowRect, out var range))
                 return;
 
             // Geometry alone cannot distinguish an interactive taskbar widget from a floating toolbar.
@@ -668,6 +665,18 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             LastOverlaySignatures[taskbarHandle] = description;
         }
         AppLogService.Current?.Info("Taskbar", $"任务栏上的外部窗口 / foreign windows over the taskbar: {description}");
+    }
+
+    internal static bool TryResolveOverlayBounds(nint candidate, bool hit, RECT tray, LayoutOrientation orientation,
+        out RECT windowRect, out TaskbarPrimaryRange range)
+    {
+        range = default;
+        if (!GetWindowRect(candidate, out windowRect) ||
+            !TaskbarOverlayRangePolicy.TryResolve(windowRect, tray, orientation, out range)) return false;
+        // BUG-1379: the Z-order scan sees the whole outer HWND. Its clip can
+        // stop at the tray edge. Never discard a real hit or a partial overlap.
+        return hit || !DisplayMonitorService.TryReadWindowClip(candidate, windowRect, out var clip, out _) ||
+            (clip.Left < tray.Right && clip.Right > tray.Left && clip.Top < tray.Bottom && clip.Bottom > tray.Top);
     }
 
     /// <summary>
@@ -998,29 +1007,36 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
     internal static bool HasClassicTaskList(IntPtr taskbar)
     {
         if (taskbar == IntPtr.Zero) return false;
-        var rebar = FindWindowEx(taskbar, IntPtr.Zero, "ReBarWindow32", null);
-        var worker = FindWindowEx(taskbar, IntPtr.Zero, "WorkerW", null);
-        if (worker != 0 && IsWindowVisible(worker))
+        if (!HasVisibleList(taskbar, "ReBarWindow32", "MSTaskSwWClass") &&
+            !HasVisibleList(taskbar, "WorkerW", "MSTaskListWClass")) return false;
+
+        // BUG-1382: centered Win11 also exposes the visible legacy band. A
+        // full-size XAML surface supersedes it, even inside a secondary host.
+        if (!GetWindowRect(taskbar, out var tray) || tray.Right <= tray.Left || tray.Bottom <= tray.Top)
+            return true;
+        return !HasXamlTaskbarHost(taskbar, tray);
+
+        static bool HasVisibleList(nint tray, string container, string list)
         {
-            var secondary = FindWindowEx(worker, 0, "MSTaskListWClass", null);
-            if (secondary != 0 && IsWindowVisible(secondary)) return true;
+            var parent = FindWindowEx(tray, 0, container, null);
+            if (parent == 0 || !IsWindowVisible(parent)) return false;
+            var child = FindWindowEx(parent, 0, list, null);
+            return child != 0 && IsWindowVisible(child);
         }
-        if (rebar == IntPtr.Zero || !IsWindowVisible(rebar)) return false;
-        var list = FindWindowEx(rebar, IntPtr.Zero, "MSTaskSwWClass", null);
-        return list != IntPtr.Zero && IsWindowVisible(list);
     }
 
-    private static bool HasXamlTaskbarHost(IntPtr taskbarHandle) =>
-        taskbarHandle != IntPtr.Zero &&
-        HasDescendantWithClass(taskbarHandle, "Windows.UI.Composition.DesktopWindowContentBridge", maxDepth: 6);
+    private const string XamlBridgeClass = "Windows.UI.Composition.DesktopWindowContentBridge";
 
-    private static bool HasDescendantWithClass(IntPtr parent, string className, int maxDepth)
+    private static bool HasXamlTaskbarHost(nint parent, RECT? requiredBounds = null, int maxDepth = 6)
     {
         if (parent == IntPtr.Zero || maxDepth <= 0)
             return false;
 
-        if (FindWindowEx(parent, IntPtr.Zero, className, null) != IntPtr.Zero)
-            return true;
+        for (nint bridge = 0; (bridge = FindWindowEx(parent, bridge, XamlBridgeClass, null)) != 0;)
+        {
+            if (requiredBounds is not { } bounds || Covers(bridge, bounds))
+                return true;
+        }
 
         if (maxDepth == 1)
             return false;
@@ -1029,11 +1045,19 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
              child != IntPtr.Zero;
              child = FindWindowEx(parent, child, null, null))
         {
-            if (HasDescendantWithClass(child, className, maxDepth - 1))
+            // A nested surface cannot extend beyond its parent. Skip the
+            // notification area, clock and other partial or hidden branches.
+            if (requiredBounds is { } bounds && !Covers(child, bounds)) continue;
+            if (HasXamlTaskbarHost(child, requiredBounds, maxDepth - 1))
                 return true;
         }
 
         return false;
+
+        static bool Covers(nint window, RECT tray) =>
+            IsWindowVisible(window) && GetWindowRect(window, out var surface) &&
+            surface.Left <= tray.Left && surface.Right >= tray.Right &&
+            surface.Top <= tray.Top && surface.Bottom >= tray.Bottom;
     }
 
     internal static bool IsWindowCloaked(IntPtr hwnd)

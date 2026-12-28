@@ -48,6 +48,9 @@ public readonly record struct FullPanelPresentationSettings
     /// <summary>当视觉主题为 <see cref="PlayerVisualTheme.SolidColor"/> 时，展开卡片与桌面卡片使用的自定义纯色底色（#RRGGBB）。 / Custom solid background hex color (#RRGGBB) used by expanded and desktop cards when <see cref="PlayerVisualTheme.SolidColor"/> is selected.</summary>
     public string SolidBackgroundColor { get; init; } = DefaultSolidBackgroundColorHex;
 
+    /// <summary>卡片当前句的首选颜色，空值跟随卡片配色。 / Preferred current line color on both cards, or null for automatic ink.</summary>
+    public string? CardLyricColor { get; init; }
+
     /// <summary>纯色主题是否默认根据当前专辑封面自动提取单色（开启时切歌平滑换色，关闭或手动调色后使用 <see cref="SolidBackgroundColor"/>）。 / Whether <see cref="PlayerVisualTheme.SolidColor"/> automatically samples a clean solid pigment from the active album cover by default (falls back to <see cref="SolidBackgroundColor"/> when disabled or without artwork).</summary>
     public bool SolidFollowArtwork { get; init; } = true;
 
@@ -79,6 +82,8 @@ public readonly record struct FullPanelPresentationSettings
         CausticsMaterial = CausticsMaterial.Normalize(GradFlowMaterialSettings.Caustics),
         AuroraMaterial = AuroraMaterial.Normalize(),
         VisualTheme = Enum.IsDefined(VisualTheme) ? VisualTheme : PlayerVisualTheme.Default,
+        CardLyricColor = Classes.Utils.ColorHex.TryParse(CardLyricColor, out var lyricColor)
+            ? Classes.Utils.ColorHex.Format(lyricColor) : null,
         SolidBackgroundColor = Classes.Utils.ColorHex.TryParse(SolidBackgroundColor, out var solidColor)
             ? Classes.Utils.ColorHex.Format(solidColor)
             : DefaultSolidBackgroundColorHex,

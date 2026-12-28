@@ -9,6 +9,7 @@ namespace AFMediaBar.Views.Windows;
 public partial class TaskbarWindow
 {
     private GameCapsuleWindow? _gameCapsule;
+    private readonly GameTrackNotice _gameNotice = new();
     private GameCapsuleWindow? _floating;
     private GameCapsuleWindow? _pulling;
     private double _pullAnchor;
@@ -97,17 +98,27 @@ public partial class TaskbarWindow
         capsule?.Close();
     }
 
-    private void SyncGameCapsule(nint foreground)
+    private void SyncGameCapsule(nint foreground, bool isGame = false)
     {
+        var profile = SettingsManager.Current.TaskbarExperience;
+        bool replaceFloating = false;
         if (_floating != null)
         {
-            _floating.SetPassive(_floating.CoveredBy(foreground));
+            bool covered = _floating.CoveredBy(foreground);
+            // Park the desktop surface intact. Only its own host may replace it
+            // with the game profile while the game covers that monitor.
+            replaceFloating = covered && isGame && profile.GameModeEnabled;
+            _floating.SetExclusiveFullscreen(covered && IsExclusiveFullscreenReported());
+            _floating.SetPassive(covered, isGame && !replaceFloating);
             UpdateAudioSampling();
-            DismissGameCapsule();
-            return;
+            if (!replaceFloating)
+            {
+                DismissGameCapsule();
+                return;
+            }
         }
         if (foreground == 0 || _capsuleDisabled || _isClosing || _isEnvironmentSuspended ||
-            !SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled ||
+            !profile.ShowOnFullscreen(isGame) ||
             !SettingsManager.Current.TaskbarBarEnabled || FocusFlightTransitionWindow.IsFlightActive)
         {
             DismissGameCapsule();
@@ -115,15 +126,15 @@ public partial class TaskbarWindow
         }
 
         // BUG-698: a paused session can stay connected throughout an entire movie.
-        // Never create an overlay for it, including after changing screens.
-        bool playing = _lastSnapshot.IsConnected && _lastSnapshot.IsPlaying;
-        if (_gameCapsule == null && !playing) return;
+        // Only the separate opt-in keeps that track visible.
+        bool showTrack = GameCapsuleWindow.CanShowTrack(_lastSnapshot, profile);
+        if (_gameCapsule == null && !showTrack) return;
 
         // Use a single owner even when the taskbar has been enabled on several
         // monitors. Do not depend on Explorer keeping the covered host visible.
         var owner = Application.Current.Windows.OfType<TaskbarWindow>().FirstOrDefault(
             w => !w._isClosing && !w._capsuleDisabled && !w._isEnvironmentSuspended && w.IsLoaded);
-        if (owner != this || Application.Current.Windows.OfType<TaskbarWindow>().Any(w => w._floating != null))
+        if (!replaceFloating && (owner != this || Application.Current.Windows.OfType<TaskbarWindow>().Any(w => w._floating != null)))
         {
             DismissGameCapsule();
             return;
@@ -135,18 +146,23 @@ public partial class TaskbarWindow
             return;
         }
         if (_gameCapsule != null && !_gameCapsule.Matches(foreground,screen)) DismissGameCapsule();
+        _gameCapsule?.SetExclusiveFullscreen(IsExclusiveFullscreenReported());
         if (!_lastSnapshot.IsConnected)
         {
             // Only a matching, already-present overlay can wait through a track change.
             _gameCapsule?.DeferDisconnect();
             return;
         }
-        if (_gameCapsule != null || !playing) return;
+        if (_gameCapsule != null || !showTrack) return;
+        if (profile.TrackNoticeOnly && !_gameNotice.Observe(foreground, _lastSnapshot, Environment.TickCount64)) return;
         _gameCapsule = CreateCapsule(foreground,screen);
+        _gameCapsule.ApplyBackgroundPruneLevel(_backgroundPruneLevel);
+        _gameCapsule.Controls.AudioPresentationChanged += OnAudioPresentationChanged;
+        UpdateAudioSampling();
     }
 
     private GameCapsuleWindow CreateCapsule(nint foreground, MonitorUtil.MonitorInfo screen) =>
-        PresentCapsule(new GameCapsuleWindow(foreground, screen, _mediaSessions));
+        PresentCapsule(new GameCapsuleWindow(foreground, screen, _mediaSessions, _gameNotice));
 
     private GameCapsuleWindow PresentCapsule(GameCapsuleWindow window)
     {
@@ -187,7 +203,12 @@ public partial class TaskbarWindow
                 // Rebuild the native input region after the floating HWND has retired.
                 if (restore && !HostUnavailable) Dispatcher.BeginInvoke(UpdatePosition, System.Windows.Threading.DispatcherPriority.Input);
             }
-            if (ReferenceEquals(_gameCapsule,window)) _gameCapsule = null;
+            if (window.Automatic)
+            {
+                window.Controls.AudioPresentationChanged -= OnAudioPresentationChanged;
+                if (ReferenceEquals(_gameCapsule,window)) _gameCapsule = null;
+                UpdateAudioSampling();
+            }
         };
         try
         {

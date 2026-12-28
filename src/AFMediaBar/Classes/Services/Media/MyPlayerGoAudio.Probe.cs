@@ -22,7 +22,8 @@ internal static partial class MyPlayerGoAudio
             long.TryParse(tail[1..], NumberStyles.None, CultureInfo.InvariantCulture, out var sequence) && sequence > 0;
     }
 
-    private static async Task<Evidence> ProbeAsync(string title, CancellationToken token)
+    private static async Task<Evidence> ProbeAsync(string title, CancellationToken token,
+        Action<JsonElement>? onVerifiedTags = null)
     {
         token.ThrowIfCancellationRequested();
         var pid = FindPlayer(out var children);
@@ -47,7 +48,7 @@ internal static partial class MyPlayerGoAudio
             connected = true;
             if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) || !children.Contains(server))
                 return Evidence.Rejected;
-            return await ReadAsync(pipe, title, token).ConfigureAwait(false) ? Evidence.Audio : Evidence.Rejected;
+            return await ReadAsync(pipe, title, token, onVerifiedTags).ConfigureAwait(false) ? Evidence.Audio : Evidence.Rejected;
         }
         catch (UnauthorizedAccessException) when (!connected) { return Evidence.Unavailable; }
         catch (Exception ex) when (ex is IOException or TimeoutException or JsonException)
@@ -65,12 +66,24 @@ internal static partial class MyPlayerGoAudio
 
         """u8.ToArray();
 
-    internal static async Task<bool> ReadAsync(Stream stream, string expected, CancellationToken token)
+    // Only the selected recording's lyric lookup asks for tags. Keeping the classification
+    // request separate means a corrupt or oversized lyrics field cannot hide a valid player.
+    private static readonly byte[] LyricsQuery = """
+        {"command":["get_property","media-title"],"request_id":1}
+        {"command":["get_property","metadata"],"request_id":2}
+        {"command":["get_property","track-list"],"request_id":3}
+        {"command":["get_property","media-title"],"request_id":4}
+
+        """u8.ToArray();
+
+    internal static async Task<bool> ReadAsync(Stream stream, string expected, CancellationToken token,
+        Action<JsonElement>? onVerifiedTags = null)
     {
-        await stream.WriteAsync(Query, token).ConfigureAwait(false);
+        await stream.WriteAsync(onVerifiedTags is null ? Query : LyricsQuery, token).ConfigureAwait(false);
         var buffer = new byte[65536];
         int end = 0, start = 0, next = 1;
         string? title = null, tag = null;
+        JsonElement tags = default;
         while (end < buffer.Length)
         {
             int count = await stream.ReadAsync(buffer.AsMemory(end), token).ConfigureAwait(false);
@@ -104,11 +117,20 @@ internal static partial class MyPlayerGoAudio
                         title = data.GetString();
                         if (string.IsNullOrWhiteSpace(title)) return false;
                         break;
-                    case 2: tag = data.GetString(); break;
+                    case 2:
+                        if (onVerifiedTags is null) tag = data.GetString();
+                        else if (data.ValueKind == JsonValueKind.Object)
+                        {
+                            tags = data.Clone();
+                            tag = TagValue(tags, "title");
+                        }
+                        break;
                     case 3: if (!AudioTracks(data)) return false; break;
                     case 4:
-                        return !token.IsCancellationRequested && title == data.GetString() &&
-                            (SameTitle(expected, title) || SameTitle(expected, tag));
+                        if (token.IsCancellationRequested || title != data.GetString() ||
+                            !(SameTitle(expected, title) || SameTitle(expected, tag))) return false;
+                        if (tags.ValueKind == JsonValueKind.Object) onVerifiedTags?.Invoke(tags);
+                        return true;
                 }
             }
             if (start > 0)

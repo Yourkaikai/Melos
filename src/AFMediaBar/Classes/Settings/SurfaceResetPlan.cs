@@ -66,8 +66,14 @@ internal sealed class SurfaceResetPlan
 
         Capsule("Settings.Capsule.Taskbar", (a, b) => a with
         {
+            GameModeEnabled = b.GameModeEnabled,
+            GameCapsulePosition = b.GameCapsulePosition,
+            GameCapsule = b.GameCapsule,
             FullscreenCapsuleEnabled = b.FullscreenCapsuleEnabled,
             FullscreenCapsuleClickable = b.FullscreenCapsuleClickable,
+            FullscreenCapsuleKeepPaused = b.FullscreenCapsuleKeepPaused,
+            FullscreenCapsuleMotion = b.FullscreenCapsuleMotion,
+            FullscreenCapsuleCompact = b.FullscreenCapsuleCompact,
             FullscreenPosition = b.FullscreenPosition,
             TaskbarCornerEnabled = b.TaskbarCornerEnabled,
             FloatingCapsuleEnabled = b.FloatingCapsuleEnabled,
@@ -147,6 +153,7 @@ internal sealed class SurfaceResetPlan
             a.FullPanelPresentation = a.FullPanelPresentation with
             {
                 VisualTheme = source.VisualTheme, UseFocusPalette = source.UseFocusPalette,
+                CardLyricColor = source.CardLyricColor,
                 SolidBackgroundColor = source.SolidBackgroundColor, SolidFollowArtwork = source.SolidFollowArtwork
             };
         });

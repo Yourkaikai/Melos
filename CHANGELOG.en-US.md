@@ -2,6 +2,17 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.26
+
+- Right-click the capsule or the tray icon to turn on Game Mode. In a detected fullscreen game, choose one line of lyrics, brief track announcements, or the full capsule.
+- The game capsule remembers its own position and moves out of the way when clicks are disabled. You can also keep the fullscreen capsule visible while paused and retain word highlighting and lighting effects.
+- Focus mode adds Ice Blue Mist and refreshes Reeded Glass with an icy blue palette. The mist scene starts with whole lines and remembers your choice separately. You can also turn off the way backgrounds pulse with the beat.
+- Hover over the capsule or tray icon for a preview filled with cover art. Short titles appear larger and long titles wrap.
+- Prefer embedded lyrics from matching audio files in your local lyrics folder. Melos can also read the current track's embedded lyrics directly from MyPlayerGO.
+- Choose the current line color for the expanded and desktop cards. Appearance now explains why motion is reduced and links to the relevant setting.
+- Improved capsule visibility when opening Start over a browser, kept short lines from pulling the auto-sized capsule to the right, and reduced the risk of an invisible capsule blocking clicks in exclusive fullscreen.
+- When changing lyrics, Melos now distinguishes connection failures, disabled sources, and searches with no matches.
+
 ## V2.0.25
 
 - Reduced brief flickers of the capsule when clicking Start or a taskbar icon, especially on high refresh rate displays.

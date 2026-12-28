@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Interop;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -12,6 +13,63 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass, DoNotParallelize]
 public sealed class TaskbarPlacementRecoveryTests
 {
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bug1379_ClippedShellOverlayCannotConsumeTheLastSlot(bool vertical)
+    {
+        using var tray = TestTrayDocking.VisibleTray("Tray", vertical ? 48 : 1280, vertical ? 1280 : 48);
+        using var flyout = TestTrayDocking.VisibleTray("Shell flyout", vertical ? 124 : 400, vertical ? 400 : 124);
+        Assert.IsTrue(GetWindowRect(tray.Handle, out var bar));
+        Assert.IsTrue(SetWindowPos(flyout.Handle, 0, bar.Left - (vertical ? 100 : 0),
+            bar.Top - (vertical ? 0 : 100), 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER));
+        Assert.IsTrue(GetWindowRect(flyout.Handle, out var frame));
+        Assert.IsTrue(TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner("ShellHost", frame, bar));
+        var dock = new TaskbarDockService(new DisplayMonitorService());
+        var axis = vertical ? LayoutOrientation.Vertical : LayoutOrientation.Horizontal;
+        int Available(bool hit)
+        {
+            bool occupied = TaskbarOccupiedAreaProbe.TryResolveOverlayBounds(flyout.Handle, hit, bar, axis, out _, out var range);
+            Assert.IsTrue(TaskbarOccupiedAreaProbe.TryCalculateSafeRanges(1280, [new(400, 1280)],
+                occupied ? [range] : [], 6, 6, out var slots));
+            return slots.Sum(s => s.Length);
+        }
+        Assert.AreEqual(0, Available(false));
+        var clip = new RECT { Right = vertical ? 100 : 400, Bottom = vertical ? 400 : 100 };
+        Assert.IsTrue(dock.ApplyInputRegion(flyout.Handle, [clip]));
+        Assert.AreEqual(0, Available(true), "A real hit is stronger evidence than the geometry sample.");
+        Assert.AreEqual(388, Available(false));
+        if (vertical) clip.Right++; else clip.Bottom++;
+        Assert.IsTrue(dock.ApplyInputRegion(flyout.Handle, [clip]));
+        Assert.AreEqual(0, Available(false));
+    }
+
+    [STATestMethod]
+    public void Bug1381_FullSizeWindowClippedToWorkingAreaDoesNotHideTaskbar()
+    {
+        using var browser = TestTrayDocking.VisibleTray("Browser", 1920, 1080);
+        var dock = new TaskbarDockService(new DisplayMonitorService());
+        Assert.IsTrue(GetWindowRect(browser.Handle, out var frame));
+        var screen = new MONITORINFOEX { rcMonitor = frame, rcWork = frame with { Bottom = frame.Bottom - 48 } };
+        bool Covers() => DisplayMonitorService.CoversDisplay(browser.Handle,
+            GetWindowLong(browser.Handle, GWL_STYLE), frame, screen);
+        Assert.IsTrue(Covers());
+        var content = new RECT { Right = 1920, Bottom = 1032 };
+        Assert.IsTrue(dock.ApplyInputRegion(browser.Handle, [content]));
+        Assert.IsFalse(Covers());
+        screen.rcWork = frame;
+        Assert.IsTrue(Covers(), "Auto-hide leaves no reserved strip to disprove fullscreen.");
+        screen.rcWork.Bottom -= 48;
+        content.Bottom++;
+        Assert.IsTrue(dock.ApplyInputRegion(browser.Handle, [content]));
+        Assert.IsTrue(Covers(), "Never float above a window extending into the tray.");
+        Assert.IsTrue(dock.ApplyInputRegion(browser.Handle, []));
+        Assert.IsTrue(Covers(), "An empty transitional clip does not authorize a reveal.");
+        content.Bottom = 1080;
+        Assert.IsTrue(dock.ApplyInputRegion(browser.Handle, [content]));
+        Assert.IsTrue(Covers());
+    }
+
     [TestMethod]
     public void Bug131_OnlyLostOrReassignedChildrenAreReplaced()
     {
@@ -222,6 +280,33 @@ public sealed class TaskbarPlacementRecoveryTests
     }
 
     [STATestMethod]
+    public void Bug1380_DemotionCannotLeaveCapsuleInFrontOfAnOverlappingMenu()
+    {
+        using var imeOwner = TestTrayDocking.VisibleTray("STA", 1, 1);
+        using var menu = TestTrayDocking.VisibleTray("Menu");
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = TestTrayDocking.VisibleTray("Capsule");
+        Assert.IsTrue(new TestDock().DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        const uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200;
+        Assert.IsTrue(SetWindowPos(menu.Handle, 0, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(tray.Handle, menu.Handle, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPos(child.Handle, -1, 0, 0, 0, 0, flags | SWP_HIDEWINDOW));
+        Assert.IsFalse(TaskbarDockService.SameDockBand(binding));
+        bool accepted = TaskbarDockService.TryPositionWithoutNeighbor(binding, default, false, menu.Handle, 5);
+        Assert.IsTrue(TaskbarDockService.SameDockBand(binding));
+        Assert.IsFalse(IsWindowVisible(child.Handle));
+        var order = new List<nint>();
+        Assert.IsTrue(EnumWindows((h, _) =>
+        {
+            if (h == tray.Handle || h == child.Handle || h == menu.Handle) order.Add(h);
+            return true;
+        }, 0));
+        if (accepted) CollectionAssert.AreEqual(new[] { menu.Handle, child.Handle, tray.Handle }, order);
+        Assert.AreEqual(menu.Handle, order[0], "Even on denial the menu must stay above the capsule.");
+    }
+
+    [STATestMethod]
     public void Bug1140_DeniedNeighborRespectsBothTrayBandsBeforeReveal()
     {
         using var tray = TestTrayDocking.VisibleTray("Independent tray");
@@ -342,6 +427,13 @@ public sealed class TaskbarPlacementRecoveryTests
             Assert.AreEqual(expected ? area : default, measured);
         }
 
+        var unstable = area with { Top = area.Top + 1 };
+        Assert.IsFalse(placement.TryMeasure(dock, binding, unstable, 1, previous, out _, out _));
+        Assert.AreEqual(binding, placement.AwaitingOrder);
+        placement.Invalidate();
+        Assert.IsNull(placement.AwaitingOrder);
+        Assert.IsFalse(placement.TryMeasure(dock, binding, unstable, 1, previous with { Parent = menu.Handle }, out _, out _));
+        Assert.IsNull(placement.AwaitingOrder);
         Check(null, false);
         Check(previous with { Parent = menu.Handle }, false);
         Check(previous with { Child = menu.Handle }, false);
@@ -351,6 +443,8 @@ public sealed class TaskbarPlacementRecoveryTests
         Check(previous, false);
         dock.Scale = 1;
         Check(previous, true);
+        // A later paint-region check can still invalidate a deferred placement.
+        Assert.AreEqual(binding, placement.AwaitingOrder);
         Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion((child.Handle, true, 4, 3, 127, 37)));
         Assert.IsTrue(IsWindowVisible(child.Handle));
 
@@ -370,6 +464,11 @@ public sealed class TaskbarPlacementRecoveryTests
         Assert.IsTrue(SetWindowPos(child.Handle, -2, 0, 0, 0, 0, flags | SWP_HIDEWINDOW));
         Assert.IsFalse(failed.TryMeasure(dock, binding, area, 1, null, out _, out _));
         Assert.AreEqual(binding, failed.AwaitingOrder);
+        // BUG-1378: a transitory geometry mismatch during the menu animation must
+        // not disarm the next same-tray reorder after the six timer checks.
+        Assert.IsFalse(failed.TryMeasure(dock, binding, unstable, 1, null, out _, out _));
+        Assert.AreEqual(binding, failed.AwaitingOrder);
+        Assert.IsFalse(IsWindowVisible(child.Handle));
         blockOrder = false;
         Assert.IsTrue(failed.TryMeasure(dock, binding, area, 1, null, out var recovered, out var deferred));
         Assert.IsFalse(deferred);
@@ -377,7 +476,12 @@ public sealed class TaskbarPlacementRecoveryTests
         Assert.IsFalse(IsWindowVisible(child.Handle), "Measurement must not reveal the popup.");
         Assert.IsFalse(TaskbarHostMessagePolicy.CanRecheckDock(false, failed.AwaitingOrder, binding));
         Assert.IsTrue(TaskbarHostMessagePolicy.CanRecheckDock(true, null, binding));
+        // The first placement after leaving fullscreen has a measured viewport
+        // but no visible child. A denial may only authorize another measurement.
+        placement.Invalidate();
         Check(previous, false);
+        Assert.IsTrue(TaskbarHostMessagePolicy.CanRecheckDock(false, placement.AwaitingOrder, binding));
+        Assert.IsFalse(IsWindowVisible(child.Handle));
         Assert.IsTrue(SetWindowPos(child.Handle, -2, 0, 0, 0, 0, flags | SWP_SHOWWINDOW));
         deny = false;
         Check(previous, true);

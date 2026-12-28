@@ -526,6 +526,12 @@ public enum CapsuleMotionMode
     KineticStage = 1
 }
 
+/// <summary>游戏中持续显示的内容或短时换曲提示。 / Continuous game content or a brief track notice.</summary>
+public enum GameCapsuleStyle { Lyrics, TrackNotice, Full }
+
+/// <summary>游戏中的内容和交互不改动普通全屏偏好。 / Game choices are separate from other fullscreen apps.</summary>
+public readonly record struct GameCapsuleOptions(GameCapsuleStyle Style, bool Clickable, bool KeepPaused, bool Motion);
+
 /// <summary>自动全屏胶囊在可拖动区域内的相对位置。 / Relative position in the fullscreen overlay's available travel.</summary>
 public readonly record struct FullscreenCapsulePosition(double X, double Y);
 
@@ -606,6 +612,40 @@ public readonly record struct TaskbarExperienceSettings(
 
     /// <summary>在前台全屏应用上保留歌词胶囊。 / Mirror the capsule over a fullscreen app.</summary>
     public bool FullscreenCapsuleEnabled { get; init; }
+
+    /// <summary>优先使用独立的游戏布局。 / Restrict the overlay to games without changing other fullscreen preferences.</summary>
+    public bool GameModeEnabled { get; init; }
+
+    /// <summary>游戏默认单行、穿透，不沿用看视频时的交互选择。 / Games start with one click-through lyric line.</summary>
+    public GameCapsuleOptions GameCapsule { get; init; }
+
+    /// <summary>游戏独立记忆位置，初始在右上角。 / Remember a separate game position, initially top right.</summary>
+    public FullscreenCapsulePosition? GameCapsulePosition { get; init; } = new(1, 0);
+
+    internal bool OverlayEnabled => GameModeEnabled || FullscreenCapsuleEnabled;
+    internal bool ShowOnFullscreen(bool isGame) => GameModeEnabled ? isGame : FullscreenCapsuleEnabled;
+    internal bool TrackNoticeOnly => GameModeEnabled && GameCapsule.Style == GameCapsuleStyle.TrackNotice;
+    internal bool OverlayCompact => GameModeEnabled ? GameCapsule.Style != GameCapsuleStyle.Full : FullscreenCapsuleCompact;
+    internal bool OverlayClickable => GameModeEnabled ? !TrackNoticeOnly && GameCapsule.Clickable : FullscreenCapsuleClickable;
+    internal bool OverlayKeepPaused => GameModeEnabled ? !TrackNoticeOnly && GameCapsule.KeepPaused : FullscreenCapsuleKeepPaused;
+    internal bool OverlayMotion => GameModeEnabled ? !TrackNoticeOnly && GameCapsule.Motion : FullscreenCapsuleMotion;
+    internal FullscreenCapsulePosition? OverlayPosition => GameModeEnabled ? GameCapsulePosition : FullscreenPosition;
+
+    internal TaskbarExperienceSettings WithOverlayPosition(FullscreenCapsulePosition? position) =>
+        GameModeEnabled ? this with { GameCapsulePosition = position } : this with { FullscreenPosition = position };
+
+    internal TaskbarExperienceSettings WithOverlayCompact(bool compact) =>
+        GameModeEnabled ? this with { GameCapsule = GameCapsule with { Style = compact ? GameCapsuleStyle.Lyrics : GameCapsuleStyle.Full } }
+            : this with { FullscreenCapsuleCompact = compact };
+
+    /// <summary>全屏时暂停也保留已连接的歌曲。 / Keep a connected track visible when paused in fullscreen.</summary>
+    public bool FullscreenCapsuleKeepPaused { get; init; }
+
+    /// <summary>允许可见的全屏胶囊使用任务栏动效。 / Let the visible overlay use normal capsule motion.</summary>
+    public bool FullscreenCapsuleMotion { get; init; }
+
+    /// <summary>自动全屏胶囊只保留当前行、封面和主动开启的播控。 / Simplify only the automatic overlay to one line, artwork and opt-in transport.</summary>
+    public bool FullscreenCapsuleCompact { get; init; }
 
     /// <summary>首次拖动前使用底部居中位置。 / Use bottom center until the first successful fullscreen drag.</summary>
     public FullscreenCapsulePosition? FullscreenPosition { get; init; }
@@ -793,6 +833,9 @@ public readonly record struct TaskbarExperienceSettings(
             PerformanceVisible = false,
             FloatingCapsulePosition = FloatingCapsulePosition is { X: >= 0 and <= 1, Y: >= 0 and <= 1, DeviceId.Length: > 0 and <= 128 }
                 ? FloatingCapsulePosition : null,
+            GameCapsule = Enum.IsDefined(GameCapsule.Style) ? GameCapsule : default,
+            GameCapsulePosition = GameCapsulePosition is null or { X: >= 0 and <= 1, Y: >= 0 and <= 1 }
+                ? GameCapsulePosition : new(1, 0),
             FullscreenPosition = FullscreenPosition is { X: >= 0 and <= 1, Y: >= 0 and <= 1 } ? FullscreenPosition : null,
             // schema 7 及更早的设置文件没有该字段，反序列化得到 0；0 与任何合法值都不同，因此回退到默认值。
             // Settings files up to schema 7 lack this field and deserialize it as 0; 0 is outside every legal value, so it

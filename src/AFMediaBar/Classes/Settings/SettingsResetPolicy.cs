@@ -16,6 +16,7 @@ internal static class SettingsResetPolicy
         result.QuickLaunch = data.QuickLaunch;
         result.LyricTimingOffsets = data.LyricTimingOffsets;
         result.LyricsFolder = data.LyricsFolder;
+        result.PreferEmbeddedLyrics = data.PreferEmbeddedLyrics;
         result.SongLyricsChoices = data.SongLyricsChoices;
         result.PlayerLyricTimingOffsets = data.PlayerLyricTimingOffsets;
         result.Update = data.Update with { AutoCheckEnabled = preferences.Update.AutoCheckEnabled };

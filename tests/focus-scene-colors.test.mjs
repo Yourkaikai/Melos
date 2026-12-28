@@ -28,9 +28,9 @@ const grey = { start: '#161616', mid: '#252525', end: '#111111', accent: '#51515
 const level = ([r, g, b]) => .213 * r + .715 * g + .072 * b;
 const chroma = c => Math.max(...c) - Math.min(...c);
 
-test('all 18 non-silk materials take live sleeve colours and restore the exact preset when disabled', () => {
+test('all 19 non-silk materials take live sleeve colours and restore the exact preset when disabled', () => {
   const { materials, flow, album, presets, paint } = setup();
-  assert.equal(materials.length, 18);
+  assert.equal(materials.length, 19);
   for (const [id, preset] of Object.entries(presets)) {
     if (preset.type === 'silk') assert.equal(paint(id, rose), null);
   }
@@ -72,7 +72,7 @@ test('paper and ink, light sources, water, contour lines and smoke have independ
     const [sea, depth, crest] = colors('lagoon');
     const [resin, shade, glow] = colors('amber');
     assert.ok(level(depth) > level(shade) && level(sea) > level(resin) && level(crest) > level(glow));
-    for (const id of ['magma', 'cathedral', 'atlas', 'maelstrom', 'twilight', 'andromeda', 'reeded', 'sahara']) {
+    for (const id of ['magma', 'cathedral', 'atlas', 'maelstrom', 'twilight', 'andromeda', 'reeded', 'icecloud', 'sahara']) {
       const [body, shadow, peak] = colors(id).map(level);
       assert.ok(shadow < .11 && shadow + .10 < body && body + .12 < peak, id);
     }
@@ -96,7 +96,8 @@ test('light pink reflections stay warm and amber retains honey highlights on red
   const { paint } = setup();
   const glass = paint('reeded', rose).colors[0];
   const curtain = paint('borealis', rose).colors[2];
-  for (const [r, g, b] of [glass, curtain]) assert.ok(r > g && g > b);
+  assert.ok(glass[0] > glass[2] && glass[2] > glass[1] && glass[1] > .42, 'milk pink, without a violet shadow');
+  assert.ok(curtain[0] > curtain[1] && curtain[1] > curtain[2]);
   const [amber, , glint] = paint('amber', rose).colors;
   const [ruby, , redGlint] = paint('amber', red).colors;
   assert.ok(amber[1] > ruby[1] + .12);
@@ -119,6 +120,27 @@ test('warm, cool and monochrome sleeves leave the water, dunes, resin and map di
   }
   // A blue or red sleeve can still change the colour of light on the same water.
   assert.ok(paint('lagoon', red).colors[2][0] > paint('lagoon', blue).colors[2][0]);
+});
+
+test('ribbon materials color the whole band but leave the words over a near-black floor', () => {
+  const { paint, stages } = setup();
+  const yellow = { ...rose, start: '#FFE9B0', mid: '#FFDB7E', end: '#FFD170', accent: '#FFA939' };
+  assert.equal(stages.reeded.inkVariant, 'fluted');
+  assert.equal(stages.icecloud.inkVariant, 'billow');
+  assert.equal(stages.mystic.inkVariant, 'smoke');
+  for (const id of ['reeded', 'icecloud']) {
+    for (const palette of [grey, red, blue, rose, yellow]) {
+      const { ribbon } = paint(id, palette);
+      assert.equal(ribbon.length, 5);
+      assert.ok(level(ribbon[0]) < .085 && level(ribbon[4]) > .93);
+      assert.ok(ribbon.every((stop, i) => !i || level(stop) > level(ribbon[i - 1])));
+    }
+    const pink = paint(id, rose).ribbon;
+    assert.ok(pink.slice(1,4).every(([r,g,b]) => r > b && b > g));
+    const gold = paint(id, yellow).ribbon;
+    assert.ok(gold[1][0] > 2 * gold[1][1] && gold[2][1] > .8 && gold[2][2] < .13);
+    assert.ok(paint(id, grey).ribbon.every(c => chroma(c) < .001));
+  }
 });
 
 test('rapid switches and a photo hold keep the displayed mix until playback resumes', () => {

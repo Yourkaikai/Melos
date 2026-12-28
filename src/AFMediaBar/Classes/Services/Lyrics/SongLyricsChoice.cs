@@ -35,9 +35,10 @@ public sealed record SongLyricsChoice(string Track, string Provider, string Entr
     internal bool Valid =>
         (OverlayTrack is null || OverlayTrack.Length == 64 && OverlayTrack.All(char.IsAsciiHexDigit)) &&
         Track is { Length: 64 } && Track.All(char.IsAsciiHexDigit) &&
-        (LyricsSourceCatalog.IsKnown(Provider) || Provider == LocalLyricsFolder.Provider &&
-            Entry is { Length: 82 } && Entry.StartsWith("LocalSidecar:file:", StringComparison.Ordinal) &&
-            Entry.AsSpan(18).IndexOfAnyExcept("0123456789ABCDEF") < 0) && Entry is { Length: > 0 and <= 256 } &&
+        (LyricsSourceCatalog.IsKnown(Provider) || Provider is LocalLyricsFolder.Provider or LocalLyricsFolder.Embedded &&
+            Entry is not null && Entry.Length == Provider.Length + 6 + 64 &&
+            Entry.StartsWith(Provider + ":file:", StringComparison.Ordinal) &&
+            Entry.AsSpan(Entry.Length - 64).IndexOfAnyExcept("0123456789ABCDEF") < 0) && Entry is { Length: > 0 and <= 256 } &&
         !string.IsNullOrWhiteSpace(Entry);
 
     internal static LyricsRequest Request(MediaSnapshot track)

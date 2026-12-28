@@ -68,6 +68,14 @@ public partial class FullPanelPreferencesWindow : Window
         _artworkImage = owner.FindName("ArtworkImage") as Image;
         _updateService = updateService ?? App.Services.GetService(typeof(UpdateService)) as UpdateService;
         InitializeComponent();
+        string? openingLyricColor = null;
+        LyricColorPicker.EditingStarted += () => openingLyricColor = SettingsManager.Current.FullPanelPresentation.CardLyricColor;
+        LyricColorPicker.EditingCanceled += () =>
+        {
+            if (_closed) return;
+            SetLyricColor(openingLyricColor);
+            RefreshLyricColor(SettingsManager.Current.FullPanelPresentation);
+        };
         FullPanelPresentationSettings? opening = null;
         SolidCustomColorPicker.EditingStarted += () => opening = SettingsManager.Current.FullPanelPresentation;
         SolidCustomColorPicker.EditingCanceled += () =>
@@ -297,6 +305,7 @@ public partial class FullPanelPreferencesWindow : Window
 
         _appliedPalette = palette;
         SettingsGlassPalette.ApplyPanelPreferences(Resources, theme, highContrast);
+        RefreshLyricColor(SettingsManager.Current.FullPanelPresentation);
         SheetShadow.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
         UpdateNoticeTint.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -367,6 +376,8 @@ public partial class FullPanelPreferencesWindow : Window
                 TranslationFirstLanguageButton.IsChecked = languageMode == LyricsLanguageMode.TranslationFirst;
             }
             if (LyricDrumCheckBox.IsChecked != preferences.LyricDrumEnabled) LyricDrumCheckBox.IsChecked = preferences.LyricDrumEnabled;
+            if (previous?.CardLyricColor != preferences.CardLyricColor || previous is null || reconcileControls || themeChanged)
+                RefreshLyricColor(preferences);
             if (CapsuleNextLineCheckBox.IsChecked != capsuleNextLine) CapsuleNextLineCheckBox.IsChecked = capsuleNextLine;
             if (FocusPaletteCheckBox.IsChecked != preferences.UseFocusPalette) FocusPaletteCheckBox.IsChecked = preferences.UseFocusPalette;
             if (HideArtworkCheckBox.IsChecked != preferences.HideArtwork) HideArtworkCheckBox.IsChecked = preferences.HideArtwork;
@@ -399,6 +410,38 @@ public partial class FullPanelPreferencesWindow : Window
             RefreshGlassPalette();
         if (IsLoaded && previous?.VisualTheme != preferences.VisualTheme)
             PositionBesideCard();
+    }
+
+    private void RefreshLyricColor(FullPanelPresentationSettings preferences)
+    {
+        string? chosen = preferences.CardLyricColor;
+        AutoLyricColor.IsChecked = chosen is null;
+        bool highContrast = SystemParameters.HighContrast;
+        AutoLyricColor.IsEnabled = LyricColorPicker.IsEnabled = !highContrast;
+        if (!LyricColorPicker.IsEditing)
+            LyricColorPicker.Hex = chosen ?? ColorHex.Format(Player?.AutomaticCardLyricColor ?? Colors.White);
+        if (!highContrast && ColorHex.TryParse(chosen, out var requested) &&
+            TryFindResource("AfSettingsWellBrush") is SolidColorBrush surface)
+        {
+            var preview = new SolidColorBrush(CardLyricColor.Fit(requested, surface.Color));
+            preview.Freeze();
+            SamplePrimary.Foreground = preview;
+        }
+        else SamplePrimary.ClearValue(TextBlock.ForegroundProperty);
+    }
+
+    private static void SetLyricColor(string? hex) =>
+        SettingsManager.SetFullPanelPresentationSettings(SettingsManager.Current.FullPanelPresentation with { CardLyricColor = hex });
+
+    private void LyricColorPicker_ColorChanged(object? sender, EventArgs e)
+    {
+        if (!_closed && !_loading && !SystemParameters.HighContrast) SetLyricColor(LyricColorPicker.Hex);
+    }
+
+    private void AutoLyricColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_closed && !_loading && !SystemParameters.HighContrast)
+            SetLyricColor(AutoLyricColor.IsChecked == true ? null : LyricColorPicker.Hex);
     }
 
     private void RefreshSolidColorPicker(FullPanelPresentationSettings preferences, bool syncTextBox)
@@ -593,6 +636,7 @@ public partial class FullPanelPreferencesWindow : Window
     private void Page_Checked(object sender, RoutedEventArgs e)
     {
         if (e.OriginalSource is not RadioButton page || ControlsPage is null) return;
+        LyricColorPicker.DismissPopup();
         DismissMaterialColorEditors();
         CloseResetPrompt(restoreFocus: false);
         DesignPage.Visibility = page == DesignTab ? Visibility.Visible : Visibility.Collapsed;
@@ -916,6 +960,7 @@ public partial class FullPanelPreferencesWindow : Window
     {
         if (_dismissing || _closed) return;
         _dismissing = true;
+        LyricColorPicker.DismissPopup();
         DismissMaterialColorEditors();
         AnimateSheet(open: false);
     }
@@ -966,7 +1011,7 @@ public partial class FullPanelPreferencesWindow : Window
             CloseResetPrompt(restoreFocus: true);
             return;
         }
-        if (SolidCustomColorPicker.ClosePopupOnEscape() ||
+        if (LyricColorPicker.ClosePopupOnEscape() || SolidCustomColorPicker.ClosePopupOnEscape() ||
             MaterialColor1.ClosePopupOnEscape() || MaterialColor2.ClosePopupOnEscape() || MaterialColor3.ClosePopupOnEscape())
             return;
 
@@ -1001,6 +1046,7 @@ public partial class FullPanelPreferencesWindow : Window
         RefreshGlassPalette();
         var presentation = SettingsManager.Current.FullPanelPresentation;
         PanelThemeSamples.Apply(this, _artworkImage?.Source, presentation);
+        RefreshLyricColor(presentation);
         if (presentation.VisualTheme is PlayerVisualTheme.Caustics or PlayerVisualTheme.Aurora)
             RefreshMaterialColors(presentation.GetMaterial());
         if (presentation.SolidFollowArtwork)

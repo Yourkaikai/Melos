@@ -620,7 +620,17 @@
                             BadgeTone="Accent"
                             Description="{Binding ViewModel.MotionDetailText}"
                             Icon="{ui:SymbolIcon ArrowSync24}"
-                            Title="{DynamicResource Loc.Appearance.Row.Motion.Title}" />
+                            Stacked="{Binding ViewModel.ShowMotionActions}"
+                            Title="{DynamicResource Loc.Appearance.Row.Motion.Title}">
+                            <WrapPanel Visibility="{Binding ViewModel.ShowMotionActions, Converter={StaticResource AfBooleanToVisibilityConverter}}">
+                                <ui:Button Style="{StaticResource AfSettingsButtonStyle}" Margin="0,2,6,2"
+                                           Content="{DynamicResource Loc.About.PerformanceMode.Title}"
+                                           Tag="About.PerformanceMode.Title" Click="OpenMotionSetting_Click" />
+                                <ui:Button Style="{StaticResource AfSettingsButtonStyle}" Margin="0,2,0,2"
+                                           Content="{DynamicResource Loc.About.SoftwareRendering.Title}"
+                                           Tag="About.SoftwareRendering.Title" Click="OpenMotionSetting_Click" />
+                            </WrapPanel>
+                        </components:SettingsRow>
                     </StackPanel>
                 </components:SettingsGroup>
 

@@ -24,6 +24,33 @@
     return color.map(v => Math.max(0, Math.min(1, level + (v - y) * k)));
   }
 
+  // Retain the value structure of the blue ribbon, even on a bright sleeve.
+  // The sleeve's field carries the album corrections (e.g. a pale pink sky).
+  // Prefer it to a contrasting small highlight, which may be the ink colour.
+  function sleeveRibbon(field, accent, pale) {
+    const spread = c => Math.max(...c) - Math.min(...c);
+    const pigment = spread(field) < .035 && spread(accent) > .14 ? accent : field;
+    const chroma = spread(pigment);
+    const hue = pigment.map(v => (v - Math.min(...pigment)) / Math.max(.001, chroma));
+    const strength = Math.min(1, Math.max(0, (chroma - .025) / .13));
+    const pink = pale && hue[0] === 1 && hue[2] > .12 && hue[1] === 0;
+    const gold = hue[0] > .80 && hue[1] > .46 && hue[2] === 0;
+    // Low-value yellow otherwise turns olive. Shade gold through amber, and
+    // keep the underside of pink in the rose family rather than violet.
+    const dye = pink ? [1, 0, Math.min(.53, Math.max(.32, hue[2]))]
+      : gold ? [1, .73 + .17 * hue[1], 0] : hue;
+    const shadow = gold ? [1, .31, 0] : pink ? [1, 0, .29] : hue;
+    const color = (base, c, floor, ceiling) => c.map(v =>
+      base + strength * (floor + (ceiling - floor) * v - base));
+    const night = color(.032, shadow, .019, .083);
+    const deep = color(.265, shadow, .04, pink ? .61 : .53);
+    const body = color(.59, dye, pink ? .46 : pale && !gold ? .25 : .105, 1);
+    const shoulder = color(.816, dye, pink ? .77 : .57, 1);
+    const white = color(.976, dye, .935, 1);
+    return { colors: [body, night, white], pocketTint: night,
+      ribbon: [night, deep, body, shoulder, white] };
+  }
+
   window.focusSceneColors = (id, palette) => {
     if (!palette) return null;
     const [start, mid, end, accent] = [palette.start, palette.mid, palette.end, palette.accent].map(rgb);
@@ -87,8 +114,8 @@
         return scene(tone(stain('#406580', .75, field), pale ? .24 : .21, .8),
           tone(stain('#172939', .84, end), .068, .64), tone(stain('#eeac68', .58, light), .585, .91));
       case 'reeded':
-        return scene(tone(dye, .195, blush ? .54 : .72, blush ? 34 : turn * 76), night,
-          tone(accent, blush ? .61 : pale ? .51 : .405, 1.12));
+      case 'icecloud':
+        return sleeveRibbon(field, accent, pale);
       case 'maelstrom':
         return scene(tone(stain('#3152a2', .8, field), pale ? .22 : .18, .98),
           tone(stain('#152a57', .72, end), .04, .57), tone(light, .62, .95));

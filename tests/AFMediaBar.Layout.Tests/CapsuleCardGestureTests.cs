@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Settings;
@@ -163,11 +164,256 @@ public sealed class CapsuleCardGestureTests
 
             var path = Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar/Views/Windows");
             var owner = File.ReadAllText(Path.Combine(path, "TaskbarWindow.GameCapsule.cs"));
-            StringAssert.Contains(owner, "bool playing = _lastSnapshot.IsConnected && _lastSnapshot.IsPlaying;");
+            StringAssert.Contains(owner, "GameCapsuleWindow.CanShowTrack(_lastSnapshot");
             var create = owner.Split("!_gameCapsule.Matches")[1].Split("_gameCapsule = CreateCapsule")[0];
-            StringAssert.Contains(create, "if (_gameCapsule != null || !playing) return;");
+            StringAssert.Contains(create, "if (_gameCapsule != null || !showTrack) return;");
         }
         finally { auto.Close(); manual.Close(); SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod, DoNotParallelize]
+    [TestCategory("BUG-1384")]
+    public void FullscreenCapsule_OptInRetainsOnlyConnectedTracksAndStopsWhenExclusive()
+    {
+        var saved = SettingsManager.Current;
+        var monitor = new MonitorUtil.MonitorInfo { monitorArea = new Rect(0, 0, 1920, 1080), dpiX = 96, dpiY = 96 };
+        var window = new GameCapsuleWindow(1, monitor,
+            (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)));
+        try
+        {
+            var profile = TaskbarExperienceSettings.Default with { FullscreenCapsuleEnabled = true };
+            Assert.IsFalse(profile.FullscreenCapsuleKeepPaused || profile.FullscreenCapsuleMotion);
+            var paused = MediaSnapshot.Disconnected with { IsConnected = true, Title = "Test", IsPlaying = false };
+            Assert.IsFalse(GameCapsuleWindow.CanShowTrack(paused, profile));
+            var optIn = profile with { FullscreenCapsuleKeepPaused = true, FullscreenCapsuleMotion = true, FullscreenCapsuleClickable = true };
+            SettingsManager.Current = new AppSettings { TaskbarBarEnabled = true, TaskbarExperience = optIn };
+            Assert.IsTrue(GameCapsuleWindow.CanShowTrack(paused, optIn));
+            Assert.IsFalse(GameCapsuleWindow.CanShowTrack(MediaSnapshot.Disconnected, optIn));
+            window.Update(paused);
+            Assert.IsFalse(window.ShouldDismiss(1, long.MaxValue));
+            Assert.IsFalse(window.FullscreenMotionActive);
+            window.Update(paused with { IsPlaying = true });
+            Assert.IsTrue(window.FullscreenMotionActive);
+            Assert.IsTrue(window.FullscreenInputAllowed);
+            window.SetExclusiveFullscreen(true);
+            Assert.IsFalse(window.FullscreenInputAllowed);
+            Assert.IsFalse(window.FullscreenMotionActive);
+            window.SetExclusiveFullscreen(false);
+            Assert.IsTrue(window.FullscreenInputAllowed);
+            window.DeferDisconnect();
+            Assert.IsFalse(window.FullscreenMotionActive);
+            Assert.IsTrue(window.ShouldDismiss(1, long.MaxValue));
+            window.Update(paused);
+            Assert.IsFalse(window.ShouldDismiss(1, long.MaxValue));
+            SettingsManager.Current.TaskbarExperience = profile;
+            window.RefreshPresentation();
+            Assert.IsTrue(window.ShouldDismiss(1, long.MaxValue));
+        }
+        finally { window.Close(); SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod, DoNotParallelize]
+    [TestCategory("BUG-1384")]
+    public void Bug1384_ExclusiveOverlayReleasesNativeInputAndNeverActivates()
+    {
+        var saved = SettingsManager.Current;
+        var area = new Rect(-23000, -23000, 1920, 1080);
+        var monitor = new MonitorUtil.MonitorInfo { monitorArea = area, workArea = area, dpiX = 96, dpiY = 96 };
+        var media = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));
+        var game = new GameCapsuleWindow(1, monitor, media) { Topmost = false };
+        var manual = new GameCapsuleWindow(0, monitor, media) { Topmost = false, Left = -20000, Top = -20000 };
+        try
+        {
+            SettingsManager.Current = new AppSettings { TaskbarBarEnabled = true, TaskbarExperience =
+                TaskbarExperienceSettings.Default with { FullscreenCapsuleEnabled = true, FullscreenCapsuleClickable = true,
+                    FullscreenCapsuleKeepPaused = true, FullscreenCapsuleMotion = true } };
+            var song = MediaSnapshot.Disconnected with { IsConnected = true, Title = "Between tracks", IsPlaying = true };
+            foreach (var window in new[] { game, manual })
+            {
+                window.Present(song, 400);
+                var handle = new WindowInteropHelper(window).Handle;
+                int Style() => NativeMethods.GetWindowLong(handle, NativeMethods.GWL_EXSTYLE);
+                void Switch(bool exclusive)
+                {
+                    window.SetExclusiveFullscreen(exclusive);
+                    if (!window.Automatic)
+                    {
+                        typeof(GameCapsuleWindow).GetField("_landed", BindingFlags.Instance | BindingFlags.NonPublic)!
+                            .SetValue(window, true);
+                        window.SetPassive(true);
+                    }
+                    Assert.AreNotEqual(0, Style() & NativeMethods.WS_EX_NOACTIVATE);
+                    Assert.AreEqual(exclusive, (Style() & NativeMethods.WS_EX_TRANSPARENT) != 0);
+                    Assert.AreEqual(!exclusive, window.FullscreenMotionActive);
+                }
+                Switch(false);
+                Assert.IsTrue(window.CanSampleAudio);
+                Switch(true);
+                Assert.IsFalse(window.CanSampleAudio);
+                Switch(false);
+                window.Update(song with { IsPlaying = false });
+                Assert.IsFalse(window.CanSampleAudio);
+                Assert.IsTrue(window.Opacity > 0);
+                if (!window.Automatic)
+                {
+                    SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with { FullscreenCapsuleKeepPaused = false };
+                    manual.SyncFocus();
+                    Assert.AreEqual(0d, manual.Opacity);
+                    Assert.AreNotEqual(0, Style() & NativeMethods.WS_EX_TRANSPARENT);
+                }
+            }
+        }
+        finally { manual.Close(); game.Close(); SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod, DoNotParallelize]
+    public void CompactGameCapsule_PreviewsOnlyNewSongsAndDoesNotChangeTaskbarSettings()
+    {
+        var saved = SettingsManager.Current;
+        var area = new Rect(-23000, -23000, 1920, 1080);
+        var monitor = new MonitorUtil.MonitorInfo { monitorArea = area, workArea = area, dpiX = 96, dpiY = 96 };
+        var game = new GameCapsuleWindow(1, monitor, (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService)))
+            { Topmost = false };
+        try
+        {
+            var options = TaskbarExperienceSettings.Default with { FullscreenCapsuleEnabled = true,
+                FullscreenCapsuleCompact = true, FullscreenCapsuleMotion = false, FullscreenPosition = new(1, 0),
+                FullscreenCapsuleKeepPaused = true, SpectrumVisible = true, MediaControlsVisible = true, RestProgressVisible = true };
+            SettingsManager.Current = new AppSettings { TaskbarBarEnabled = true, LyricsEnabled = true, TwoLineLyricsEnabled = true,
+                CapsuleNextLinePreviewEnabled = true, TaskbarExperience = options };
+            var first = MediaSnapshot.Disconnected with { IsConnected = true, Title = "First", IsPlaying = true, Position = 3,
+                PlaybackRate = 1, TimelineUpdatedAt = DateTimeOffset.UtcNow, Duration = 115, CanPlayPause = true,
+                Lyrics = new LyricsResult("fixture", new LyricDocument([new LyricLine(0, 40, "Current"),
+                    new LyricLine(40, 65, "Later")], LyricsSyncType.LineSynced, "LRC")) };
+            game.Present(first, 420);
+            var bar = game.Controls;
+            Assert.IsTrue(bar.SongLyricsPanel.IsVisible);
+            Assert.IsFalse(bar.SongLyricsSecondaryContainer.IsVisible);
+            Assert.IsFalse(bar.TaskbarRestProgress.IsVisible);
+            Assert.IsFalse(bar.TaskbarSpectrumHoverSurface.IsVisible);
+            Assert.IsFalse(bar.TaskbarMediaControlsSurface.IsVisible);
+            Assert.AreEqual("Current", bar.SongLyrics.Text);
+            Assert.IsFalse(game.CanSampleAudio);
+            var next = first with { Title = "Second" };
+            game.Update(next);
+            Assert.IsTrue(bar.SongMetadataPanel.IsVisible);
+            game.EndTitlePreview(long.MaxValue);
+            game.Update(next with { Position = 5 });
+            Assert.IsTrue(bar.SongLyricsPanel.IsVisible);
+            game.Update(next with { IsPlaying = false });
+            Assert.IsTrue(bar.SongMetadataPanel.IsVisible);
+            game.Update(next);
+            Assert.IsTrue(bar.SongLyricsPanel.IsVisible);
+            Assert.AreEqual(options, SettingsManager.Current.TaskbarExperience);
+            SettingsManager.Current.TaskbarExperience = options with { FullscreenCapsuleCompact = false, FullscreenCapsuleMotion = true };
+            game.RefreshPresentation();
+            Assert.IsTrue(bar.TaskbarMediaControlsSurface.IsVisible);
+            Assert.IsTrue(bar.TaskbarRestProgress.IsVisible);
+            Assert.IsTrue(game.CanSampleAudio);
+            Assert.IsTrue(bar.IsSpectrumPresented);
+            game.ApplyBackgroundPruneLevel(MemoryPruneLevel.DisplayOff);
+            Assert.IsFalse(bar.IsSpectrumPresented);
+        }
+        finally { game.Close(); SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod, DoNotParallelize]
+    public void GameOverlayClearsThePointerAndOnlyShowsTitlesForBriefNotices()
+    {
+        var saved = SettingsManager.Current;
+        var area = new Rect(-23000, -23000, 1920, 1080);
+        var monitor = new MonitorUtil.MonitorInfo { monitorArea = area, workArea = area, dpiX = 96, dpiY = 96 };
+        var notice = new GameTrackNotice();
+        var game = new GameCapsuleWindow(1, monitor, (MediaSessionService)RuntimeHelpers.GetUninitializedObject(
+            typeof(MediaSessionService)), notice) { Topmost = false };
+        try
+        {
+            var profile = TaskbarExperienceSettings.Default with { GameModeEnabled = true, RestProgressVisible = true,
+                FullscreenCapsuleClickable = true, GameCapsule = new(GameCapsuleStyle.TrackNotice, true, true, true) };
+            SettingsManager.Current = new AppSettings { TaskbarBarEnabled = true, LyricsEnabled = true, TaskbarExperience = profile };
+            var song = MediaSnapshot.Disconnected with { IsConnected = true, IsPlaying = true, Title = "First", Artist = "A",
+                Position = 3, Duration = 75, PlaybackRate = 1, TimelineUpdatedAt = DateTimeOffset.UtcNow,
+                Lyrics = new LyricsResult("fixture", new LyricDocument([new LyricLine(0, 40, "Current")],
+                    LyricsSyncType.LineSynced, "LRC")) };
+            game.Present(song, 420);
+            game.EndTitlePreview(long.MaxValue);
+            game.Update(song with { Position = 4 });
+            Assert.IsTrue(game.Controls.SongMetadataPanel.IsVisible);
+            Assert.IsFalse(game.Controls.SongLyricsPanel.IsVisible || game.Controls.TaskbarMediaControlsSurface.IsVisible);
+            Assert.IsFalse(game.FullscreenInputAllowed || game.CanSampleAudio);
+            Assert.AreEqual(Orientation.Horizontal, game.Controls.SongMetadataPanel.Orientation);
+            Assert.AreEqual(song.Title, game.Controls.SongTitle.Text);
+            Assert.AreEqual(song.Artist, game.Controls.SongArtist.Text);
+            Assert.IsTrue(game.Controls.SongArtistContainer.IsVisible);
+            Assert.IsTrue(game.Controls.SongArtist.FontSize < game.Controls.SongTitle.FontSize);
+            var smallWidth = game.ActualWidth;
+            game.Update(song with { Title = "Reading a very long title while playing", Artist = "The example artist" });
+            game.UpdateLayout();
+            Assert.IsTrue(game.ActualWidth > smallWidth && game.ActualWidth <= 353);
+            Assert.AreEqual(TextTrimming.CharacterEllipsis, game.Controls.SongTitle.TextTrimming);
+            Assert.IsTrue(game.Controls.SongTitleContainer.ActualWidth + game.Controls.SongArtistContainer.ActualWidth
+                <= game.Controls.SongInfoStackPanel.ActualWidth);
+            game.Update(song with { Artist = "", SourceName = "Player" });
+            Assert.IsFalse(game.Controls.SongArtistContainer.IsVisible);
+            game.Update(song);
+            Assert.IsFalse(game.ShouldDismiss(1, notice.HideAt - 1));
+            Assert.IsTrue(game.ShouldDismiss(1, notice.HideAt));
+            game.YieldToPointer(true, 100);
+            game.YieldToPointer(true, 200);
+            game.YieldToPointer(false, 459);
+            Assert.IsTrue(game.Yielding);
+            game.YieldToPointer(false, 460);
+            Assert.IsFalse(game.Yielding);
+            game.YieldToPointer(true, 500);
+            game.SetExclusiveFullscreen(false);
+            SettingsManager.Current.TaskbarExperience = profile.WithOverlayCompact(true);
+            game.RefreshPresentation();
+            Assert.IsFalse(game.Yielding);
+            Assert.IsTrue(game.FullscreenInputAllowed && game.Controls.SongLyricsPanel.IsVisible);
+            Assert.AreEqual(Orientation.Vertical, game.Controls.SongMetadataPanel.Orientation);
+            game.YieldToPointer(true, 510);
+            Assert.IsFalse(game.Yielding);
+            Assert.IsFalse(game.ShouldDismiss(1, notice.HideAt + 1));
+            SettingsManager.Current.TaskbarExperience = profile with { MediaControlsVisible = true,
+                GameCapsule = new(GameCapsuleStyle.Full, false, false, true) };
+            game.RefreshPresentation();
+            Assert.IsFalse(game.Controls.TaskbarMediaControlsSurface.IsVisible);
+            Assert.IsTrue(game.Controls.TaskbarRestProgress.IsVisible);
+            SettingsManager.Current.TaskbarExperience = profile.WithOverlayCompact(false);
+            game.RefreshPresentation();
+            Assert.IsTrue(game.Controls.TaskbarMediaControlsSurface.IsVisible);
+            game.SetExclusiveFullscreen(true);
+            Assert.IsFalse(game.Controls.TaskbarMediaControlsSurface.IsVisible);
+            SettingsManager.Current.TaskbarExperience = profile with { GameModeEnabled = false,
+                FullscreenCapsuleEnabled = true, FullscreenCapsuleClickable = false };
+            game.RefreshPresentation();
+            game.YieldToPointer(true, 520);
+            Assert.IsFalse(game.Yielding);
+        }
+        finally { game.Close(); SettingsManager.Current = saved; }
+    }
+
+    [TestMethod]
+    public void GameCapsulePresets_KeepDraggedPositionsAndUsePhysicalTravelAcrossMonitors()
+    {
+        Assert.IsFalse(GameCapsuleGesture.TrySelectPosition(-1, out _));
+        Assert.AreEqual(6, GameCapsuleGesture.PositionChoice(new(.23, .72)));
+        Assert.IsFalse(GameCapsuleGesture.TrySelectPosition(6, out _));
+        foreach (var dpi in new[] { 1, 1.25, 1.75, 2, 2.5 })
+        foreach (var area in new[] { new Rect(-2560, 100, 2560, 1440), new Rect(0, 0, 1920, 1080), new Rect(0, -2160, 3840, 2160) })
+        {
+            var seen = new HashSet<System.Drawing.Point>();
+            for (int i = 0; i < 6; i++)
+            {
+                Assert.IsTrue(GameCapsuleGesture.TrySelectPosition(i, out var anchor));
+                Assert.AreEqual(i, GameCapsuleGesture.PositionChoice(anchor));
+                var width = (int)Math.Ceiling(340 * dpi);
+                var height = (int)Math.Ceiling(36 * dpi);
+                var origin = GameCapsuleGesture.Restore(anchor, area, width, height, dpi);
+                Assert.IsTrue(seen.Add(origin));
+                Assert.IsTrue(area.Contains(new Rect(origin.X, origin.Y, width, height)));
+            }
+        }
     }
 
     [STATestMethod, DoNotParallelize]

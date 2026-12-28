@@ -1376,6 +1376,9 @@ namespace AFMediaBar.Views.Windows
             if (TrayCapsuleGuideItem is not null)
                 TrayCapsuleGuideItem.Visibility = _taskbarWindows.Any(w => w.CanAnchorPanel)
                     ? Visibility.Visible : Visibility.Collapsed;
+            TrayGameModeMenuItem.IsChecked = SettingsManager.Current.TaskbarExperience.GameModeEnabled;
+            TrayGameModeMenuItem.Visibility = SettingsManager.Current.WindowMode == WindowMode.Taskbar &&
+                SettingsManager.Current.TaskbarBarEnabled ? Visibility.Visible : Visibility.Collapsed;
             if (TrayDesktopCardMenuItem is not null)
                 TrayDesktopCardMenuItem.IsChecked = SettingsManager.Current.DesktopCard.IsOpen;
             TrayRestoreDesktopCardInput.Visibility = SettingsManager.Current.Interaction.DesktopCardClickThrough
@@ -1763,6 +1766,9 @@ namespace AFMediaBar.Views.Windows
 
         private void TrayRestoreDesktopCardInput_Click(object sender, RoutedEventArgs e) =>
             SettingsManager.SetInteractionSettings(SettingsManager.Current.Interaction with { DesktopCardClickThrough = false });
+
+        private void TrayGameModeMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SettingsManager.SetGameMode(TrayGameModeMenuItem.IsChecked);
 
         private void TrayDesktopCardMenuItem_Click(object sender, RoutedEventArgs e)
         {

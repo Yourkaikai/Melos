@@ -416,7 +416,7 @@ public sealed class FocusHandshakeAndWin10CardTests
         StringAssert.Contains(viewerJs, "type: 'requestState'");
         StringAssert.Contains(viewerJs, "stopReadyRetry()");
         // Keep the viewer and stylesheet on the same revision when the host caches assets.
-        const string revision = "?v=20261227-focus";
+        const string revision = "?v=20261228-mode";
         StringAssert.Contains(focusHtml, "script.src = name + '" + revision + "'");
         StringAssert.Contains(focusHtml, "stage.css" + revision);
         StringAssert.Contains(focusHtml, "studio.css" + revision);
@@ -613,7 +613,12 @@ public sealed class FocusHandshakeAndWin10CardTests
         StringAssert.Contains(code, "CanFollowAudio = canFollowAudio");
         StringAssert.Contains(code, "!snapshot.IsPlaying || !canFollowAudio");
         StringAssert.Contains(view, "canFollowAudio: state.canFollowAudio === true");
+        StringAssert.Contains(view, "type: 'focusPulseStop'");
+        StringAssert.Contains(code, "_audio = AudioMonitorService.CreatePlayerOnly(");
+        int stop = code.IndexOf("case \"focusPulseStop\":", StringComparison.Ordinal);
         int request = code.IndexOf("case \"focusPulse\":", StringComparison.Ordinal);
+        Assert.IsTrue(stop > 0 && stop < request);
+        StringAssert.Contains(code[stop..request], "_audio.StopPlayer();");
         int guard = code.IndexOf("if (!AudioMonitorService.CanFollowPlayer(snapshot.SourceId)) break;", StringComparison.Ordinal);
         int read = code.IndexOf("_focusMeter.Read(", StringComparison.Ordinal);
         Assert.IsTrue(request > 0 && guard > request && read > guard);
@@ -624,7 +629,7 @@ public sealed class FocusHandshakeAndWin10CardTests
     {
         var root = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar");
         var focus = Path.Combine(root, "Assets", "Focus");
-        const string revision = "?v=20261227-focus";
+        const string revision = "?v=20261228-mode";
         StringAssert.Contains(File.ReadAllText(Path.Combine(root, "Views", "Windows", "FocusLyricsWindow.cs")), "{PageUrl}" + revision);
         foreach (var (file, asset) in new[] {
             ("stage-catalog.js", "gold.webp"), ("stage-catalog.js", "sea/water.webp"),

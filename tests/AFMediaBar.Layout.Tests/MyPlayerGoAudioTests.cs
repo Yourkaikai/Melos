@@ -1,6 +1,8 @@
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Windows.Media;
@@ -118,5 +120,65 @@ public sealed class MyPlayerGoAudioTests
         Assert.IsFalse(await MyPlayerGoAudio.IsMusicAsync("WhiteBr1ck.MyPlayerGO", MediaPlaybackType.Video, "Movie", "Artist", null));
         Assert.IsFalse(await MyPlayerGoAudio.IsMusicAsync("WhiteBr1ck.MyPlayerGO", MediaPlaybackType.Music, "Song", "Singer", null, new CancellationToken(true)));
         Assert.IsFalse(await MyPlayerGoAudio.IsMusicAsync("mpv.exe", MediaPlaybackType.Music, "Song", "Singer", null));
+    }
+
+    private sealed class Responses(string lines) : MemoryStream(Encoding.UTF8.GetBytes(lines))
+    {
+        internal string Commands = "";
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default)
+        {
+            Commands = Encoding.UTF8.GetString(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    [TestMethod]
+    [DataRow("Song", "audio", "Singer", "Album", "", true)]
+    [DataRow("Next", "audio", "Singer", "Album", "", false)]
+    [DataRow("Song", "video", "Singer", "Album", "", false)]
+    [DataRow("Song", "audio", "Another singer", "Album", "", false)]
+    [DataRow("Song", "audio", "Singer", "Other album", "", false)]
+    [DataRow("Song", "audio", "Singer", "Album", "start-file", false)]
+    public async Task EmbeddedTagsOnlyReachVerifiedCurrentAudio(string last, string type, string artist, string album,
+        string transition, bool expectLyrics)
+    {
+        using var stream = new Responses($$"""
+            {"request_id":1,"error":"success","data":"Song"}
+            {"request_id":2,"error":"success","data":{"TITLE":"Song","artist":"{{artist}}","album":"{{album}}","unsyncedlyrics":"untimed","lyrics-eng":"[00:01.00]甲\n[00:02.25]乙"} }
+            {"event":"{{transition}}"}
+            {"request_id":3,"error":"success","data":[{"type":"{{type}}"}]}
+            {"request_id":4,"error":"success","data":"{{last}}"}
+
+            """);
+        LyricsResult? result = null;
+        var request = new LyricsRequest("Song", "Singer", "Album", 120, null, SourceAppId: "MyPlayerGO.exe");
+        await MyPlayerGoAudio.ReadAsync(stream, request.Title, default, tags => result = MyPlayerGoAudio.ReadLyrics(tags, request));
+        string[] keys = stream.Commands.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line =>
+        {
+            using var json = JsonDocument.Parse(line);
+            var command = json.RootElement.GetProperty("command");
+            Assert.AreEqual(2, command.GetArrayLength());
+            Assert.AreEqual("get_property", command[0].GetString());
+            return command[1].GetString()!;
+        }).ToArray();
+        CollectionAssert.AreEqual(new[] { "media-title", "metadata", "track-list", "media-title" }, keys);
+        Assert.AreEqual(expectLyrics, result is not null);
+        if (!expectLyrics) return;
+        Assert.AreEqual("LocalEmbedded", result!.Source);
+        Assert.AreEqual(2, result.Document.Lines.Count);
+        Assert.AreEqual("乙", result.Document.Lines[1].Text);
+        Assert.AreEqual(2.25, result.Document.Lines[1].Start);
+        Assert.IsFalse(result.TimingKey!.Contains(request.Title));
+    }
+
+    [TestMethod]
+    public void PlainTagsKeepNewlinesAndDoNotBecomeTimedLyrics()
+    {
+        using var json = JsonDocument.Parse("""{"UNSYNCEDLYRICS":"第一行\n第二行","comment":"unrelated"}""");
+        var result = MyPlayerGoAudio.ReadLyrics(json.RootElement, new("Song", "Singer", "", 100, null));
+        Assert.AreEqual("LocalText", result?.Source);
+        Assert.AreEqual(LyricsSyncType.Unsynced, result!.Document.SyncType);
+        Assert.IsNull(result.TimingKey);
+        CollectionAssert.AreEqual(new[] { "第一行", "第二行" }, result.Document.Lines.Select(x => x.Text).ToArray());
     }
 }

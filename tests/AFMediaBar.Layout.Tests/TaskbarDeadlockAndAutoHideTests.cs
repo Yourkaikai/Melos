@@ -98,7 +98,8 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         string display = File.ReadAllText(Path.Combine(app, "Classes", "Services", "Display", "DisplayMonitorService.cs"));
         var probe = taskbar[taskbar.IndexOf("private void ProbeFullscreenForeground()", StringComparison.Ordinal)..
             taskbar.IndexOf("SyncGameCapsule(suspended", StringComparison.Ordinal)];
-        StringAssert.Contains(probe, "!DisplayMonitorService.IsShellSurface(className, processId)");
+        StringAssert.Contains(probe, "!DisplayMonitorService.IsShellSurface(className, processId, out processName)");
+        StringAssert.Contains(display, "return FullscreenSuspensionPolicy.IsShellSurface(windowClass, processName);");
         foreach (var name in new[] { "IsForegroundFullscreenAppActive", "IsPrimaryMonitorFullscreenActive" })
         {
             int start = main.IndexOf("bool " + name + "()", StringComparison.Ordinal);
@@ -667,6 +668,153 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     }
 
     [TestMethod]
+    public void Bug1380_AnOpeningMenuMayReplaceTheLastAnchorDuringRevalidation()
+    {
+        bool change = false, inserted = false;
+        var attempts = new List<nint>();
+        bool ok = TaskbarDockService.AlignPastClearWindows(1, 9, true,
+            h => h == 1 ? 2 : inserted ? 3 : 0, _ => true,
+            h => { if (h == 1 && change) inserted = true; return h != 3; },
+            h => { attempts.Add(h); change = true; return h == 2 ? 5 : 0; });
+        Assert.IsFalse(ok);
+        CollectionAssert.AreEqual(new nint[] { 2 }, attempts);
+    }
+
+    [STATestMethod, DoNotParallelize]
+    [DataRow(1)]
+    [DataRow(10)]
+    public void Bug1380_TrayRaisedInsideNativePositionChangeCannotReportFalseSuccess(int raises)
+    {
+        using var imeOwner = TestTrayDocking.VisibleTray("STA", 1, 1);
+        using var menu = TestTrayDocking.VisibleTray("Menu");
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = TestTrayDocking.VisibleTray("Capsule");
+        var service = new TaskbarDockService(new DisplayMonitorService());
+        Assert.IsTrue(service.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        var clip = new RECT { Left = 12, Top = 3, Right = 322, Bottom = 37 };
+        Assert.IsTrue(service.ApplyInputRegion(child.Handle, [clip]));
+        const uint flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE | 0x0200;
+        Assert.IsTrue(SetWindowPos(menu.Handle, 0, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(child.Handle, menu.Handle, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(tray.Handle, menu.Handle, 0, 0, 0, 0, flags));
+        int raised = 0;
+        bool moved = true;
+        nint RaiseTray(nint hwnd, int msg, nint wp, nint lp, ref bool handled)
+        {
+            if (msg == 0x47 && raised < raises) // WM_WINDOWPOSCHANGED
+            {
+                raised++;
+                moved &= SetWindowPosAfter(tray.Handle, menu.Handle, 0, 0, 0, 0, flags);
+            }
+            return 0;
+        }
+        child.AddHook(RaiseTray);
+        bool success;
+        try { success = TaskbarDockService.AlignIndependent(binding, default, false); }
+        finally { child.RemoveHook(RaiseTray); }
+        var order = new List<nint>();
+        Assert.IsTrue(EnumWindows((h, _) =>
+        {
+            if (h == tray.Handle || h == child.Handle || h == menu.Handle) order.Add(h);
+            return true;
+        }, 0));
+        Assert.IsTrue(moved && raised > 0);
+        Assert.IsTrue(raised <= 2, "Do not fight repeated shell raises in a loop.");
+        Assert.AreEqual(menu.Handle, order[0]);
+        Assert.AreEqual(order[1] == child.Handle, success, "Win32 success alone does not prove the capsule is above the taskbar.");
+        Assert.AreEqual(raises == 1, success);
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion((child.Handle, true, 12, 3, 322, 37)));
+        Assert.AreNotEqual(child.Handle, GetForegroundWindow());
+    }
+
+    [TestMethod]
+    public void Bug1378_MaximizedBrowserFrameMayTouchButNotCoverTheTray()
+    {
+        var bar = new RECT { Left = -3840, Top = 2076, Right = 0, Bottom = 2160 };
+        var outer = new RECT { Left = -3854, Top = -14, Right = 14, Bottom = 2090 };
+        var frame = new RECT { Left = -3840, Top = 0, Right = 0, Bottom = 2076 };
+        Assert.IsTrue(TaskbarDockService.IsMaximizedFrameClear(outer, frame, bar));
+        Assert.IsFalse(TaskbarDockService.IsMaximizedFrameClear(outer, frame with { Bottom = 2077 }, bar));
+        Assert.IsFalse(TaskbarDockService.IsMaximizedFrameClear(outer, frame with { Left = -3855 }, bar));
+        Assert.IsFalse(TaskbarDockService.IsMaximizedFrameClear(outer, default, bar));
+        var side = new RECT { Left = -3840, Top = 0, Right = -3760, Bottom = 2160 };
+        Assert.IsTrue(TaskbarDockService.IsMaximizedFrameClear(outer, frame with { Left = -3760 }, side));
+        Assert.IsFalse(TaskbarDockService.IsMaximizedFrameClear(outer, frame with { Left = -3761 }, side));
+    }
+
+    [STATestMethod, DoNotParallelize]
+    [DataRow(86, false)]
+    [DataRow(1090, false)]
+    [DataRow(86, true)]
+    [DataRow(1090, true)]
+    public void Bug1378_RejectedClippedNeighborDoesNotRequireClosingStartOrClickingAgain(int left, bool topmost)
+    {
+        // The STA's first window may own a hidden IME window directly above it.
+        using var imeOwner = TestTrayDocking.VisibleTray("STA", 1, 1);
+        using var menu = TestTrayDocking.VisibleTray("Start", 640, 320);
+        using var tray = TestTrayDocking.VisibleTray("Tray", 1600, 84);
+        using var capsule = TestTrayDocking.VisibleTray("Capsule", 1600, 84);
+        using var browser = TestTrayDocking.VisibleTray("Browser frame", 1600, 128);
+        var service = new TaskbarDockService(new DisplayMonitorService());
+        Assert.IsTrue(service.DockAndPump(capsule.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(capsule.Handle, tray.Handle);
+        var clip = new RECT { Left = left, Right = left + 424, Top = 10, Bottom = 72 };
+        Assert.IsTrue(service.ApplyInputRegion(capsule.Handle, [clip]));
+        Assert.IsTrue(GetWindowRect(tray.Handle, out var bar));
+        // Establish the four off-screen windows in one band, below the menu.
+        // Another app can change the desktop list between two native calls.
+        [DllImport("user32.dll", EntryPoint = "GetWindow")]
+        static extern nint Above(nint window, uint command = 3);
+        const uint flags = SWP_NOACTIVATE | SWP_NOSIZE | 0x0200; // SWP_NOOWNERZORDER
+        if (topmost)
+            foreach (var window in new[] { capsule, tray, browser, menu })
+                Assert.IsTrue(SetWindowPos(window.Handle, -1, 0, 0, 0, 0, flags | SWP_NOMOVE));
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.IsTrue(SetWindowPos(menu.Handle, topmost ? -1 : 0, bar.Left + 480, bar.Top - 320, 0, 0, flags));
+            Assert.IsTrue(SetWindowPosAfter(browser.Handle, menu.Handle, bar.Left, bar.Top - 120, 0, 0, flags));
+            Assert.IsTrue(SetWindowPosAfter(capsule.Handle, browser.Handle, 0, 0, 0, 0, flags | SWP_NOMOVE));
+            Assert.IsTrue(SetWindowPosAfter(tray.Handle, browser.Handle, 0, 0, 0, 0, flags | SWP_NOMOVE));
+            if (Above(tray.Handle) == browser.Handle && Above(browser.Handle) == menu.Handle &&
+                Above(capsule.Handle) == tray.Handle) break;
+        }
+        Assert.AreEqual(topmost, (GetWindowLong(tray.Handle, GWL_EXSTYLE) & 8) != 0);
+        Assert.AreEqual(menu.Handle, Above(browser.Handle));
+        Assert.AreEqual(browser.Handle, Above(tray.Handle));
+        Assert.AreEqual(tray.Handle, Above(capsule.Handle));
+        Assert.IsTrue(binding.IsCurrent);
+        // Inject only the denied insert-after result. The HWNDs, clipping and Z order are real.
+        bool Repair() => TaskbarDockService.TryPositionWithoutNeighbor(binding, default, false, browser.Handle, 5);
+        Assert.IsTrue(GetWindowRect(browser.Handle, out var initial));
+        Assert.IsTrue(initial.Bottom > bar.Top && initial.Top < bar.Top,
+            $"Fixture must overlap: tray={bar.Left},{bar.Top},{bar.Right},{bar.Bottom}; outer={initial.Left},{initial.Top},{initial.Right},{initial.Bottom}.");
+        Assert.IsFalse(TaskbarDockService.IsClearOfTray(browser.Handle, bar));
+        Assert.IsTrue(TaskbarDockService.SameDockBand(binding));
+        Assert.IsFalse(Repair(), "An ordinary overlapping window must still win.");
+        var content = new RECT { Right = 1600, Bottom = 121 };
+        Assert.IsTrue(service.ApplyInputRegion(browser.Handle, [content]));
+        Assert.IsFalse(TaskbarDockService.IsClearOfTray(browser.Handle, bar));
+        Assert.IsFalse(Repair(), "Even one visible pixel over the tray matters.");
+        content.Bottom = 120;
+        Assert.IsTrue(service.ApplyInputRegion(browser.Handle, [content]));
+        Assert.IsTrue(GetWindowRect(browser.Handle, out var bounds));
+        Assert.IsTrue(bounds.Bottom > bar.Top, "The outer frame still overlaps the tray.");
+        Assert.AreEqual(GetWindowLong(tray.Handle, GWL_EXSTYLE) & 8, GetWindowLong(browser.Handle, GWL_EXSTYLE) & 8);
+        Assert.AreEqual(browser.Handle, Above(tray.Handle));
+        Assert.IsTrue(Repair(), "The hidden eight-pixel frame must not block the only safe anchor.");
+        var order = new List<nint>();
+        Assert.IsTrue(EnumWindows((hwnd, _) =>
+        {
+            if (hwnd == menu.Handle || hwnd == tray.Handle || hwnd == capsule.Handle) order.Add(hwnd);
+            return true;
+        }, 0));
+        CollectionAssert.AreEqual(new[] { menu.Handle, capsule.Handle, tray.Handle }, order);
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion((capsule.Handle, true, left, 10, left + 424, 72)));
+        Assert.AreNotEqual(capsule.Handle, GetForegroundWindow());
+    }
+
+    [TestMethod]
     [TestCategory("BUG-699")]
     public void Bug699_ForegroundChangesRepairTheBoundTrayOutsideTheHookEvenWithoutATrayPress()
     {
@@ -1061,6 +1209,36 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         StringAssert.Contains(host[skip..end], "UpdatePosition();");
         StringAssert.Contains(host[tick..skip], "ApplyMediaBarVisibility(verifyNative: true);");
         Assert.IsFalse(host[tick..end].Contains("_foregroundSamplingSession.RequestRefresh", StringComparison.Ordinal));
+    }
+
+    [STATestMethod]
+    public void Bug1378_RebuildLostClipBeforeRevealingHiddenNativePopup()
+    {
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = TestTrayDocking.VisibleTray("Capsule");
+        var dock = new TaskbarDockService(new DisplayMonitorService());
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        var clip = new RECT { Left = 10, Top = 2, Right = 328, Bottom = 38 };
+        var cached = (child.Handle, true, 10, 2, 328, 38);
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, [clip]));
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion(cached));
+        Assert.IsTrue(SetWindowPos(child.Handle, 0, 0, 0, 0, 0,
+            SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE));
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, []));
+        Assert.IsFalse(TaskbarWindow.MatchesNativePaintRegion(cached));
+        var placement = new TaskbarWindow.NativePlacement();
+        Assert.IsTrue(GetWindowRect(tray.Handle, out var area));
+        Assert.IsTrue(placement.TryMeasure(dock, binding, area, dock.GetTaskbarDpiScale(tray.Handle),
+            null, out _, out bool deferred));
+        Assert.IsFalse(deferred);
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, [clip]));
+        Assert.IsFalse(IsWindowVisible(child.Handle));
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion(cached));
+        Assert.IsTrue(TaskbarWindow.RevealDockedPopup(binding));
+        Assert.IsTrue(IsWindowVisible(child.Handle));
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion(cached));
+        Assert.AreNotEqual(GetForegroundWindow(), child.Handle);
     }
 
     [STATestMethod]

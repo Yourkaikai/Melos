@@ -7,11 +7,12 @@ using Microsoft.International.Converters.TraditionalChineseToSimplifiedConverter
 namespace AFMediaBar.Classes.Services.Lyrics;
 
 /// <summary>按用户指定的文件夹检索本地歌词。/ Searches one opt-in directory without following links or opening remote files.</summary>
-internal sealed partial class LocalLyricsFolder
+internal sealed partial class LocalLyricsFolder(bool recordings = false)
 {
     internal const string Provider = "LocalSidecar";
+    internal const string Embedded = "LocalEmbedded";
     private const int Limit = 30000;
-    private sealed record Item(string Path, string Stem, string? Left, string? Right);
+    private sealed record Item(string Path, string Stem, string? Left, string? Right, string? OriginalStem);
     private sealed record Index(string Directory, long Created, List<Item> Items);
     private Index? _index;
     private readonly SemaphoreSlim _scanning = new(1, 1);
@@ -59,7 +60,7 @@ internal sealed partial class LocalLyricsFolder
                                     or NotSupportedException or System.Security.SecurityException) { return false; }
     }
 
-    private static Index BuildIndex(string directory, CancellationToken token)
+    private Index BuildIndex(string directory, CancellationToken token)
     {
         var matches = new List<Item>();
         var options = new EnumerationOptions
@@ -68,14 +69,18 @@ internal sealed partial class LocalLyricsFolder
             AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.System,
             MatchCasing = MatchCasing.CaseInsensitive
         };
-        foreach (var path in Directory.EnumerateFiles(directory, "*.lrc", options))
+        foreach (var path in Directory.EnumerateFiles(directory, recordings ? "*" : "*.lrc", options))
         {
             token.ThrowIfCancellationRequested();
+            if (recordings && (!MusicPlayer2ClientControls.IsAudioPath(path) ||
+                Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))) continue;
             if (matches.Count >= Limit) return new(directory, Environment.TickCount64, []); // Never guess from a partial library.
-            var raw = Path.GetFileNameWithoutExtension(path);
+            var original = Path.GetFileNameWithoutExtension(path);
+            // "01 - Track" may have a track number. "50 Cent" is a name. Retain both interpretations.
+            var raw = recordings ? TrackNumber().Replace(original, "") : original;
             var parts = (SpacedSeparator().IsMatch(raw) ? SpacedSeparator() : Separator()).Split(raw, 2);
             matches.Add(new(path, Key(raw), parts.Length == 2 ? parts[0] : null,
-                parts.Length == 2 ? parts[1] : null));
+                parts.Length == 2 ? parts[1] : null, original == raw ? null : Key(original)));
         }
         return new(directory, Environment.TickCount64, matches);
     }
@@ -106,10 +111,13 @@ internal sealed partial class LocalLyricsFolder
     [GeneratedRegex(@"[-–—－]", RegexOptions.CultureInvariant)]
     private static partial Regex Separator();
 
+    [GeneratedRegex(@"^[0-9]{1,3}(?:\s*[-.、]\s*|\s+)(?=\S)", RegexOptions.CultureInvariant)]
+    private static partial Regex TrackNumber();
+
     [GeneratedRegex(@"^\s*\[(ti|ar):([^\]\r\n]{1,512})\]", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Tag();
 
-    private static IReadOnlyList<LyricsAlternative> Match(Index index, LyricsRequest request, CancellationToken token)
+    private IReadOnlyList<LyricsAlternative> Match(Index index, LyricsRequest request, CancellationToken token)
     {
         string title = Key(request.Title), artist = Key(request.Artist ?? "");
         if (title.Length == 0) return [];
@@ -127,6 +135,7 @@ internal sealed partial class LocalLyricsFolder
                 combined.Add(song + "-" + performer);
             }
         var found = new List<LyricsAlternative>();
+        int inspected = 0;
         foreach (var item in index.Items)
         {
             token.ThrowIfCancellationRequested();
@@ -134,7 +143,26 @@ internal sealed partial class LocalLyricsFolder
                 (combined.Contains(item.Stem) ||
                  item.Left is not null && item.Right is not null &&
                  (titles.Contains(Key(item.Right)) && SameArtist(item.Left) || titles.Contains(Key(item.Left)) && SameArtist(item.Right)));
-            if (!artistMatch && !titles.Contains(item.Stem)) continue;
+            if (!artistMatch && !titles.Contains(item.Stem) &&
+                !(item.OriginalStem is { } original && (titles.Contains(original) || combined.Contains(original)))) continue;
+            if (recordings)
+            {
+                // The filename is just a shortlist. Never open every audio file in a library,
+                // or infer an artist from an untagged recording.
+                if (++inspected > 16) return [];
+                try
+                {
+                    var embedded = MusicPlayer2LocalLyrics.ReadEmbeddedRecording(item.Path, request, token);
+                    if (!LyricsAlternative.CanDisplay(embedded)) continue;
+                    found.Add(new(Embedded, embedded!) { ArtistConfirmed = artist.Length > 0,
+                        LocalName = Path.GetRelativePath(index.Directory, item.Path) });
+                }
+                catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+                {
+                    // A disappearing file or a malformed tag must not discard other verified hits.
+                }
+                continue;
+            }
             if (MusicPlayer2LocalLyrics.ReadSidecar(item.Path) is not { } raw) continue;
             bool conflict = false, artistConfirmed = artistMatch;
             foreach (Match tag in Tag().Matches(raw.TrimStart('\uFEFF')))

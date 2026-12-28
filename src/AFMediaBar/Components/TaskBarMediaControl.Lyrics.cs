@@ -84,7 +84,7 @@ public partial class TaskBarMediaControl
     private bool HasTwoTaskbarRows => _currentMode == WindowMode.Taskbar && !_isVertical &&
         SongLyricsPanel.Visibility == Visibility.Visible && SongLyricsSecondaryContainer.Visibility == Visibility.Visible;
 
-    private bool HasLyricRail => SettingsManager.Current.TaskbarExperience.RestProgressVisible && _snapshot.Duration > 0;
+    private bool HasLyricRail => !_compactGame && SettingsManager.Current.TaskbarExperience.RestProgressVisible && _snapshot.Duration > 0;
 
     private double TaskbarLyricRowHeight(double height) =>
         Math.Clamp((height - (HasLyricRail ? 5 : 1)) / 2, 1, TaskbarLyricDualRowClipHeightDip);

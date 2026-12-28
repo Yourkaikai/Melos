@@ -316,12 +316,20 @@ public partial class AppearanceViewModel : ObservableObject, IDisposable
     };
 
     /// <summary>当前动效策略的简短说明。/ Short explanation of the current motion policy.</summary>
-    public string MotionDetailText => MotionPolicy.ResolveCurrent().Mode switch
+    public string MotionDetailText => Translations.Get(MotionDetailKey(MotionPolicy.CurrentLimit, SettingsManager.Current.PerformanceMode));
+
+    internal static string MotionDetailKey(MotionPolicy.Limit reason, PerformanceTierPreference preference) => reason switch
     {
-        MotionMode.Full => Translations.Get("Appearance.Motion.Detail.Full"),
-        MotionMode.Reduced => Translations.Get("Appearance.Motion.Detail.Reduced"),
-        _ => Translations.Get("Appearance.Motion.Detail.Instant")
+        MotionPolicy.Limit.WindowsAnimationsOff => "Appearance.Motion.Detail.Instant",
+        MotionPolicy.Limit.HighContrast => "Appearance.Motion.Detail.HighContrast",
+        MotionPolicy.Limit.SoftwareRendering => "Appearance.Motion.Detail.Software",
+        MotionPolicy.Limit.NoAcceleration => "Appearance.Motion.Detail.NoAcceleration",
+        MotionPolicy.Limit.Minimal when preference == PerformanceTierPreference.Auto => "Appearance.Motion.Detail.AutoMinimal",
+        MotionPolicy.Limit.Minimal => "Appearance.Motion.Detail.Reduced",
+        _ => "Appearance.Motion.Detail.Full"
     };
+
+    public bool ShowMotionActions => MotionPolicy.ResolveCurrent().Mode == MotionMode.Reduced;
 
     /// <summary>界面语言变化后让 WPF 重读全部绑定，本页由代码产出的读数因此一起换语言。/ Makes WPF re-read every binding after a language change, so the readings this page builds in code change language with it.</summary>
     internal void RefreshInstalledFonts()
@@ -367,6 +375,7 @@ public partial class AppearanceViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(MotionModeText));
         OnPropertyChanged(nameof(MotionDetailText));
+        OnPropertyChanged(nameof(ShowMotionActions));
     }
 
     [RelayCommand]
@@ -413,6 +422,8 @@ public partial class AppearanceViewModel : ObservableObject, IDisposable
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
+        if (e.PropertyName is null or nameof(AppSettings.PerformanceMode))
+            RefreshMotion();
         // 媒体文字大小存在任务栏体验设置里，因此它的外部变化（例如显示模式页的重置）也要回写本页读数。
         // The media text size lives in the taskbar experience settings, so an external change to it (the display-mode page's
         // reset, for example) must be reflected in this page's reading too.

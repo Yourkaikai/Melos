@@ -102,6 +102,7 @@
   let restStyle = 'dots';
   try { if (localStorage.getItem(restPreference) === 'cover') restStyle = 'cover'; } catch {}
   const blurButtons = [...document.querySelectorAll('[data-blur]')];
+  const backgroundMotionButtons = [...document.querySelectorAll('[data-background-motion]')];
 
   const faceButtons = [...document.querySelectorAll('[data-face]')];
   const sizeButtons = [...document.querySelectorAll('[data-type-size]')];
@@ -211,22 +212,30 @@
   let semanticMode = 'cute';
   let semanticChoice = null;
   let blurMode = 'smart';
-  let mode = 'letters';
+  let followBeat = true;
+  // Keep the existing studio preference shared by every background except Icecloud.
+  const modeDefaults = { mode: 'letters', icecloudMode: 'line' };
+  const lyricModes = { ...modeDefaults };
+  const modeKey = stage => stage.id === 'icecloud' ? 'icecloudMode' : 'mode';
+  const lyricMode = stage => lyricModes[modeKey(stage)];
   const studioKey = 'melos.focus.studio.v1';
   try {
     const saved = JSON.parse(localStorage.getItem(studioKey));
     // An untouched mood follows the scene. Changing only ink or blur must not pin it.
     if (Object.values(STUDIO_PRESETS).some(p => p.fx === saved?.fx))
       semanticChoice = semanticMode = saved.fx;
-    if (['line', 'letters'].includes(saved?.mode)) mode = saved.mode;
+    for (const key of Object.keys(modeDefaults)) {
+      if (['line', 'letters'].includes(saved?.[key])) lyricModes[key] = saved[key];
+    }
     if (['smart', 'soft', 'crisp'].includes(saved?.blur)) blurMode = saved.blur;
+    followBeat = saved?.followBeat !== false;
     if (catalog.INK_ENGINES.some(e => e.id === saved?.ink)) inkOverride = saved.ink;
   } catch {}
 
   function saveStudio() {
     try {
       localStorage.setItem(studioKey, JSON.stringify({
-        fx: semanticChoice, mode, blur: blurMode, ink: inkOverride
+        fx: semanticChoice, ...lyricModes, blur: blurMode, ink: inkOverride, followBeat
       }));
     } catch {}
   }
@@ -431,7 +440,7 @@
     scenePreviewsWarmed = true;
     const img = new Image();
     img.decoding = 'async';
-    img.src = 'scene-previews.webp?v=20261227-focus';
+    img.src = 'scene-previews.webp?v=20261228-mode';
     img.decode?.().catch(() => {});
   }
 
@@ -712,14 +721,17 @@
 
     const activePreset = resolveActivePresetKey();
     const preset = STUDIO_PRESETS[activePreset];
+    const mode = lyricMode(activeStage);
     const followsPreset = preset.mode === mode && preset.blur === blurMode;
     const moodNote = document.querySelector('#mood-note');
     moodNote.hidden = followsPreset;
-    moodNote.textContent = t(!semanticChoice && mode === 'letters' && blurMode === 'smart' ? 'typeAuto' : 'custom');
+    moodNote.textContent = t(!semanticChoice && mode === modeDefaults[modeKey(activeStage)] && blurMode === 'smart' ? 'typeAuto' : 'custom');
     presetButtons.forEach(b => b.setAttribute('aria-pressed', String(followsPreset && b.dataset.preset === activePreset)));
     restButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.restStyle === restStyle)));
     modeButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
     blurButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.blur === blurMode)));
+    backgroundMotionButtons.forEach(b => b.setAttribute('aria-pressed',
+      String(b.dataset.backgroundMotion === (followBeat ? 'beat' : 'gentle'))));
 
     syncInkHint();
 
@@ -746,7 +758,7 @@
   function applyStudioPreset(key, source) {
     const cfg = STUDIO_PRESETS[key];
     if (!cfg) return;
-    mode = cfg.mode;
+    lyricModes[modeKey(activeStage)] = cfg.mode;
     semanticChoice = semanticMode = cfg.fx;
     blurMode = cfg.blur;
     // Mood controls pacing and ornaments. Keep the chosen brush.
@@ -1318,7 +1330,7 @@
       }
     }
 
-    const offset = timeline.translationOffset(frame, mode === 'letters' ? frame.wordCues?.[0]?.start : 0);
+    const offset = timeline.translationOffset(frame, lyricMode(readingStage) === 'letters' ? frame.wordCues?.[0]?.start : 0);
     if (offset !== lastTranslationOffset) {
       lastTranslationOffset = offset;
       const opacity = timeline.translationOpacity(offset);
@@ -1374,6 +1386,7 @@
   }
 
   function paintBackground(frame, dt) {
+    const coupling = followBeat ? couplingTelemetry : neutralCoupling;
     bgCtx.save();
     try {
       if (activeStage === pictureStage && !picture) {
@@ -1388,7 +1401,7 @@
       } else if (activeStage.engine === 'gradflow') {
         const targetMaxEdge = Math.max(bgCanvas.width, bgCanvas.height);
         const src = window.focusGradFlow.render(
-          width, height, dt, activeStage, couplingTelemetry, frame.reduced, frame.paused, targetMaxEdge, frame.music
+          width, height, dt, activeStage, coupling, frame.reduced, frame.paused, targetMaxEdge, frame.music, followBeat, frame.reading
         );
         if (src) {
           if (gradflowUsedFallback && !frame.reduced) {
@@ -1418,7 +1431,7 @@
           window.focusGradFlow.drawFallback(bgCtx, width, height, activeStage, frame.reduced);
         }
       } else if (activeStage.engine === 'mist') {
-        window.focusMist?.setCoupling?.(couplingTelemetry.focusX, couplingTelemetry.focusY, couplingTelemetry.focusPulse);
+        window.focusMist?.setCoupling?.(coupling.focusX, coupling.focusY, coupling.focusPulse);
         window.focusMist?.drawBackground?.(bgCtx, frame);
       } else if (activeStage.engine === 'sea') {
         window.focusSea.drawBackground(bgCtx, frame);
@@ -1498,6 +1511,19 @@
     return previewLine ? previewPausedAge !== null : !media.isPlaying;
   }
 
+  function applyBackgroundMotion(frame, dt, index, position) {
+    if (!followBeat || activeStage === pictureStage || !media.isConnected || previewLine ||
+        frame.reduced || forcedColors.matches) return;
+    const tier = document.body.dataset.perfTier;
+    frame.music = window.focusGoldMusic.frame(host, media, lyrics, index, lastStamp,
+      tier === 'minimal' || tier === 'efficiency', position);
+    // Keep the distance already travelled when changing modes so the waves never rewind.
+    if (!frame.paused) {
+      const { energy, drive, kick } = frame.music;
+      currentTravel += Math.min(.08, dt) * (.45 * (energy || 0) + 2.55 * drive + (1.23 + .95 * drive) * kick);
+    }
+  }
+
   function paintFrame(phrase, dt) {
     const staticMode = motionQuery.matches;
     const line = phrase?.line;
@@ -1518,26 +1544,18 @@
       hasTranslation: Boolean(bilingualEnabled && !previewLine && line?.translation),
       paused: isPaused,
       wordCues: line?.wordCues,
+      followBeat,
       reduced: staticMode,
     };
 
     const position = timeline.positionAt(media, lastStamp);
     const rest = phrase?.rest;
-    if (activeStage !== pictureStage && media.isConnected && !previewLine && !staticMode && !forcedColors.matches) {
-      const tier = document.body.dataset.perfTier;
-      frame.music = window.focusGoldMusic.frame(host, media, lyrics, phrase?.index, lastStamp,
-        tier === 'minimal' || tier === 'efficiency', position);
-      // Carry the materials forward, never accelerate the song or glyph clock.
-      if (!isPaused) {
-        const { energy, drive, kick } = frame.music;
-        currentTravel += Math.min(.08, dt) * (.45 * (energy || 0) + 2.55 * drive + (1.23 + .95 * drive) * kick);
-      }
-    }
+    applyBackgroundMotion(frame, dt, phrase?.index, position);
     frame.current = staticMode ? 0 : frame.t + currentTravel;
     if (line || (rest?.hasNext && rest.end - position < .32 * media.playbackRate)) trackFade.clear();
     const cover = timeline.showRestCover(rest, position, restStyle);
     const restMotion = rest && !staticMode && !forcedColors.matches ? timeline.restMotion(rest, position) : null;
-    frame.flow = restMotion?.flow ?? 1;
+    frame.flow = followBeat ? restMotion?.flow ?? 1 : 1;
     // Video and still-picture scenes sleep between cues. Keep their cover
     // stationary instead of waking the render loop to animate it.
     const animateArt = cover && restMotion && activeStage.engine !== 'sea' && activeStage !== pictureStage;
@@ -1556,7 +1574,13 @@
     // A sleeve yields to one preview, then the surrounding verses return at the cue.
     const context = multiEnabled && lyrics.length > 1 && !(rest && restStyle === 'cover');
     const multi = Boolean(line?.native) || (!previewLine && media.isConnected && !showEmpty && (context || Boolean(phrase?.rest)));
+    frame.reading = multi ? 2 : (line || showEmpty ? 1 : 0);
     const brush = inkPreview || inkOverride;
+    if (readingStage.inkVariant === 'billow' && (brush === 'auto' || brush === 'mist') &&
+        !previewLine && media.isConnected && !staticMode && !forcedColors.matches &&
+        !rest && !line?.native && !trackFade.active) {
+      frame.smoke = { lines: lyrics, position, track: media.trackId, multi };
+    }
     const particleInk = brush === 'stardust' || (brush === 'auto' && activeStage.engine === 'gold');
     if (particleInk && !line?.native && media.isConnected && !previewLine && !staticMode && !forcedColors.matches &&
         !trackFade.active && !rest) {
@@ -1643,6 +1667,7 @@
     }
     // Keep the outgoing text and translation together while the scene moves on.
     if (trackFade.active) return;
+    const mode = lyricMode(readingStage);
     if (!line) lyricDissolve = releaseDissolve(lyricDissolve);
     if (lyricCanvasHasInk) {
       lyricCtx.clearRect(0, 0, width, height);
@@ -1681,6 +1706,7 @@
       readingStage, brush, multi ? verses : null, semanticMode, bilingualEnabled, particleInk, line);
     if (frame.relay && window.focusGoldMorph.draw(lyricCtx, frame, readingStage, multi ? verses : null,
       semanticMode === 'cute', bilingualEnabled)) relayActive = lyricCanvasHasInk = true;
+    if (window.focusKineticStage.drawSmokeExit(lyricCtx, frame)) lyricCanvasHasInk = true;
     if (lyricDissolve) lyricDissolve = blendDissolve(lyricCtx, lyricDissolve, dt);
     if (!multi) updateBilingualOverlay(line ? phrase : null, frame, activePlan);
 
@@ -1706,8 +1732,9 @@
     // A palette dissolve or a fresh host state can repaint a paused frame.
     // Let the dissolve finish without moving the suspended grains.
     if (!motionQuery.matches && !playbackPaused()) {
-      const breath = 0.88 + 0.36 * (couplingTelemetry.enterImpulse || 0) + 0.22 * (couplingTelemetry.exitImpulse || 0);
-      sceneTime += dt * breath * (couplingTelemetry.flow ?? 1);
+      const coupling = followBeat ? couplingTelemetry : neutralCoupling;
+      const breath = 0.88 + 0.36 * (coupling.enterImpulse || 0) + 0.22 * (coupling.exitImpulse || 0);
+      sceneTime += dt * breath * (coupling.flow ?? 1);
     }
     return elapsed;
   }
@@ -1793,7 +1820,7 @@
     const needsFrames = relayActive || (activeStage.engine !== 'sea' && activeStage !== pictureStage) || animatingCue || (phrase && !rest && !quietVerses);
     if (!motionQuery.matches && (hasActiveTransition || (isActivelyPlaying && needsFrames))) {
       animationFrame = requestAnimationFrame(onAnimationFrame);
-    } else if (activeStage.engine === 'sea' && !previewLine && media.isPlaying &&
+    } else if (followBeat && media.canFollowAudio && activeStage.engine === 'sea' && !previewLine && media.isPlaying &&
                !motionQuery.matches && !forcedColors.matches) {
       phraseTimer = setTimeout(tick, 40);
     } else if (previewLine && phrase) {
@@ -1801,7 +1828,7 @@
     } else if (media.isPlaying && media.playbackRate > 0) {
       const position = playhead;
       const nextLine = lyrics[timeline.precedingLine(lyrics, position) + 1];
-      const nextWord = quietVerses && mode === 'letters' && !motionQuery.matches
+      const nextWord = quietVerses && lyricMode(readingStage) === 'letters' && !motionQuery.matches
         ? phrase?.line?.partStarts?.find(start => start > phrase.age) : undefined;
       const lineEnd = phrase?.line?.end;
       const boundary = Math.min(cueStart > position ? cueStart : Infinity,
@@ -2097,7 +2124,7 @@
   }
 
   function chooseMode(nextMode) {
-    mode = nextMode === 'line' ? 'line' : 'letters';
+    lyricModes[modeKey(activeStage)] = nextMode === 'line' ? 'line' : 'letters';
     saveStudio();
     syncChrome();
     jumpLine(0);
@@ -2110,6 +2137,21 @@
     syncChrome();
     bgNeedsRepaint = true;
     if (!animationFrame) tick();
+    if (!dockEl.inert) wake();
+  }
+
+  function chooseBackgroundMotion(value) {
+    const enabled = value === 'beat';
+    if (enabled === followBeat) return;
+    followBeat = enabled;
+    saveStudio();
+    if (!enabled) {
+      window.focusGoldMusic.reset();
+      if (media.canFollowAudio && media.isPlaying) host?.postMessage({ type: 'focusPulseStop' });
+    }
+    syncChrome();
+    bgNeedsRepaint = true;
+    tick();
     if (!dockEl.inert) wake();
   }
 
@@ -2213,6 +2255,11 @@
     lyricPage.dataset.surface = paper ? 'light' : 'dark';
     const base = readingStage.engine === 'sea' ? '#102e39' : readingStage.ink?.stops?.[0] || '#fffaf4';
     document.body.style.setProperty('--scene-ink', base);
+    if (activeStage.id === 'reeded' || activeStage.id === 'icecloud') {
+      // The surrounding verses stay luminous even on pale covers with dark ink.
+      lyricPage.style.setProperty('--reading-ink', 'color-mix(in srgb, white 82%, var(--stage-accent))');
+      return;
+    }
     const tinted = usePalette && activeStage !== pictureStage && albumPalette?.light === paper;
     const baseWeight = readingStage.engine === 'sea' ? 90 : 72;
     lyricPage.style.setProperty('--reading-ink',
@@ -2225,12 +2272,14 @@
     const enabled = usePalette && !personal;
     albumLight.hidden = personal;
     albumLight.setAttribute('aria-pressed', String(enabled));
-    // Keep the native colour of paper, metal and glass in both the controls
-    // and the brush samples. Silk and stardust already carry the full sleeve.
+    // Match each material's pigment rather than the cover's text colour.
     const sleeveColor = enabled && albumPalette?.accent;
     const native = activeStage.accent || '#6edcff';
     const followsSleeve = activeStage.shaderType === 'silk' || activeStage.engine === 'gold' || activeStage.engine === 'sea';
-    const accent = !sleeveColor ? native : followsSleeve ? sleeveColor
+    const ribbon = sleeveColor && (activeStage.id === 'reeded' || activeStage.id === 'icecloud')
+      ? window.focusSceneColors(activeStage.id, albumPalette).ribbon : null;
+    const accent = ribbon ? 'rgb(' + ribbon[3].map(v => Math.round(v * 255)).join(' ') + ')'
+      : !sleeveColor ? native : followsSleeve ? sleeveColor
       : `color-mix(in srgb, ${native} 64%, ${sleeveColor})`;
     document.documentElement.style.setProperty('--stage-accent', accent);
     albumLight.firstElementChild.style.background = albumPalette
@@ -2990,6 +3039,7 @@
     wake();
   }));
   blurButtons.forEach((b) => b.addEventListener('click', () => chooseBlur(b.dataset.blur)));
+  backgroundMotionButtons.forEach(b => b.addEventListener('click', () => chooseBackgroundMotion(b.dataset.backgroundMotion)));
 
   labForm.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -3292,7 +3342,7 @@
       const order = ['vivid', 'poetic', 'minimal'];
       const cur = resolveActivePresetKey();
       applyStudioPreset(order[(order.indexOf(cur) + 1) % order.length]);
-    } else if (low === 'm') { chooseMode(mode === 'letters' ? 'line' : 'letters'); }
+    } else if (low === 'm') { chooseMode(lyricMode(activeStage) === 'letters' ? 'line' : 'letters'); }
     else if (low === 'g') {
       if (!e.repeat) togglePanelFromKeyboard(studioPopover, stageTrigger);
     } else if (low === 'a') {

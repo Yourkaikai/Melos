@@ -17,7 +17,7 @@ public sealed class MusicBeeLocalLyricsTests
     private static LyricsService Local(Func<string?> current) =>
         new() { LocalLyrics = new() { MusicBeePath = current } };
 
-    private static void WriteFlac(string path, string field)
+    internal static void WriteFlac(string path, string field)
     {
         using var comments = new MemoryStream();
         using var writer = new BinaryWriter(comments);

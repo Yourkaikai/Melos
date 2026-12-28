@@ -1,4 +1,6 @@
 using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Services;
@@ -8,6 +10,7 @@ using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -17,6 +20,52 @@ public sealed class KineticLyricViewportTests
 {
     private const string LongLine = "明月几时有把酒问青天不知天上宫阙今夕是何年我欲乘风归去又恐琼楼玉宇高处不胜寒";
     private const string NextLine = "春江潮水连海平海上明月共潮生滟滟随波千万里";
+
+    [STATestMethod]
+    [DoNotParallelize]
+    public void ExpandedCardRendersOnlyTheCurrentLineInTheChosenColorAndRestoresAutoAt192Dpi()
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(TaskbarFullPanelWindow);
+        var panel = (TaskbarFullPanelWindow)RuntimeHelpers.GetUninitializedObject(type);
+        typeof(FrameworkElement).GetConstructor(Type.EmptyTypes)!.Invoke(panel, null);
+        var stage = panel.KineticLyricStage = CreateStage();
+        var surface = Color.FromRgb(18, 20, 23);
+        var field = SolidCardThemePalette.BuildColorFieldPalette(surface, false, false);
+        type.GetField("_activeColorField", flags)!.SetValue(panel, field);
+        var root = new Grid { Background = new SolidColorBrush(surface), Children = { stage } };
+        VisualTreeHelper.SetRootDpi(root, new DpiScale(2, 2));
+        var previous = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings();
+            stage.SetLine("星光落在湖面上", false);
+            stage.SetProgress(null, false, false, 0);
+            Color Check(string? hex, Color expected)
+            {
+                SettingsManager.Current.FullPanelPresentation = new() { CardLyricColor = hex };
+                type.GetMethod("ApplyCurrentLyricColor", flags)!.Invoke(panel, [false, false, TimeSpan.Zero]);
+                Arrange(root, 360);
+                var bitmap = new RenderTargetBitmap(720, 96, 192, 192, PixelFormats.Pbgra32);
+                bitmap.Render(root);
+                var pixels = new byte[720 * 96 * 4];
+                bitmap.CopyPixels(pixels, 720 * 4, 0);
+                int matches = 0;
+                for (int i = 0; i < pixels.Length; i += 4)
+                    if (Math.Abs(pixels[i] - expected.B) < 4 && Math.Abs(pixels[i + 1] - expected.G) < 4 &&
+                        Math.Abs(pixels[i + 2] - expected.R) < 4) matches++;
+                Assert.IsTrue(matches > 32, $"Expected {expected} on rendered glyphs, found {matches} pixels.");
+                return (Color)typeof(KineticLyricPresenter).GetField("_unsungColor", flags)!.GetValue(stage)!;
+            }
+            var preview = Check("#FFBD79", SystemParameters.HighContrast ? field.LyricSung : Color.FromRgb(255, 189, 121));
+            Assert.AreEqual(preview, Check(null, field.LyricSung));
+        }
+        finally
+        {
+            stage.ReleaseResources();
+            SettingsManager.Current = previous;
+        }
+    }
 
     [STATestMethod]
     public void Bug480_PausedSeekDoesNotSlideTheNewLineOutOfViewAfterChangingDisplays()
@@ -135,6 +184,12 @@ public sealed class KineticLyricViewportTests
             foreach (var field in new[] { artwork, PanelColorFieldPolicy.Soften(artwork), custom, PanelColorFieldPolicy.Soften(custom) })
             {
                 var limit = Color.FromRgb(118, 118, 118);
+                foreach (var requested in new[] { "#000000", "#707070", "#FF8833", "#11CCDD", "#FFFFFF" })
+                {
+                    var chosen = CardLyricColor.Resolve(requested, field, false)!.Value;
+                    AssertProjectedInk(chosen, limit, 4.5);
+                    AssertProjectedInk(chosen, Colors.Black, 4.5);
+                }
                 foreach (var ink in new[] { field.LyricSung, field.LyricPeak, field.LyricUnsung, field.LyricContext,
                     field.DockInk, field.DockInkStrong, field.HeartActive })
                 {
