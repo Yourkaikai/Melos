@@ -1,39 +1,43 @@
 {
-  "version": "V2.0.27",
-  "title": "Melos V2.0.27",
+  "version": "V2.0.28",
+  "title": "Melos V2.0.28",
   "changelog": [
-    "修复用手机 QQ 扫码绑定 QQ 音乐时，手机已确认、电脑仍提示授权失败的几种情况。",
-    "改善打开或关闭「开始」菜单时任务栏胶囊被遮挡、迟迟不出现的问题，尤其是在软件最大化或全屏时。",
-    "胶囊贴齐任务栏左下角时，长歌词能多用一点左侧空位，右边仍给开始键留出空间。",
-    "修复跨屏全屏播放视频时，点击播放控件后副屏任务栏胶囊可能盖住画面的问题。"
+    "改善播放音乐时关闭「开始」菜单或任务栏搜索后，胶囊迟迟不出现、点原位置没反应的问题。",
+    "在「胶囊与卡片 → 全屏胶囊」里，可选择仅在游戏中显示，或在所有全屏应用中显示。暂停后想保留胶囊，选「暂停也显示」。游戏中还可只在切歌时提示 4 秒。",
+    "开启「允许鼠标操作」后，把鼠标放在全屏胶囊上，滚动滚轮就能调音乐音量。每格调 2%，不改变游戏音量。",
+    "长短歌词切换时，胶囊会跟着任务栏空位调整宽度，给移动中的开始按钮和搜索框留出空间。",
+    "改善双屏使用时，副屏应用全屏后主屏胶囊偶尔无法恢复的问题。",
+    "如果胶囊仍未出现，可在「设置 → 应用 → 文件与诊断」生成诊断摘要，帮助定位是哪个环节没恢复。"
   ],
   "englishChangelog": [
-    "Fixed several cases where Melos reported a failed QQ Music sign-in after you approved the QR code in the QQ mobile app.",
-    "Improved how the taskbar capsule reappears when you open or close the Start menu, especially with a maximized or full-screen app.",
-    "When the capsule sits flush with the bottom-left corner, long lyrics can use more of the space on the left without covering the Start button.",
-    "Fixed an issue where clicking playback controls during full-screen video spanning two displays could bring the secondary taskbar capsule over the video."
+    "Improved capsule recovery when you close Start or Windows Search during playback. The capsule could stay hidden or stop responding to clicks.",
+    "Choose Games only or All fullscreen apps for the fullscreen capsule. Select Even when paused to keep it visible, or use the 4-second track alert in games.",
+    "With Mouse controls enabled, scroll over the fullscreen capsule to adjust music volume in 2% steps without changing game volume.",
+    "As lyrics change length, the capsule adjusts to the available space and leaves room for the Start button and search box as they move.",
+    "Improved recovery on the main display when an app is full screen on a second display.",
+    "If the capsule still disappears, generate a diagnostic summary in Settings → Application → Files and diagnostics to help identify where recovery stopped."
   ],
-  "installerFilename": "Melos-Setup-V2.0.27.exe",
-  "portableFilename": "Melos-V2.0.27-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.27-source.zip",
+  "installerFilename": "Melos-Setup-V2.0.28.exe",
+  "portableFilename": "Melos-V2.0.28-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.28-source.zip",
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/Melos-Setup-V2.0.27.exe",
-      "size": 129226578,
-      "sha256": "4418e6784fb1eae5acb2ba28d9d9a0fcae43ee56462427e530e942fc81c626aa",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.27/Melos-Setup-V2.0.27.exe"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.28/Melos-Setup-V2.0.28.exe",
+      "size": 129229858,
+      "sha256": "e8d8156d4d81729631fb0a638830cf1518d6b10f6015a12dd4755a4f2d220ca2",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.28/Melos-Setup-V2.0.28.exe"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/Melos-V2.0.27-win-x64.zip",
-      "size": 153651382,
-      "sha256": "351b87b5b5d0b933df1f141adaee3f123f97811b9c5345a59c6815d3756695cf",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.27/Melos-V2.0.27-win-x64.zip"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.28/Melos-V2.0.28-win-x64.zip",
+      "size": 153657643,
+      "sha256": "f414761538e5e1e2beb86d87eefd64444510b0790fcb139ec13b830138ab609f",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.28/Melos-V2.0.28-win-x64.zip"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/Melos-V2.0.27-source.zip",
-      "size": 84562478,
-      "sha256": "99e6413b99448394d05ece39ab5aefc384fa2e64a66c1fd4bed7b80276999d61"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.28/Melos-V2.0.28-source.zip",
+      "size": 84591079,
+      "sha256": "522f61ba0afcea08681d7862a3b1f7231063cdec7e972e50f52ccef15d70f7cb"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.28/SHA256SUMS.txt"
   }
 }
