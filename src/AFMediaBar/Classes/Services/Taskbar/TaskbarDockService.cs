@@ -29,6 +29,7 @@ public class TaskbarDockService : ITaskbarDockService
     private const uint Previous = 3; // GW_HWNDPREV
     private const int Topmost = 0x08; // WS_EX_TOPMOST
     private const int MaxSkippedWindows = 6;
+    private const int UnappliedOrder = -1; // SetWindowPos succeeded but the tray is still above us.
     // Invisible tooltip/IME windows can outnumber the insertion attempts by far.
     // Bound the read-only walk separately from the expensive placement budget.
     private const int MaxOrderDepth = 48;
@@ -58,7 +59,7 @@ public class TaskbarDockService : ITaskbarDockService
             // Reusing the confirmed order avoids a second move back below a
             // restricted neighbor on the very next animation frame.
             bool aligned = top == wasTop && (after == binding.Child ||
-                (after != 0 && IsHiddenNeighbor(after) && HasConfirmedOrder(binding, hiddenOnly: true)));
+                (after != 0 && HasConfirmedOrder(binding)));
             orderMismatch |= !aligned;
             if (aligned && !move) return true;
             if (after == 0 || after == binding.Child || (!top && (GetWindowLong(after, GWL_EXSTYLE) & Topmost) != 0))
@@ -68,17 +69,19 @@ public class TaskbarDockService : ITaskbarDockService
                 return TryPositionWithoutNeighbor(binding, area, move, after, Marshal.GetLastPInvokeError());
             if (HasConfirmedOrder(binding)) return true;
             orderMismatch = true;
-            // BUG-1385: Windows may accept an insert-after request yet leave
-            // the popup under the tray. Do not retry the same hidden anchor.
+            // BUG-1396: the shell can accept an insert-after request yet leave
+            // us below the tray, even for a visible window above the work area.
+            // Keep the first retry for real overlaps; never cross a covering menu.
             if (attempt == 0 && after != 0 && after != -1 && after != -2 && after != binding.Child &&
-                GetWindow(binding.Tray, Previous) == after && IsHiddenNeighbor(after))
+                GetWindow(binding.Tray, Previous) == after &&
+                GetWindowRect(binding.Tray, out var tray) && IsClearOfTray(after, tray))
                 return TryAlignPastFlyout(binding, after, default, move: false);
             move = false;
         }
         return false;
     }
 
-    private static bool HasConfirmedOrder(DockBinding binding, bool hiddenOnly = false)
+    private static bool HasConfirmedOrder(DockBinding binding)
     {
         if (!binding.IsCurrent || !IsWindowVisible(binding.Tray) || !SameDockBand(binding)) return false;
         nint above = GetWindow(binding.Tray, Previous);
@@ -89,7 +92,7 @@ public class TaskbarDockService : ITaskbarDockService
         for (int i = 0; i < MaxOrderDepth && above != 0; i++)
         {
             if (!IsWindow(above) || (!IsHiddenNeighbor(above) &&
-                (hiddenOnly || ++visible > MaxSkippedWindows || !IsClearOfTray(above, tray)))) return false;
+                (++visible > MaxSkippedWindows || !IsClearOfTray(above, tray)))) return false;
             above = GetWindow(above, Previous);
             if (above == binding.Child) return true;
         }
@@ -195,8 +198,12 @@ public class TaskbarDockService : ITaskbarDockService
             if (anchor == binding.Child && !move) return 0;
             uint flags = PopupPositionFlags | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE);
             if (anchor == binding.Child) flags |= SWP_NOZORDER;
-            return PositionPopup(binding.Child, anchor, area.Left, area.Top,
-                area.Right - area.Left, area.Bottom - area.Top, flags) ? 0 : Math.Max(1, Marshal.GetLastPInvokeError());
+            if (!PositionPopup(binding.Child, anchor, area.Left, area.Top,
+                    area.Right - area.Left, area.Bottom - area.Top, flags))
+                return Math.Max(1, Marshal.GetLastPInvokeError());
+            move = false; // Geometry is committed. Subsequent attempts can only repair order.
+            if (HasConfirmedOrder(binding)) return 0;
+            return StillCurrent() ? UnappliedOrder : 1400;
         }
 
         return AlignPastClearWindows(rejected, binding.Tray, band != 0,
@@ -238,7 +245,7 @@ public class TaskbarDockService : ITaskbarDockService
                 return (anchor == 0 || !topmost) && place(topmost ? -1 : 0) == 0;
             attempts++;
             int error = place(anchor);
-            if (error != accessDenied) return error == 0;
+            if (error is not (accessDenied or UnappliedOrder)) return error == 0;
             rejected = anchor;
         }
         return false;
@@ -250,8 +257,14 @@ public class TaskbarDockService : ITaskbarDockService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindow(IntPtr hWnd);
 
-    [DllImport("user32.dll", ExactSpelling = true)]
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr GetWindow(IntPtr hWnd, uint command);
+
+    internal static nint? WindowAbove(nint window)
+    {
+        var above = GetWindow(window, Previous);
+        return above == 0 && Marshal.GetLastPInvokeError() != 0 ? null : above;
+    }
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -267,6 +267,8 @@ public partial class TaskbarWindow
             !TryGetConfirmedTaskbarViewport(out var viewport))
             return;
 
+        var binding = _independentDock;
+        bool hadSurface = IsVisible && CanPresentCapsule;
         ApplyPrimaryLength(primaryLength);
         MediaControl.ApplyResizeExpression(_capsuleResize.Velocity);
         var rect = PositionBar(animationFrame: true);
@@ -274,6 +276,8 @@ public partial class TaskbarWindow
         // animation cut off by the old region until the next media/position polling tick.
         if (_windowHandle != IntPtr.Zero)
             ApplyCapsulePaintRegion(_windowHandle, rect, viewport.DpiScale);
+        if (binding is { } dock)
+            UpdateRegionRecovery(dock, hadSurface, _nativePlacement.AwaitingOrder == dock);
         ApplyMediaBarVisibility();
     }
 

@@ -11,6 +11,45 @@ public sealed class SupportDiagnosticsTests
     private static readonly DateTime Now = new(2026, 12, 19, 12, 0, 0);
 
     [TestMethod]
+    public void Bug1400_ShellDiagnosticsSeparateMissingAndEmptyControlsWithoutWindowData()
+    {
+        const string prefix = "2026-12-19 11:00:01.000 [WRN] [Taskbar] Occupancy: ";
+        var events = SupportDiagnostics.RecentEvents([
+            prefix + "controls unavailable", prefix + "no controls", prefix + "no controls title=Private"
+        ], Now);
+        CollectionAssert.AreEqual(new[] {
+            "12-19 11:00:01  dock.controlsUnavailable", "12-19 11:00:01  dock.noControls"
+        }, events);
+    }
+
+    [TestMethod]
+    public void Bug1397_TrayProbeReportsOnlyKnownOutcomes()
+    {
+        const string prefix = "2026-12-19 11:00:00.000 [WRN] [Taskbar] Occupancy: tray order ";
+        var events = SupportDiagnostics.RecentEvents([
+            prefix + "unavailable", prefix + "recovered", prefix + "recovered title=Private"
+        ], Now);
+        CollectionAssert.AreEqual(new[] {
+            "12-19 11:00:00  dock.probeUnavailable", "12-19 11:00:00  dock.probeRecovered"
+        }, events);
+    }
+
+    [TestMethod]
+    public void Bug1396_DockSummaryRebuildsOnlyTheAllowlistedFlags()
+    {
+        const string prefix = "2026-12-19 11:00:00.000 [INF] [Taskbar] ";
+        const string block = "Dock reorder blocked: sameBand=True visible=True safe=True awaiting=False.";
+        var events = SupportDiagnostics.RecentEvents([
+            prefix + block, prefix + block + " title=Private", prefix + block.Replace("True", "Private"),
+            prefix + "Dock reorder recovered.", prefix + "unrelated visible=True", prefix + block + "\nprivate"
+        ], Now);
+        CollectionAssert.AreEqual(new[] {
+            "12-19 11:00:00  dock.blocked  sameBand=True visible=True safe=True awaiting=False",
+            "12-19 11:00:00  dock.recovered"
+        }, events);
+    }
+
+    [TestMethod]
     public void Bug1383_LyricEventsAcceptOnlyKnownSourcesAndOutcomes()
     {
         var events = SupportDiagnostics.RecentEvents([

@@ -81,7 +81,9 @@ public partial class TaskbarWindow
     {
         private long _nextRequest;
         internal int Revision { get; private set; }
-        internal TaskbarDockService.DockBinding? AwaitingOrder { get; private set; }
+        private TaskbarDockService.DockBinding? _orderRetry;
+        internal TaskbarDockService.DockBinding? AwaitingRegion { get; private set; }
+        internal TaskbarDockService.DockBinding? AwaitingOrder => _orderRetry ?? AwaitingRegion;
 
         internal Func<TaskbarDockService.DockBinding, RECT, bool, bool> Align { private get; init; } =
             TaskbarDockService.AlignIndependent;
@@ -93,9 +95,16 @@ public partial class TaskbarWindow
             TryReadTaskbarPlacement(service, binding, outerBefore, out var current, out var child) &&
             current.Equals(measured) && IsChildRectAlignedWithTaskbar(child, current);
 
+        // Geometry can recover several probes before the clip. Preserve only
+        // eligibility to remeasure, never stale coordinates or a hit target.
+        internal void AwaitRegionRecovery(TaskbarDockService.DockBinding binding) => AwaitingRegion = binding;
+
+        internal void EndRegionRecovery() => AwaitingRegion = null;
+
         internal void Invalidate()
         {
-            AwaitingOrder = null;
+            _orderRetry = null;
+            EndRegionRecovery();
             Revision++;
             _nextRequest = 0;
         }
@@ -108,14 +117,18 @@ public partial class TaskbarWindow
             bool retry = AwaitingOrder == binding;
             // A transient outer/inner mismatch during a flyout animation is not
             // a completed repair. Keep only the same binding eligible to remeasure.
-            if (!retry) AwaitingOrder = null;
+            if (!retry)
+            {
+                _orderRetry = null;
+                EndRegionRecovery();
+            }
             var revision = Revision;
             if (!TryReadTaskbarPlacement(service, binding, outerBefore, out var area, out var childBounds) ||
                 revision != Revision)
             {
                 if (revision == Revision && previous is { } prior && prior.Child == binding.Child &&
                     prior.Parent == binding.Tray && prior.DpiScale == dpiScale && binding.IsCurrent)
-                    AwaitingOrder = binding;
+                    _orderRetry = binding;
                 return false;
             }
 
@@ -127,7 +140,7 @@ public partial class TaskbarWindow
                 // reason to remeasure, never authorize a reveal from the old proof.
                 if (revision == Revision && (retry || previous == new TaskbarClientViewport(
                         binding.Child, binding.Tray, area, dpiScale)) && service.GetTaskbarDpiScale(binding.Tray) == dpiScale)
-                    AwaitingOrder = binding;
+                    _orderRetry = binding;
                 return false;
             }
             if (move)
@@ -152,7 +165,7 @@ public partial class TaskbarWindow
             _nextRequest = 0;
             // A deferred measurement can still fail the caller's clip check.
             // No coordinates or permission to display are retained here.
-            AwaitingOrder = defer ? binding : null;
+            _orderRetry = defer ? binding : null;
             viewport = area;
             orderDeferred = defer;
             return true;

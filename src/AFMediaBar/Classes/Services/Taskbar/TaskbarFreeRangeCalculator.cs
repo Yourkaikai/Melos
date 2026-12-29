@@ -119,6 +119,51 @@ public static class TaskbarFreeRangeCalculator
         return true;
     }
 
+    // The live boundary can only subtract pixels. Never infer free space
+    // between Start and the adjacent Search control from a single HWND.
+    internal static TaskbarPrimaryRange LimitBeforeStart(TaskbarPrimaryRange slot, TaskbarPrimaryRange? start)
+    {
+        if (start is not { } button || slot.Start >= button.End || slot.End <= button.Start)
+            return slot;
+        return slot.Start < button.Start ? new(slot.Start, button.Start) : default;
+    }
+
+    // Keep the actual probe identity. Clipping a cached UIA array twice is
+    // still one measurement, even if Start moved between the two reads.
+    private sealed class LimitedSlots(IReadOnlyList<TaskbarPrimaryRange> source)
+        : List<TaskbarPrimaryRange>(source.Count)
+    {
+        internal IReadOnlyList<TaskbarPrimaryRange> Source { get; } = source;
+    }
+
+    private static IReadOnlyList<TaskbarPrimaryRange> SourceOf(IReadOnlyList<TaskbarPrimaryRange> slots) =>
+        slots is LimitedSlots limited ? limited.Source : slots;
+
+    internal static IReadOnlyList<TaskbarPrimaryRange> LimitSlots(
+        IReadOnlyList<TaskbarPrimaryRange> slots, TaskbarPrimaryRange? liveStart)
+    {
+        if (liveStart is null) return slots;
+        LimitedSlots? limited = null;
+        for (int i = 0; i < slots.Count; i++)
+        {
+            var clipped = LimitBeforeStart(slots[i], liveStart);
+            if (limited is null)
+            {
+                if (clipped == slots[i]) continue;
+                limited = new(SourceOf(slots));
+                for (int j = 0; j < i; j++) limited.Add(slots[j]);
+            }
+            if (clipped.Length > 0) limited.Add(clipped);
+        }
+        return limited ?? slots;
+    }
+
+    internal static TaskbarPrimaryRange Intersect(TaskbarPrimaryRange a, TaskbarPrimaryRange b)
+    {
+        int start = Math.Max(a.Start, b.Start), end = Math.Min(a.End, b.End);
+        return start < end ? new(start, end) : default;
+    }
+
     /// <summary>Give up occupied pixels immediately. Confirm newly free space on a second independent probe before growing into it.</summary>
     internal static TaskbarPrimaryRange SelectStable(
         IReadOnlyList<TaskbarPrimaryRange> ranges,
@@ -126,9 +171,12 @@ public static class TaskbarFreeRangeCalculator
         int requiredPrimaryPixels,
         TaskbarPrimaryRange? previousSelection,
         ref IReadOnlyList<TaskbarPrimaryRange>? expansionProbe,
-        double? preferredCenterPixel = null)
+        double? preferredCenterPixel = null,
+        TaskbarPrimaryRange? liveStart = null)
     {
-        var previous = previousSelection.GetValueOrDefault();
+        // Never pin recovery to a saved anchor that Start now occupies.
+        ranges = LimitSlots(ranges, liveStart);
+        var previous = LimitBeforeStart(previousSelection.GetValueOrDefault(), liveStart);
         bool previousSafe = previousSelection.HasValue &&
             (previous.Length == 0 || TryKeepSelection(ranges, previous, 0, out _));
         // A drag can choose a middle gap that is not the largest. The saved point is
@@ -139,6 +187,13 @@ public static class TaskbarFreeRangeCalculator
             ? ranges.FirstOrDefault(range => range.Length >= requiredPrimaryPixels && Contains(range, preferredCenterPixel))
             : default;
         var selected = preferred.Length > 0 ? preferred : Select(ranges, position, requiredPrimaryPixels);
+        // A moving group can take pixels on one side while apparently releasing
+        // pixels on the other. Only the intersection is safe on the first sample.
+        if (previousSelection.HasValue && !previousSafe && Intersect(previous, selected) is { Length: > 0 } sharedSlot)
+        {
+            previous = sharedSlot;
+            previousSafe = true;
+        }
         bool returnToEdge = position is TaskbarBarPosition.Start or TaskbarBarPosition.End &&
             selected.Length >= requiredPrimaryPixels && (selected.End <= previous.Start || selected.Start >= previous.End);
         bool returning = returnToEdge || (preferred.Length > 0 && !Contains(previous, preferredCenterPixel));
@@ -152,7 +207,7 @@ public static class TaskbarFreeRangeCalculator
         {
             // Only space independently seen clear twice qualifies. Explorer can report
             // slightly different endpoints while buttons settle.
-            if (expansionProbe is not null && !ReferenceEquals(expansionProbe, ranges))
+            if (expansionProbe is not null && !ReferenceEquals(SourceOf(expansionProbe), SourceOf(ranges)))
             {
                 // BUG-1379: after the last gap vanished there is no occupied slot to
                 // move away from. Rounding may shift a reopened gap by one pixel.

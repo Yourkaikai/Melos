@@ -852,7 +852,11 @@ public sealed class TaskbarDeadlockAndAutoHideTests
             .Split("TaskbarHostMessagePolicy.IsDesktopReorder(")[0];
         StringAssert.Contains(transition, "objectId == OBJID_WINDOW && childId == 0");
         StringAssert.Contains(transition, "bound.Tray == _hookedTaskbarHandle");
-        StringAssert.Contains(transition, "BeginDockOrderChecks(bound)");
+        StringAssert.Contains(transition, "RecheckAfterShellChange(bound)");
+        var recheck = host.Split("private void RecheckAfterShellChange(")[1].Split("private void BeginDockOrderChecks(")[0];
+        StringAssert.Contains(recheck, "BeginDockOrderChecks(dock)");
+        Assert.IsFalse(recheck.Contains("AlignIndependent("));
+        Assert.IsFalse(recheck.Contains("UpdatePosition("));
         Assert.IsFalse(transition.Contains("AlignIndependent("));
         Assert.IsFalse(transition.Contains("GetProcessById"));
         var checks = host.Split("private void BeginDockOrderChecks(")[1].Split("private static bool IsTaskbarLayoutChild(")[0];

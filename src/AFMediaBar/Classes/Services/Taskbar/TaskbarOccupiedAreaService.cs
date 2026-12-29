@@ -19,7 +19,8 @@ public sealed class TaskbarOccupiedAreaService
     private readonly object _cacheGate = new();
     private readonly Dictionary<ProbeCacheKey, CacheEntry> _cache = [];
     private readonly Dictionary<ProbeCacheKey, ActiveProbe> _activeProbes = [];
-    private readonly Dictionary<ProbeCacheKey, (int Count, long Until)> _failures = [];
+    private readonly Dictionary<ProbeCacheKey, (int Count, long Until, long NextWake)> _failures = [];
+    internal Func<long> Ticks { private get; init; } = static () => Environment.TickCount64;
     private long _cacheGeneration;
     private long _nextProbeId;
 
@@ -127,7 +128,7 @@ public sealed class TaskbarOccupiedAreaService
             }
 
             if (!_activeProbes.ContainsKey(key) && _failures.TryGetValue(key, out var failure) &&
-                Environment.TickCount64 < failure.Until)
+                Ticks() < failure.Until)
             {
                 coldCheck?.Cancel();
                 ranges = availableCache ?? [];
@@ -180,6 +181,24 @@ public sealed class TaskbarOccupiedAreaService
             _cacheGeneration++;
             _cache.Clear();
             _failures.Clear();
+        }
+    }
+
+    // A genuine foreground change can arrive while all six dock checks
+    // would fit inside a failed probe's backoff. Allow one attempt, preserving
+    // the count, the previous sample and any active work on this or other trays.
+    internal void WakeAfterShellChange(nint tray)
+    {
+        lock (_cacheGate)
+        {
+            if (_failures.Count == 0) return;
+            long now = Ticks();
+            foreach (var (key, failure) in _failures)
+            {
+                if (key.TaskbarHandle == tray && now < failure.Until && now >= failure.NextWake &&
+                    !_activeProbes.ContainsKey(key))
+                    _failures[key] = (failure.Count, now, now + 500);
+            }
         }
     }
 
@@ -288,7 +307,7 @@ public sealed class TaskbarOccupiedAreaService
                     int count = Math.Min(5, _failures.GetValueOrDefault(key).Count + 1);
                     // Keep the first ordinary retry immediate, including the one armed cold retry.
                     int delay = count == 1 ? 0 : 250 << (count - 1);
-                    _failures[key] = (count, Environment.TickCount64 + delay);
+                    _failures[key] = (count, Ticks() + delay, _failures.GetValueOrDefault(key).NextWake);
                     TaskbarOccupiedAreaProbe.LogFailure($"probe unavailable, cooldown={delay}ms");
                 }
                 return;

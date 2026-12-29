@@ -125,7 +125,11 @@ public sealed class VisualR4Tests
         StringAssert.Contains(Source("Classes/Services/Taskbar/TaskbarOccupiedAreaProbe.cs"), "if (!TryCollectAutomationRanges");
         StringAssert.Contains(Source("Classes/Services/Taskbar/TaskbarOccupiedAreaProbe.cs"), "\"ClockButton\"");
         StringAssert.Contains(Source("Classes/Services/Taskbar/TaskbarOccupiedAreaProbe.cs"), "\"WorkerW\"");
-        StringAssert.Contains(Source("Views/Windows/TaskbarWindow.xaml.cs"), "Math.Ceiling(barWidth * dpiScale)");
+        var host = Source("Views/Windows/TaskbarWindow.xaml.cs");
+        StringAssert.Contains(host, "FitPhysicalPixels(barWidth, dpiScale, isVertical ? taskbarWidth : preferredRange.Length)");
+        StringAssert.Contains(host, "FitPhysicalPixels(barHeight, dpiScale, isVertical ? preferredRange.Length : taskbarHeight)");
+        Assert.AreEqual(101, TaskbarWindow.FitPhysicalPixels(80.1, 1.25, 110));
+        Assert.AreEqual(100, TaskbarWindow.FitPhysicalPixels(80.1, 1.25, 100));
         StringAssert.Contains(Source("Views/Windows/TaskbarWindow.xaml.cs"), "_pendingDock != null || taskbarHandle == IntPtr.Zero");
         StringAssert.Contains(Source("Components/TaskBarMediaControl.xaml.cs"), "SetZIndex(TaskbarDirectFullPanelHandle");
     }

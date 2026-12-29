@@ -280,6 +280,99 @@ public sealed class TaskbarPlacementRecoveryTests
     }
 
     [STATestMethod]
+    public void Bug1396_EmptyClipCanRequestAMeasureButNeverAuthorizesAnOldHitTarget()
+    {
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = TestTrayDocking.VisibleTray("Capsule");
+        var dock = new TestDock();
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        Assert.IsTrue(dock.TryGetTaskbarRect(tray.Handle, out var trayRect));
+        var placement = new TaskbarWindow.NativePlacement();
+        Assert.IsTrue(placement.TryMeasure(dock, binding, trayRect, 1, null, out _, out _));
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, []));
+        Assert.IsTrue(SetWindowPos(child.Handle, 0, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW));
+        placement.AwaitRegionRecovery(binding);
+        Assert.IsTrue(TaskbarHostMessagePolicy.CanRecheckDock(false, placement.AwaitingOrder, binding));
+        Assert.IsFalse(TaskbarHostMessagePolicy.CanRecheckDock(false, placement.AwaitingOrder, binding with { Tray = 0 }));
+        Assert.IsFalse(placement.TryMeasure(dock, binding, default, 1, null, out _, out _));
+        Assert.AreEqual(binding, placement.AwaitingOrder);
+        // BUG-1397: two geometry passes while Search closes must not clear
+        // the token until the region pass has actually finished.
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.IsTrue(placement.TryMeasure(dock, binding, trayRect, 1, null, out _, out _));
+            Assert.IsTrue(TaskbarHostMessagePolicy.CanRecheckDock(false, placement.AwaitingOrder, binding));
+            Assert.AreEqual(binding, placement.AwaitingRegion);
+        }
+        placement.EndRegionRecovery();
+        Assert.IsNull(placement.AwaitingOrder);
+        Assert.IsFalse(IsWindowVisible(child.Handle));
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion((child.Handle, false, 0, 0, 0, 0)));
+        placement.AwaitRegionRecovery(binding);
+        placement.Invalidate();
+        Assert.IsNull(placement.AwaitingOrder);
+    }
+
+    [STATestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public void Bug1396_StartLeavesVisibleNonOverlappingAnchorsWhichAcceptButIgnoreReorder(bool topmost, bool hiddenFirst)
+    {
+        using var menu = TestTrayDocking.VisibleTray("Menu");
+        using var clear = TestTrayDocking.VisibleTray("Settings");
+        using var next = hiddenFirst ? HiddenSource("Tip", 40, 20) : TestTrayDocking.VisibleTray("Search");
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = TestTrayDocking.VisibleTray("Capsule");
+        var dock = new TestDock();
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        const uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200;
+        var chain = new[] { menu.Handle, clear.Handle, next.Handle, tray.Handle, child.Handle };
+        foreach (var h in chain)
+            Assert.IsTrue(SetWindowPos(h, topmost ? -1 : -2, 0, 0, 0, 0, flags));
+        for (int i = 1; i < chain.Length; i++)
+            Assert.IsTrue(SetWindowPosAfter(chain[i], chain[i - 1], 0, 0, 0, 0, flags));
+        foreach (nint h in new[] { clear.Handle, next.Handle })
+            Assert.IsTrue(SetWindowPos(h, 0, -24000, -24100, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER));
+        Assert.IsTrue(GetWindowRect(tray.Handle, out var area));
+        Assert.IsTrue(TaskbarDockService.IsClearOfTray(clear.Handle, area));
+        Assert.IsFalse(TaskbarDockService.IsClearOfTray(menu.Handle, area));
+        var requests = new List<nint>();
+        nint Redirect(nint hwnd, int msg, nint wp, nint lp, ref bool handled)
+        {
+            if (msg != 0x46) return 0;
+            var anchor = System.Runtime.InteropServices.Marshal.ReadIntPtr(lp, IntPtr.Size);
+            requests.Add(anchor);
+            if (anchor == next.Handle || anchor == clear.Handle)
+                System.Runtime.InteropServices.Marshal.WriteIntPtr(lp, IntPtr.Size, tray.Handle);
+            return 0;
+        }
+        child.AddHook(Redirect);
+        try
+        {
+            Assert.IsTrue(TaskbarDockService.AlignIndependent(binding, default, false),
+                "A native success is not proof that the capsule was raised.");
+            CollectionAssert.AreEqual(new[] { next.Handle, clear.Handle, menu.Handle }, requests);
+            Assert.IsTrue(TaskbarDockService.AlignIndependent(binding, default, false, out bool changed));
+            Assert.IsFalse(changed, "Do not sink the recovered capsule on the next check.");
+            Assert.AreEqual(3, requests.Count);
+            var order = new List<nint>();
+            Assert.IsTrue(EnumWindows((h, _) =>
+            {
+                if (chain.Contains(h)) order.Add(h);
+                return true;
+            }, 0));
+            CollectionAssert.AreEqual(new[] { menu.Handle, child.Handle, clear.Handle, next.Handle, tray.Handle }, order);
+            Assert.AreNotEqual(child.Handle, GetForegroundWindow());
+        }
+        finally { child.RemoveHook(Redirect); }
+    }
+
+    [STATestMethod]
     [DataRow(false, false, -1)]
     [DataRow(true, false, -1)]
     [DataRow(false, true, -1)]

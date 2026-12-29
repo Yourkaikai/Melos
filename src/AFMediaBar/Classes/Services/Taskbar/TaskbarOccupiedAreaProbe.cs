@@ -503,7 +503,16 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             return true;
 
         var automationOccupied = new List<TaskbarPrimaryRange>();
-        if (!TryCollectAutomationRanges(taskbarHandle, taskbarRect, orientation, primaryLength, dpiScale, automationOccupied)) return false;
+        if (!TryCollectAutomationRanges(taskbarHandle, taskbarRect, orientation, primaryLength, dpiScale, automationOccupied))
+        {
+            LogFailure("controls unavailable");
+            return false;
+        }
+        if (automationOccupied.Count == 0)
+        {
+            LogFailure("no controls");
+            return false;
+        }
 
         var shellOccupied = new List<TaskbarPrimaryRange>();
         // Native Shell controls remain useful when XAML or classic taskbars omit individual buttons.
@@ -516,7 +525,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         // 别的进程叠在任务栏上的窗口（Windows 10 的搜索框与任务视图）既枚举不到也躲不开，只能按"盖在任务栏上"识别。
         // Windows over the taskbar from other processes (the Windows 10 search box and Task View) are neither descendants nor
         // avoidable any other way, so they are identified by covering the taskbar.
-        AddOverlayRanges(taskbarHandle, taskbarRect, orientation, primaryLength, shellOccupied);
+        if (!TryAddOverlayRanges(taskbarHandle, taskbarRect, orientation, primaryLength, shellOccupied))
+            return false;
 
         var gap = ResolveOccupiedGapPixels(dpiScale);
         return TryCalculateSafeRanges(primaryLength, automationOccupied, shellOccupied, edgePaddingPixels, gap, out safeRanges);
@@ -570,7 +580,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
     /// Both apply the class, process, and geometry filters, and **rejected candidates are logged in the same line**: a reporting
     /// machine runs a Release build with no debug output, and that line is the only evidence for why the bar ended up where it did.
     /// </summary>
-    private static void AddOverlayRanges(
+    private static bool TryAddOverlayRanges(
         IntPtr taskbarHandle,
         RECT taskbarRect,
         LayoutOrientation orientation,
@@ -625,7 +635,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         // Check actual pointer ownership before the Z-order walk de-duplicates the same HWND.
         CollectHitTestWindows(taskbarHandle, taskbarRect, orientation, primaryLength, ownProcessId,
             candidate => Consider(candidate, hit: true));
-        CollectWindowsAboveTaskbar(taskbarHandle, candidate => Consider(candidate, hit: false));
+        if (!TryCollectWindowsAboveTaskbar(taskbarHandle, candidate => Consider(candidate, hit: false)))
+            return false;
 
         if (accepted.Count == 0 && rejected.Count == 0)
         {
@@ -634,7 +645,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                 LastOverlaySignatures.Remove(taskbarHandle);
             }
 
-            return;
+            return true;
         }
 
         // 按 HWND 稳定排序而非按 Z 序拼接，避免焦点切换时相同窗口集合反复触发日志落盘。
@@ -653,7 +664,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             if (LastOverlaySignatures.TryGetValue(taskbarHandle, out var previous) &&
                 string.Equals(previous, description, StringComparison.Ordinal))
             {
-                return;
+                return true;
             }
 
             if (LastOverlaySignatures.Count >= 16 && !LastOverlaySignatures.ContainsKey(taskbarHandle))
@@ -665,6 +676,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             LastOverlaySignatures[taskbarHandle] = description;
         }
         AppLogService.Current?.Info("Taskbar", $"任务栏上的外部窗口 / foreign windows over the taskbar: {description}");
+        return true;
     }
 
     internal static bool TryResolveOverlayBounds(nint candidate, bool hit, RECT tray, LayoutOrientation orientation,
@@ -683,27 +695,60 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
     /// 按 Z 序枚举任务栏**之上**的顶层窗口（`EnumWindows` 从最上面开始，遇到任务栏即停止）。
     /// Enumerates the top-level windows **above** the taskbar in Z-order (`EnumWindows` starts at the top and stops at the taskbar).
     /// </summary>
-    private static void CollectWindowsAboveTaskbar(IntPtr taskbarHandle, Action<IntPtr> consider)
+    private static bool TryCollectWindowsAboveTaskbar(nint tray, Action<nint> consider)
     {
-        var reachedTaskbar = false;
+        var windows = new List<nint>();
+        bool reached = false;
         _ = EnumWindows((handle, _) =>
         {
-            if (handle == taskbarHandle)
+            if (handle == tray) { reached = true; return false; }
+            windows.Add(handle);
+            return true;
+        }, 0);
+
+        if (!reached)
+        {
+            // The Start/Search transition can leave EnumWindows without the tray.
+            // The unbounded prefix could include windows *below* it. Start over
+            // from the actual tray, keeping the UIA and hit-test requirements.
+            uint thread = GetWindowThreadProcessId(tray, out int process);
+            if (thread == 0 || !IsWindowVisible(tray) || !GetWindowRect(tray, out var before) ||
+                !TryReadPredecessors(tray, windows, TaskbarDockService.WindowAbove) ||
+                GetWindowThreadProcessId(tray, out int current) != thread || current != process ||
+                !IsWindowVisible(tray) || !GetWindowRect(tray, out var after) || !before.Equals(after))
             {
-                reachedTaskbar = true;
+                LogFailure("tray order unavailable");
                 return false;
             }
-
-            consider(handle);
-            return true;
-        }, IntPtr.Zero);
-
-        if (!reachedTaskbar)
-        {
-            // 任务栏不在枚举序列里（极少见）：此时不发布这一轮结果，交给下一次探测。
-            // The taskbar was not in the enumeration (very rare): publish nothing this round and let the next probe try again.
-            throw new InvalidOperationException("taskbar not reachable in Z-order enumeration");
+            LogFailure("tray order recovered");
         }
+        foreach (var window in windows) consider(window);
+        return true;
+    }
+
+    internal static bool TryReadPredecessors(nint tray, List<nint> windows, Func<nint, nint?> above)
+    {
+        windows.Clear();
+        var seen = new HashSet<nint> { tray };
+        nint current = tray;
+        while (true)
+        {
+            if (above(current) is not { } window) return false;
+            if (window == 0) break;
+            if (windows.Count == 128 || !seen.Add(window)) return false;
+            windows.Add(window);
+            current = window;
+        }
+
+        // GetWindow is not an atomic snapshot. Reject a changed link or a
+        // truncated walk, even when the first neighbor is still the same.
+        nint parent = tray;
+        foreach (nint expected in windows)
+        {
+            if (above(parent) != expected) return false;
+            parent = expected;
+        }
+        return above(parent) == 0;
     }
 
     /// <summary>沿任务栏中线取样，把命中的顶层窗口交给同一个判定。/ Samples the taskbar's centre line and hands the hit top-level windows to the same decision.</summary>
@@ -952,6 +997,24 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         // UIA reports physical pixels. At 175% the 220 DIP Windows search box occupies 385 px.
         return primary >= MinimumElementPrimaryPixels &&
                primary <= Math.Min(MaximumElementPrimaryDip * Math.Max(1.0, dpiScale), primaryLength * 0.45);
+    }
+
+    // A centered Start HWND can move before UIA refreshes its children.
+    // Read only its bounds, never send messages to Explorer on the layout path.
+    internal static TaskbarPrimaryRange? ReadLiveStart(nint tray, RECT bounds, double dpi)
+    {
+        var start = FindWindowEx(tray, 0, "Start", null);
+        return start != 0 && IsWindowVisible(start) && GetWindowRect(start, out var button)
+            ? CenteredStartBounds(bounds, button, dpi) : null;
+    }
+
+    internal static TaskbarPrimaryRange? CenteredStartBounds(RECT tray, RECT button, double dpi)
+    {
+        // The compatibility HWND at x=0 is not the centered button.
+        if (!TryCreateShellFallbackRange(button, tray, LayoutOrientation.Horizontal, true, out var start) ||
+            start.Start == 0 || start.Length > 2 * (tray.Bottom - tray.Top))
+            return null;
+        return new(Math.Max(0, start.Start - ResolveOccupiedGapPixels(dpi)), start.End);
     }
 
     /// <summary>

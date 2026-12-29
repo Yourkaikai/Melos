@@ -82,6 +82,11 @@ public partial class TaskbarWindow : Window
         orientation == LayoutOrientation.Vertical && range.Length / dpiScale < TaskbarVerticalLayout.MinimumCoverHeightDip
             ? default : range;
 
+    // Cap both axes after rounding. At 175% a 450 px slot can round-trip
+    // through WPF as 450.00000000000006 px and otherwise steal a pixel.
+    internal static int FitPhysicalPixels(double dip, double scale, int limit) =>
+        Math.Min((int)Math.Ceiling(dip * scale), Math.Max(1, limit));
+
     private static readonly TimeSpan EnvironmentChangeProbeCooldown = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan TaskbarMotionProbeCooldown = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan TaskbarMotionSampleInterval = TimeSpan.FromMilliseconds(24);
@@ -470,7 +475,11 @@ public partial class TaskbarWindow : Window
         {
             // Bound the lifetime even if the menu was destroyed without a hide event.
             if (_closingFlyout is { } closing && closing.Expired(Environment.TickCount64))
+            {
                 StopClosingFlyoutWatch();
+                if (_independentDock == closing.Dock && !DisplayMonitorService.IsVisibleOnDesktop(closing.Window))
+                    RecheckAfterShellChange(closing.Dock);
+            }
             ProbeFullscreenForeground();
             _fullscreenProbeTimer.Interval = FullscreenPollInterval;
         };
@@ -685,7 +694,7 @@ public partial class TaskbarWindow : Window
                 closing.Matches(hook, eventType, hwnd, objectId, childId, _independentDock, Environment.TickCount64))
             {
                 StopClosingFlyoutWatch();
-                BeginDockOrderChecks(closing.Dock);
+                RecheckAfterShellChange(closing.Dock);
                 return;
             }
             bool watchedEvent = hook != IntPtr.Zero &&
@@ -700,7 +709,7 @@ public partial class TaskbarWindow : Window
                 {
                     if (eventType is EVENT_OBJECT_HIDE or EVENT_OBJECT_CLOAKED && hwnd == _watchedForeground &&
                         objectId == OBJID_WINDOW && childId == 0 && _independentDock is { } activeDock)
-                        BeginDockOrderChecks(activeDock);
+                        RecheckAfterShellChange(activeDock);
                     return;
                 }
                 // BUG-699: Win/Esc and clicking away from a flyout may deliver only
@@ -709,7 +718,7 @@ public partial class TaskbarWindow : Window
                     objectId == OBJID_WINDOW && childId == 0 &&
                     _independentDock is { } bound && bound.Tray == _hookedTaskbarHandle &&
                     !IsTaskbarPresentationSuspended && !_isDragging && CanRecheckDock(bound) && !_fullscreenCoversTaskbar)
-                    BeginDockOrderChecks(bound);
+                    RecheckAfterShellChange(bound);
                 return;
             }
             // BUG-686: the shell changed Z order, not the taskbar rectangle or its buttons.
@@ -758,6 +767,7 @@ public partial class TaskbarWindow : Window
                         Interlocked.Exchange(ref _taskbarChildEventQueued, 0);
                         if (HostUnavailable || IsBackgroundPruned || _capsuleDisabled || tray != _lastTaskbarHandle)
                             return;
+                        RestrictMovingStart(tray);
                         // A stream of small moves must not keep postponing the first recheck.
                         if (!_taskbarButtonsSettleTimer.IsEnabled)
                             _taskbarButtonsSettleTimer.Start();
@@ -791,6 +801,11 @@ public partial class TaskbarWindow : Window
     {
         internal bool Expired(long now) => now - Started >= FullscreenPollInterval.TotalMilliseconds;
 
+        // A zero watch is normal for Melos settings. Only a real detach,
+        // a stale binding or the same menu reopening cancels the pending exit.
+        internal bool KeepUntilHidden(nint nextWatch, TaskbarDockService.DockBinding? current, long now) =>
+            Window != nextWatch && current == Dock && !Expired(now);
+
         internal bool Matches(nint hook, uint type, nint window, int objectId, int childId,
             TaskbarDockService.DockBinding? current, long now) =>
             hook != 0 && window == Window && objectId == OBJID_WINDOW && childId == 0 && current == Dock && !Expired(now) &&
@@ -809,17 +824,21 @@ public partial class TaskbarWindow : Window
 
     // F11 and video fullscreen can resize the same HWND without changing focus.
     // Observe only that foreground thread, never global location changes.
-    private void WatchForegroundBounds(IntPtr hwnd, uint threadId)
+    private void WatchForegroundBounds(IntPtr hwnd, uint threadId, bool detaching = false)
     {
+        if (_closingFlyout is { } pending && !pending.KeepUntilHidden(hwnd, _independentDock, Environment.TickCount64))
+            StopClosingFlyoutWatch();
         if (_watchedForeground == hwnd && (_foregroundBoundsHook != IntPtr.Zero || hwnd == IntPtr.Zero))
             return;
-        StopClosingFlyoutWatch();
-        if (hwnd != 0 && hwnd != _watchedForeground && _independentDock is { } dock &&
+        // BUG-1396: Start may yield to the tray, a transient empty foreground,
+        // then our own settings. None of those transitions is an unregistration.
+        if (!detaching && hwnd != _watchedForeground && _independentDock is { } dock &&
             (_foregroundHideHook != 0 || _foregroundCloakHook != 0) &&
             DisplayMonitorService.IsVisibleOnDesktop(_watchedForeground) &&
             GetWindowThreadProcessId(_watchedForeground, out int previousPid) != 0 && previousPid != dock.ProcessId &&
             TaskbarOverlayOwnerPolicy.IsShellOwned(TaskbarOccupiedAreaProbe.ReadProcessName(previousPid)))
         {
+            StopClosingFlyoutWatch();
             _closingFlyout = new(_watchedForeground, _foregroundHideHook, _foregroundCloakHook, dock, Environment.TickCount64);
             _foregroundHideHook = _foregroundCloakHook = 0;
         }
@@ -868,6 +887,16 @@ public partial class TaskbarWindow : Window
                 DesktopPointerAvoidance.ContainsPointer(_taskbarMotionState.LastRect, new POINT { X = upX, Y = upY }))
                 BeginDockOrderChecks(dock);
         });
+        RecheckAfterShellChange(dock);
+    }
+
+    private TaskbarDockService.DockBinding? _wakeAfterShellChange;
+
+    private void RecheckAfterShellChange(TaskbarDockService.DockBinding dock)
+    {
+        // Never acquire the occupancy service lock inside the WinEvent callback.
+        if (_independentDock == dock && _nativePlacement.AwaitingOrder == dock && !IsVisible)
+            _wakeAfterShellChange = dock;
         BeginDockOrderChecks(dock);
     }
 
@@ -996,12 +1025,17 @@ public partial class TaskbarWindow : Window
         if (_independentDock != dock || dock.Tray != _lastTaskbarHandle || dock.Child != _windowHandle ||
             HostUnavailable || IsTaskbarPresentationSuspended || _isDragging ||
             _fullscreenCoversTaskbar || IsBackgroundPruned) return;
+        bool wake = allowReveal && _wakeAfterShellChange == dock;
+        if (wake) _wakeAfterShellChange = null;
         if (!IsVisible)
         {
             if (allowReveal && _nativePlacement.AwaitingOrder == dock &&
                 !_hostActions.IsEnvironmentRecovering && SettingsManager.Current.TaskbarBarEnabled &&
                 !HiddenByFloatingCapsule && !MediaControl.ShouldHideTaskbarWindow)
+            {
+                if (wake) _occupiedAreaService.WakeAfterShellChange(dock.Tray);
                 CalculateAndSetPosition(dock.Tray, dock.Child);
+            }
             return;
         }
         if (allowReveal && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true } clip &&
@@ -1021,10 +1055,17 @@ public partial class TaskbarWindow : Window
             if (allowReveal) ApplyMediaBarVisibility(verifyNative: true);
             return;
         }
-        if (!TaskbarDockService.AlignIndependent(dock, default, move: false) && allowReveal)
-            ReportDockOrderBlock(dock);
+        bool aligned = TaskbarDockService.AlignIndependent(dock, default, move: false);
+        if (!allowReveal) return;
+        if (!aligned) ReportDockOrderBlock(dock);
+        else if (_blockedDock == dock && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true })
+        {
+            _blockedDock = null;
+            AppLogService.Current?.Info("Taskbar", "Dock reorder recovered.");
+        }
     }
 
+    private TaskbarDockService.DockBinding? _blockedDock;
     private long _nextDockOrderReport;
 
     private void ReportDockOrderBlock(TaskbarDockService.DockBinding dock)
@@ -1032,6 +1073,7 @@ public partial class TaskbarWindow : Window
         long now = Environment.TickCount64;
         if (now < _nextDockOrderReport) return;
         _nextDockOrderReport = now + 30_000;
+        _blockedDock = dock;
         AppLogService.Current?.Info("Taskbar", $"Dock reorder blocked: sameBand={TaskbarDockService.SameDockBand(dock)} " +
             $"visible={IsWindowVisible(dock.Child)} safe={_hasSafePlacement} awaiting={_nativePlacement.AwaitingOrder == dock}.");
     }
@@ -1063,7 +1105,8 @@ public partial class TaskbarWindow : Window
     private void UnregisterTaskbarLocationHook()
     {
         StopClosingFlyoutWatch();
-        WatchForegroundBounds(IntPtr.Zero, 0);
+        WatchForegroundBounds(IntPtr.Zero, 0, detaching: true);
+        _blockedDock = null;
         _visibilityRetryTimer.Stop();
         StopSeekRecovery();
         _dockOrderQueue.Cancel();
@@ -1072,6 +1115,7 @@ public partial class TaskbarWindow : Window
         StopDockFrameChecks();
         StopDockReorderHook();
         _pressedDock = null;
+        _wakeAfterShellChange = null;
         _taskbarButtonsSettleTimer.Stop();
         if (_taskbarForegroundHook != IntPtr.Zero)
         {
@@ -1149,6 +1193,31 @@ public partial class TaskbarWindow : Window
             return false;
         fingerprint = hash.ToHashCode();
         return true;
+    }
+
+    // The debounce is for expensive UIA reads. A verified Start move into
+    // our painted pixels must shrink the native region before that timer fires.
+    private void RestrictMovingStart(nint tray)
+    {
+        if (!_isSystemTaskbarCentered || !AvoidTaskbarIcons || _isDragging || !IsVisible ||
+            _fullscreenGameFocused || _fullscreenCoversTaskbar || IsTaskbarPresentationSuspended ||
+            _positionUpdateInProgress || _independentDock is not { } dock || dock.Tray != tray ||
+            _lastStableSafeRange is not { Orientation: LayoutOrientation.Horizontal } slot ||
+            slot.TaskbarHandle != tray || !TryGetConfirmedTaskbarViewport(out var viewport) ||
+            slot.DpiScale != viewport.DpiScale || _lastAppliedPaintRegion is not { HasRect: true } paint ||
+            paint.WindowHandle != dock.Child)
+            return;
+        var start = TaskbarOccupiedAreaProbe.ReadLiveStart(tray, viewport.ClientOnScreen, viewport.DpiScale);
+        var limited = TaskbarFreeRangeCalculator.LimitBeforeStart(slot.Range, start);
+        if (limited == slot.Range) return;
+        _lastStableSafeRange = slot with { Range = limited };
+        _expansionProbe = null;
+        if (paint.Right <= limited.End && limited.Length > 0) return;
+        bool hadSurface = CanPresentCapsule;
+        var rect = PositionBar(animationFrame: true);
+        ApplyCapsulePaintRegion(dock.Child, rect, viewport.DpiScale);
+        UpdateRegionRecovery(dock, hadSurface, _nativePlacement.AwaitingOrder == dock);
+        ApplyMediaBarVisibility();
     }
 
     private bool RefreshTaskbarButtons(IntPtr tray)
@@ -1817,6 +1886,7 @@ public partial class TaskbarWindow : Window
                 ObserveTaskbarMotion(taskbarRect, fromSettleTimer: false);
             if (HostUnavailable || IsTaskbarPresentationSuspended)
                 return;
+            bool retrying = _nativePlacement.AwaitingOrder == dock;
             if (!_taskbarMotionState.HasObservation || !_taskbarMotionState.LastRect.Equals(taskbarRect) ||
                 !ConfirmNativeTaskbarPlacement(taskbarHandle, taskbarWindowHandle, taskbarRect, dpiScale))
             {
@@ -1825,8 +1895,10 @@ public partial class TaskbarWindow : Window
             }
 
             // Place the bar on the canvas and clip the window to it
+            bool hadSurface = IsVisible && CanPresentCapsule;
             RECT barRect = PositionBar();
             ApplyCapsulePaintRegion(taskbarWindowHandle, barRect, dpiScale);
+            UpdateRegionRecovery(dock, hadSurface, retrying);
             // 首次占用区探测完成前宿主保持隐藏；发布事件会立即重跑定位并在安全几何落地后显示。
             // Keep the host hidden until its first occupancy probe completes; publication immediately repositions and reveals it after safe geometry lands.
             ApplyMediaBarVisibility();
@@ -1835,6 +1907,22 @@ public partial class TaskbarWindow : Window
         {
             _positionUpdateInProgress = false;
         }
+    }
+
+    private void UpdateRegionRecovery(TaskbarDockService.DockBinding dock, bool hadSurface, bool retrying)
+    {
+        if (_independentDock != dock) return;
+        if ((hadSurface || retrying) && _lastAppliedPaintRegion is not { HasRect: true } &&
+            !HiddenByFloatingCapsule && !IsTaskbarPresentationSuspended &&
+            !_fullscreenCoversTaskbar && !MediaControl.ShouldHideTaskbarWindow)
+        {
+            _nativePlacement.AwaitRegionRecovery(dock);
+            // Only losing a visible surface starts a burst. Repeated misses
+            // wait for the next publication, ordinary timer or shell event.
+            if (hadSurface && _pressedDock != dock) BeginDockOrderChecks(dock);
+        }
+        else
+            _nativePlacement.EndRegionRecovery();
     }
 
     internal static bool MatchesNativePaintRegion(
@@ -1963,25 +2051,10 @@ public partial class TaskbarWindow : Window
             barWidth = canvas?.Width ?? barWidth;
             barHeight = canvas?.Height ?? barHeight;
         }
-        int physicalWidth = (int)Math.Ceiling(barWidth * dpiScale);
-        int physicalHeight = (int)Math.Ceiling(barHeight * dpiScale);
-
         bool isVertical = _appliedOrientation == LayoutOrientation.Vertical;
+        int physicalWidth = FitPhysicalPixels(barWidth, dpiScale, isVertical ? taskbarWidth : preferredRange.Length);
+        int physicalHeight = FitPhysicalPixels(barHeight, dpiScale, isVertical ? preferredRange.Length : taskbarHeight);
         if (corner) physicalHeight = taskbarHeight;
-
-        // 横轴最后一道保证：媒体栏 MUST NOT 比任务栏更高（竖向任务栏则是更宽）。`ResolveTaskbarThicknessScalePercent`
-        // 正常时它本来就装得下——它按任务栏横轴尺寸与预设画布算出厚度上限；而它一旦读到错误的 DPI 或过期的任务栏矩形
-        // （自动隐藏动画期间与多显示器切换时都可能），算出来的上限就偏大，媒体栏于是比任务栏高。这里把寄主的框直接夹到
-        // 任务栏的横轴尺寸：宁可让内容在底部被裁掉，也绝不让顶边越过任务栏顶边——顶边越界正是用户看到的那种裁切。
-        // Last-resort guarantee on the cross axis: the bar MUST NOT be taller than the taskbar (nor wider, on a vertical taskbar).
-        // `ResolveTaskbarThicknessScalePercent` normally makes it fit — it derives the thickness ceiling from the taskbar's cross extent and the preset
-        // canvas — but once it reads a wrong DPI or a stale taskbar rectangle (both possible during the auto-hide animation and on multi-monitor switches)
-        // that ceiling comes out too large and the bar ends up taller than the taskbar. This clamps the host's own box to the taskbar's cross extent:
-        // content being cut at the bottom is preferable to the top edge crossing the taskbar's top edge, which is exactly the clipping reported.
-        if (isVertical)
-            physicalWidth = Math.Min(physicalWidth, Math.Max(1, taskbarWidth));
-        else
-            physicalHeight = Math.Min(physicalHeight, Math.Max(1, taskbarHeight));
 
         int primaryLength = isVertical ? taskbarHeight : taskbarWidth;
         int primarySize = isVertical ? physicalHeight : physicalWidth;
@@ -2143,7 +2216,17 @@ public partial class TaskbarWindow : Window
         if (_capsuleDisabled || !SettingsManager.Current.TaskbarBarEnabled)
             return;
         if (snapshot.IsConnected && (!wasConnected || sourceChanged))
+        {
+            // Starting a player can move Start/Search without changing the tray
+            // rectangle. Drop the idle probe before UpdateSongInfo requests width.
+            if (AvoidTaskbarIcons && _lastTaskbarHandle != IntPtr.Zero)
+            {
+                _taskbarButtonsMoved = true;
+                _expansionProbe = null;
+                _occupiedAreaService.InvalidateCache(_lastTaskbarHandle);
+            }
             PrefetchCurrentMediaVolumeAsync(_wheelVolumeGeneration);
+        }
         if (!_timer.IsEnabled && !IsBackgroundPruned && !IsTaskbarPresentationSuspended)
             _timer.Start();
 
@@ -4256,6 +4339,14 @@ public partial class TaskbarWindow : Window
             : maximum;
     }
 
+    internal static TaskbarPrimaryRange PendingButtonSlot(TaskbarPrimaryRange slot, LayoutOrientation orientation,
+        nint window, (nint WindowHandle, bool HasRect, int Left, int Top, int Right, int Bottom)? region)
+    {
+        if (region is not { HasRect: true } clip || clip.WindowHandle != window) return default;
+        return TaskbarFreeRangeCalculator.Intersect(slot, orientation == LayoutOrientation.Horizontal
+            ? new(clip.Left, clip.Right) : new(clip.Top, clip.Bottom));
+    }
+
     private TaskbarPrimaryRange GetPreferredSafeRange(
         TaskbarClientViewport viewport,
         LayoutOrientation orientation,
@@ -4307,6 +4398,8 @@ public partial class TaskbarWindow : Window
         // published safe range is safer than that fallback.
         bool hasPrevious = TryReuseStableSafeRange(primaryLength, orientation, dpiScale, configuredPosition, slotCenter,
             out var previousRange, out var previousResolvedPosition);
+        var liveStart = !animationFrame && orientation == LayoutOrientation.Horizontal && _isSystemTaskbarCentered
+            ? TaskbarOccupiedAreaProbe.ReadLiveStart(_lastTaskbarHandle, taskbarRect, dpiScale) : null;
         // Animation frames use the last accepted geometry. Probe publications call PositionBar
         // independently and can still shrink or hide a capsule in mid-animation.
         TimeSpan? steadyCacheAge = _expansionProbe is null && hasPrevious && !_taskbarButtonsMoved && previousRange.Length > 0
@@ -4317,6 +4410,15 @@ public partial class TaskbarWindow : Window
             !TryReadOccupiedArea(taskbarRect, orientation, dpiScale, edgePadding, out var ranges, steadyCacheAge))
         {
             hasPrevious &= _lastStableSafeRange is not null;
+            if (hasPrevious && _lastStableSafeRange is { } cached)
+            {
+                previousRange = TaskbarFreeRangeCalculator.LimitBeforeStart(previousRange, liveStart);
+                _lastStableSafeRange = cached with { Range = previousRange };
+                // While UIA catches up, even the first animation frame must not
+                // reserve the entire old gap for a newly connected player.
+                if (_taskbarButtonsMoved && !_isDragging)
+                    previousRange = PendingButtonSlot(previousRange, orientation, _windowHandle, _lastAppliedPaintRegion);
+            }
             _resolvedPosition = hasPrevious
                 ? previousResolvedPosition
                 : TaskbarAutoPositionPolicy.Resolve(configuredPosition, CurrentTaskbarEdge, _isSystemTaskbarCentered, []);
@@ -4330,6 +4432,8 @@ public partial class TaskbarWindow : Window
         int requiredPixels = TaskbarAutoPositionPolicy.AnchorBudget(configuredPosition,
             IsContentSizedHorizontalCapsule && _lastSnapshot.IsConnected && !_isDragging,
             requested, MediaControl.MinimumPrimaryLength, TaskBarMediaControl.PreferredConnectedCapsuleLengthDip, dpiScale);
+        // Both auto anchoring and corner mode must use the same slots as selection.
+        ranges = TaskbarFreeRangeCalculator.LimitSlots(ranges, liveStart);
         var effectivePosition = TaskbarAutoPositionPolicy.Resolve(
             configuredPosition,
             CurrentTaskbarEdge,
@@ -4344,12 +4448,11 @@ public partial class TaskbarWindow : Window
             // Fit long lyrics into the left slot even when another slot would be wider.
             effectivePosition = TaskbarBarPosition.Start;
             requiredPixels = Math.Min(requiredPixels, ranges[0].Length);
-            if (hasPrevious && previousRange.Start > edgePadding) hasPrevious = false;
         }
-        // A native button move corroborates the new probe. Other expansions must be
-        // confirmed before exposing more of the bar where UIA may have missed icons.
+        // A button notification proves movement, not the extent of newly free space.
         var selected = TaskbarFreeRangeCalculator.SelectStable(ranges, effectivePosition, requiredPixels,
-            hasPrevious && !_taskbarButtonsMoved && previousResolvedPosition == effectivePosition ? previousRange : null,
+            hasPrevious && previousResolvedPosition == effectivePosition
+                ? TaskbarFreeRangeCalculator.LimitBeforeStart(previousRange, liveStart) : null,
             ref _expansionProbe, slotCenter * primaryLength);
         if (_expansionProbe is not null && !_taskbarPostRevealVerifyTimer.IsEnabled &&
             !_isDragging && !animationFrame && !IsBackgroundPruned && !IsTaskbarPresentationSuspended)
@@ -4379,7 +4482,8 @@ public partial class TaskbarWindow : Window
         int edgePadding, out IReadOnlyList<TaskbarPrimaryRange> ranges, TimeSpan? maxAge = null)
     {
         bool confirmed = _occupiedAreaService.TryGetSafePrimaryRanges(
-            _lastTaskbarHandle, taskbarRect, orientation, dpiScale, edgePadding, out ranges, out long completedId, maxAge, _coldProbeCheck, confirmExpansion: _expansionProbe is not null);
+            _lastTaskbarHandle, taskbarRect, orientation, dpiScale, edgePadding, out ranges, out long completedId, maxAge, _coldProbeCheck,
+            confirmExpansion: _expansionProbe is not null || _nativePlacement.AwaitingRegion.HasValue);
         if (_pendingRangeProbe.ShouldRecheck(confirmed, _lastStableSafeRange != null && !_taskbarButtonsMoved) &&
             !_isDragging && !HostUnavailable && !IsTaskbarPresentationSuspended && !IsBackgroundPruned &&
             !_taskbarPostRevealVerifyTimer.IsEnabled)

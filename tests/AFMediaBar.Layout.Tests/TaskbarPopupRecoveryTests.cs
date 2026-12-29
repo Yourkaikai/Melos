@@ -13,6 +13,23 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarPopupRecoveryTests
 {
     [TestMethod]
+    public void Bug1396_StartExitIsStillObservedWhenSettingsHasNoExternalWatch()
+    {
+        var dock = new TaskbarDockService.DockBinding(1, 2, 0, 3, 4);
+        var pending = new TaskbarWindow.ClosingFlyout(5, 6, 7, dock, 100);
+        Assert.IsTrue(pending.KeepUntilHidden(dock.Tray, dock, 160));
+        Assert.IsTrue(pending.KeepUntilHidden(0, dock, 200), "Melos settings owns the foreground.");
+        Assert.IsTrue(pending.Matches(7, NativeMethods.EVENT_OBJECT_CLOAKED, 5, 0, 0, dock, 640));
+        Assert.IsFalse(pending.KeepUntilHidden(5, dock, 200), "Menu reopened.");
+        Assert.IsFalse(pending.KeepUntilHidden(0, dock with { Tray = 8 }, 200));
+        Assert.IsFalse(pending.KeepUntilHidden(0, dock, 2100));
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs"));
+        StringAssert.Contains(source, "if (!detaching && hwnd != _watchedForeground");
+        StringAssert.Contains(source, "WatchForegroundBounds(IntPtr.Zero, 0, detaching: true)");
+    }
+
+    [TestMethod]
     public void Bug1387_FlyoutMayFinishHidingAfterFocusAndTheSixRechecks()
     {
         var dock = new TaskbarDockService.DockBinding(1, 2, 0, 3, 4);
@@ -32,7 +49,14 @@ public sealed class TaskbarPopupRecoveryTests
         var watch = host.Split("private void WatchForegroundBounds(")[1].Split("private readonly DispatcherTimer")[0];
         StringAssert.Contains(watch, "TaskbarOverlayOwnerPolicy.IsShellOwned(");
         StringAssert.Contains(watch, "_foregroundHideHook = _foregroundCloakHook = 0;");
-        StringAssert.Contains(host, "BeginDockOrderChecks(closing.Dock);");
+        StringAssert.Contains(host, "RecheckAfterShellChange(closing.Dock);");
+        var afterShell = host.Split("private void RecheckAfterShellChange(")[1].Split("private void BeginDockOrderChecks(")[0];
+        StringAssert.Contains(afterShell, "_wakeAfterShellChange = dock;");
+        Assert.IsFalse(afterShell.Contains("_occupiedAreaService."));
+        var repair = host.Split("private void RepairDockOrderIfCurrent(")[1].Split("private ")[0];
+        StringAssert.Contains(repair, "if (wake) _occupiedAreaService.WakeAfterShellChange(dock.Tray);");
+        StringAssert.Contains(repair, "if (wake) _wakeAfterShellChange = null;");
+        StringAssert.Contains(afterShell, "BeginDockOrderChecks(dock);");
         StringAssert.Contains(host, "UnhookWinEvent(closing.Hide)");
         StringAssert.Contains(host, "UnhookWinEvent(closing.Cloak)");
         StringAssert.Contains(host.Split("private void UnregisterTaskbarLocationHook()")[1].Split("private ")[0],

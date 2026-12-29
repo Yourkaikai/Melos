@@ -11,6 +11,136 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarOccupiedAreaServiceTests
 {
     [TestMethod]
+    public void Bug1399_ShiftingStartDoesNotTurnOneSampleIntoTwo()
+    {
+        IReadOnlyList<TaskbarPrimaryRange>? pending = null;
+        TaskbarPrimaryRange previous = default;
+        TaskbarPrimaryRange[] sample = [new(12, 580)];
+        TaskbarPrimaryRange Observe(TaskbarPrimaryRange[] raw, int start) => previous =
+            TaskbarFreeRangeCalculator.SelectStable(raw, TaskbarBarPosition.Start, 140,
+                previous, ref pending, liveStart: new(start, start + 46));
+
+        Assert.AreEqual(0, Observe(sample, 200).Length);
+        Assert.AreEqual(0, Observe(sample, 510).Length);
+        Assert.AreEqual(new TaskbarPrimaryRange(12, 510), Observe(sample.ToArray(), 510));
+        Assert.IsNull(pending);
+        Assert.AreSame(sample, TaskbarFreeRangeCalculator.LimitSlots(sample, new(610, 656)));
+        Assert.AreEqual(0, TaskbarFreeRangeCalculator.LimitSlots([new(220, 630)], new(200, 252)).Count);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Bug1399_StartCoversFirstGapButAnotherSlotIsStillFree(bool customAnchor)
+    {
+        IReadOnlyList<TaskbarPrimaryRange>? pending = null;
+        TaskbarPrimaryRange? previous = default(TaskbarPrimaryRange);
+        TaskbarPrimaryRange[] sample = customAnchor ? [new(12, 580)] : [new(220, 630), new(1340, 1720)];
+        var expected = customAnchor ? new TaskbarPrimaryRange(12, 200) : new TaskbarPrimaryRange(1340, 1720);
+        TaskbarPrimaryRange Observe(TaskbarPrimaryRange[] raw)
+        {
+            var chosen = TaskbarFreeRangeCalculator.SelectStable(raw,
+                customAnchor ? TaskbarBarPosition.Center : TaskbarBarPosition.Start,
+                customAnchor ? 140 : 300, previous, ref pending, customAnchor ? 400 : null, new(200, 252));
+            previous = chosen;
+            return chosen;
+        }
+
+        Assert.AreEqual(0, Observe(sample).Length);
+        Assert.AreEqual(0, Observe(sample).Length, "Re-reading a cached array cannot count as independent evidence.");
+        Assert.AreEqual(expected, Observe(sample.ToArray()));
+        Assert.IsNull(pending);
+        Assert.AreEqual(expected, Observe(sample.ToArray()));
+        Assert.IsNull(pending, "No endless 380ms checks for a clipped preferred point.");
+    }
+
+    [TestMethod]
+    public void Bug1397_TrayMissingFromEnumerationDiscardsUntrustedWindowsAndChecksEveryLink()
+    {
+        List<nint> windows = [700, 800];
+        Assert.IsTrue(TaskbarOccupiedAreaProbe.TryReadPredecessors(15, windows, h => h - 1));
+        Assert.AreEqual(14, windows.Count);
+        Assert.AreEqual((nint)14, windows[0]);
+        Assert.AreEqual((nint)1, windows[^1]);
+        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryReadPredecessors(15, windows, h => h == 1 ? 15 : h - 1));
+        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryReadPredecessors(200, windows, h => h - 1));
+        int passes = 0;
+        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryReadPredecessors(15, windows,
+            h => h == 4 && ++passes == 2 ? 0 : h - 1));
+        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryReadPredecessors(1, windows, _ => null));
+        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryReadPredecessors(15, windows, h => h == 1 ? null : h - 1));
+        Assert.IsTrue(TaskbarOccupiedAreaProbe.TryReadPredecessors(1, windows, _ => 0));
+        Assert.AreEqual(0, windows.Count);
+    }
+
+    [TestMethod]
+    [DataRow(1.75, 257.14285714285717)]
+    [DataRow(1.25, 360.005)]
+    public void Bug1398_RoundedNativeClipCannotStealAButtonPixel(double scale, double width)
+    {
+        Assert.AreEqual(451, (int)Math.Ceiling(width * scale));
+        Assert.AreEqual(450, AFMediaBar.Views.Windows.TaskbarWindow.FitPhysicalPixels(width, scale, 450));
+        Assert.AreEqual(451, AFMediaBar.Views.Windows.TaskbarWindow.FitPhysicalPixels(width, scale, 500));
+    }
+
+    [TestMethod]
+    [DataRow(0, 1.0)]
+    [DataRow(-1920, 1.75)]
+    public void Bug1398_PlayerOpeningRespectsLiveStartBeforeCachedIdleWidth(int origin, double dpi)
+    {
+        var tray = CreateRect(origin, 1032, origin + 1920, 1080);
+        TaskbarPrimaryRange Limit(int x, TaskbarPrimaryRange slot) =>
+            TaskbarFreeRangeCalculator.LimitBeforeStart(slot, TaskbarOccupiedAreaProbe.CenteredStartBounds(tray,
+                CreateRect(origin + x, 1032, origin + x + 46, 1080), dpi));
+        TaskbarPrimaryRange idle = new(12, 580);
+        var clipped = Limit(206, idle);
+        Assert.AreEqual(new TaskbarPrimaryRange(12, 206 - TaskbarOccupiedAreaProbe.ResolveOccupiedGapPixels(dpi)), clipped);
+        Assert.AreEqual(clipped, Limit(550, clipped));
+        Assert.AreEqual(idle, Limit(0, idle));
+        Assert.AreEqual(default(TaskbarPrimaryRange), Limit(15, idle));
+        Assert.AreEqual(new TaskbarPrimaryRange(700, 900), Limit(206, new(700, 900)));
+    }
+
+    [TestMethod]
+    public void Bug1398_WaitingForSearchToMoveDoesNotReserveTheAnimationTarget()
+    {
+        TaskbarPrimaryRange idle = new(12, 580);
+        var painted = ((nint)42, true, 12, 6, 61, 42);
+        Assert.AreEqual(new TaskbarPrimaryRange(12, 61), AFMediaBar.Views.Windows.TaskbarWindow.PendingButtonSlot(
+            idle, LayoutOrientation.Horizontal, 42, painted));
+        Assert.AreEqual(0, AFMediaBar.Views.Windows.TaskbarWindow.PendingButtonSlot(
+            idle, LayoutOrientation.Horizontal, 43, painted).Length);
+        Assert.AreEqual(0, AFMediaBar.Views.Windows.TaskbarWindow.PendingButtonSlot(
+            idle, LayoutOrientation.Horizontal, 42, null).Length);
+        Assert.AreEqual(new TaskbarPrimaryRange(12, 42), AFMediaBar.Views.Windows.TaskbarWindow.PendingButtonSlot(
+            idle, LayoutOrientation.Vertical, 42, painted));
+
+        IReadOnlyList<TaskbarPrimaryRange>? pending = null;
+        var capped = TaskbarFreeRangeCalculator.SelectStable([idle], TaskbarBarPosition.Start, 140, idle,
+            ref pending, liveStart: new(200, 252));
+        Assert.AreEqual(new TaskbarPrimaryRange(12, 200), capped);
+        Assert.IsNull(pending, "A contradictory UIA reading must not keep asking for expansion.");
+    }
+
+    [TestMethod]
+    [DataRow(6, 200, 35, 450, 35, 200)]
+    [DataRow(152, 634, 6, 610, 152, 610)]
+    public void Bug1398_ShiftingButtonsGiveUpOccupiedPixelsBeforeGrowing(
+        int start, int end, int nextStart, int nextEnd, int safeStart, int safeEnd)
+    {
+        IReadOnlyList<TaskbarPrimaryRange>? pending = null;
+        TaskbarPrimaryRange last = new(start, end);
+        TaskbarPrimaryRange[] moved = [new(nextStart, nextEnd)];
+        TaskbarPrimaryRange Observe(TaskbarPrimaryRange[] sample) => last =
+            TaskbarFreeRangeCalculator.SelectStable(sample, TaskbarBarPosition.Start, 140, last, ref pending);
+
+        Assert.AreEqual(new TaskbarPrimaryRange(safeStart, safeEnd), Observe(moved));
+        Assert.AreEqual(last, Observe(moved));
+        Assert.AreEqual(moved[0], Observe(moved.ToArray()));
+        Assert.IsNull(pending);
+    }
+
+    [TestMethod]
     [DataRow(TaskbarBarPosition.Start)]
     [DataRow(TaskbarBarPosition.End)]
     [DataRow(TaskbarBarPosition.Center)]
@@ -397,6 +527,47 @@ public sealed class TaskbarOccupiedAreaServiceTests
             while (_queue.TryDequeue(out var callback))
                 callback();
         }
+    }
+
+    [TestMethod]
+    public void Bug1400_FlyoutExitWakesOnlyTheAffectedTrayOnceDuringBackoff()
+    {
+        long now = 100;
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var service = new TaskbarOccupiedAreaService(probe) { Ticks = () => now };
+        var rect = CreateRect(0, 0, 1920, 48);
+        void Read(nint tray) => service.GetSafePrimaryRanges(tray, rect, LayoutOrientation.Horizontal, 1, 6);
+
+        foreach (int wait in new[] { 0, 500, 1000, 2000, 0 })
+        {
+            Read(1);
+            Read(2);
+            probe.FailNext();
+            probe.FailNext();
+            now += wait;
+        }
+        Read(1);
+        Assert.AreEqual(10, probe.StartCount);
+        service.WakeAfterShellChange(1);
+        Read(1);
+        Read(2);
+        service.WakeAfterShellChange(1);
+        Read(1);
+        Assert.AreEqual(11, probe.StartCount);
+        probe.FailNext();
+        now += 288;
+        service.WakeAfterShellChange(1);
+        Read(1);
+        Assert.AreEqual(11, probe.StartCount);
+        now += 2712;
+        Read(1);
+        Read(2);
+        Assert.AreEqual(11, probe.StartCount, "Preserve the original four second retry delay after another miss.");
+        service.WakeAfterShellChange(1);
+        Read(1);
+        probe.SucceedNext([new(12, 200)]);
+        Read(1);
+        Assert.AreEqual(12, probe.StartCount);
     }
 
     [TestMethod]
