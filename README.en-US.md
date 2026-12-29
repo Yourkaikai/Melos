@@ -25,8 +25,8 @@
     <a href="README.md">简体中文</a> · <b>English</b>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>Website Download</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/Melos-Setup-V2.0.27.exe"><b>Direct Installer (V2.0.27)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.27">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.28/Melos-Setup-V2.0.28.exe"><b>Direct Installer (V2.0.28)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.28">Releases</a> ·
     <a href="RELEASE_NOTES.md">Release notes</a> ·
     <a href="CHANGELOG.en-US.md">Changelog</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">Issues &amp; Feedback</a>
@@ -36,14 +36,14 @@
 
 </div>
 
-## Download Melos V2.0.27
+## Download Melos V2.0.28
 
 | Channel | Recommended File | Notes |
 | --- | --- | --- |
-| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V2.0.27.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/Melos-Setup-V2.0.27.exe) (123.2 MiB) | Per-user install by default, one-click updates in the app |
-| **Portable ZIP** | [Download `Melos-V2.0.27-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/Melos-V2.0.27-win-x64.zip) (146.5 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
-| **China mirror (CNB)** | [Installer](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.27/Melos-Setup-V2.0.27.exe) · [Portable ZIP](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.27/Melos-V2.0.27-win-x64.zip) | No sign-in required. Same SHA-256 as the GitHub files. |
-| **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Use GitHub if `Melos-Setup-V2.0.27.exe` is missing from the folder. |
+| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V2.0.28.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.28/Melos-Setup-V2.0.28.exe) (123.2 MiB) | Per-user install by default, one-click updates in the app |
+| **Portable ZIP** | [Download `Melos-V2.0.28-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.28/Melos-V2.0.28-win-x64.zip) (146.5 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
+| **China mirror (CNB)** | [Installer](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.28/Melos-Setup-V2.0.28.exe) · [Portable ZIP](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.28/Melos-V2.0.28-win-x64.zip) | No sign-in required. Same SHA-256 as the GitHub files. |
+| **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Use GitHub if `Melos-Setup-V2.0.28.exe` is missing from the folder. |
 | **Interactive Website** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | Interactive preview & download hub |
 
 > [!CAUTION]
@@ -81,13 +81,13 @@ Windows 11 centers your taskbar icons and leaves the far left empty; dual-monito
 | **4-edge & smart layout** | Auto-docks Start on centered Win11 and End beside the tray on left-aligned Win11/Win10 or vertical taskbars; fixed-width slider, icon avoidance, drag placement, and 48px cover-only sidebars |
 | **Display surfaces** | Taskbar capsule, 3D expanded panel and **Standalone Desktop Music Card**, with support for translucent taskbars |
 | **Focus mode** | Frameless fusion window or fullscreen synced lyrics & controls, **29 live backgrounds**, and multi-display picker |
-| **Game mode** | Right-click the capsule or tray icon to enable it. In recognized fullscreen games, show one lyric line, brief track announcements, or the full capsule. When clicks are disabled, the capsule moves out of the way as the pointer approaches. |
+| **Game mode** | Right-click the capsule or tray icon to turn it on. In Fullscreen capsule settings, choose Even when paused or a 4-second track alert. For one lyric line or the full capsule, enable Mouse controls to pause, skip, or scroll over the capsule to adjust music volume in 2% steps. |
 | **Audio output** | Scroll-over-capsule per-app volume, mixer, output device switcher, and spatial audio settings |
 | **Player favorites** | Supported players include NetEase Cloud Music, QQ Music, Apple Music, Kugou, Kuwo and Soda Music. Spotify favorites require the desktop app, authorization and PC binding. See the table below. |
 
 ## 3-Step Quick Start
 
-1. **Install**: Run **`Melos-Setup-V2.0.27.exe`**. Melos includes .NET 10 and installs for the current user by default without administrator rights. Installing for all users requires administrator rights. If Visual C++ is missing, Microsoft's installer may ask for permission separately.
+1. **Install**: Run **`Melos-Setup-V2.0.28.exe`**. Melos includes .NET 10 and installs for the current user by default without administrator rights. Installing for all users requires administrator rights. If Visual C++ is missing, Microsoft's installer may ask for permission separately.
 2. **Play a song** in one of the supported players listed below. Ordinary browser tabs do not take over the capsule automatically.
 3. **No song title?** Right-click the Melos tray icon and choose **Switch media source**. If a player is listed with a troubleshooting message, select that entry. Otherwise, choose **Can't see song title? Connection guide**. Follow the steps for your player, then select **Done, reconnect now**.
 
@@ -98,11 +98,11 @@ Windows 11 centers your taskbar icons and leaves the far left empty; dual-monito
 <details>
 <summary><b>How do I check my download?</b></summary>
 
-The **V2.0.27 Windows installer is unsigned**. Open PowerShell in the download folder. Compare the result of this command with the matching entry in `SHA256SUMS.txt` on the [V2.0.27 release page](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.27).
+The **V2.0.28 Windows installer is unsigned**. Open PowerShell in the download folder. Compare the result of this command with the matching entry in `SHA256SUMS.txt` on the [V2.0.28 release page](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.28).
 
 ```powershell
-Get-FileHash .\Melos-Setup-V2.0.27.exe -Algorithm SHA256
-# 4418e6784fb1eae5acb2ba28d9d9a0fcae43ee56462427e530e942fc81c626aa
+Get-FileHash .\Melos-Setup-V2.0.28.exe -Algorithm SHA256
+# e8d8156d4d81729631fb0a638830cf1518d6b10f6015a12dd4755a4f2d220ca2
 ```
 
 A matching checksum confirms that the file contents agree. If the values differ or Windows blocks the installer, stop the installation, leave Windows protection enabled and report the filename and warning to the project.
@@ -177,7 +177,7 @@ Melos uses public Windows APIs and official local player APIs to read playback a
 
 ### Code signing policy
 
-The V2.0.27 Windows installer is unsigned. For details about the signing program, see [SignPath.io](https://signpath.io/) and the [SignPath Foundation](https://signpath.org/).
+The V2.0.28 Windows installer is unsigned. For details about the signing program, see [SignPath.io](https://signpath.io/) and the [SignPath Foundation](https://signpath.org/).
 
 - **Team roles**:
   - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)
@@ -187,7 +187,7 @@ The V2.0.27 Windows installer is unsigned. For details about the signing program
 
 ## Building from Source
 
-Use the [V2.0.27 source package](https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/Melos-V2.0.27-source.zip) to build and test the desktop app. For work on the website, download the [full repository](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.27.zip).
+Use the [V2.0.28 source package](https://github.com/Yourkaikai/Melos/releases/download/V2.0.28/Melos-V2.0.28-source.zip) to build and test the desktop app. For work on the website, download the [full repository](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.28.zip).
 
 You need Windows, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and PowerShell. Run from the repository root:
 
