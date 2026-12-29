@@ -13,6 +13,33 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class TaskbarPopupRecoveryTests
 {
     [TestMethod]
+    public void Bug1387_FlyoutMayFinishHidingAfterFocusAndTheSixRechecks()
+    {
+        var dock = new TaskbarDockService.DockBinding(1, 2, 0, 3, 4);
+        var closing = new TaskbarWindow.ClosingFlyout(5, 6, 7, dock, 100);
+        const uint hide = NativeMethods.EVENT_OBJECT_HIDE, cloak = NativeMethods.EVENT_OBJECT_CLOAKED;
+        Assert.IsTrue(closing.Matches(6, hide, 5, 0, 0, dock, 525));
+        Assert.IsTrue(closing.Matches(7, cloak, 5, 0, 0, dock, 1200));
+        Assert.IsFalse(closing.Matches(6, cloak, 5, 0, 0, dock, 525));
+        Assert.IsFalse(closing.Matches(7, cloak, 5, 0, 0, dock, 2100));
+        Assert.IsFalse(closing.Matches(6, hide, 5, 0, 0, dock with { Tray = 8 }, 525));
+        Assert.IsFalse(closing.Matches(6, hide, 8, 0, 0, dock, 525));
+        Assert.IsFalse(closing.Matches(6, hide, 5, -4, 0, dock, 525));
+        Assert.IsFalse(closing.Matches(6, hide, 5, 0, 1, dock, 525));
+
+        var host = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs"));
+        var watch = host.Split("private void WatchForegroundBounds(")[1].Split("private readonly DispatcherTimer")[0];
+        StringAssert.Contains(watch, "TaskbarOverlayOwnerPolicy.IsShellOwned(");
+        StringAssert.Contains(watch, "_foregroundHideHook = _foregroundCloakHook = 0;");
+        StringAssert.Contains(host, "BeginDockOrderChecks(closing.Dock);");
+        StringAssert.Contains(host, "UnhookWinEvent(closing.Hide)");
+        StringAssert.Contains(host, "UnhookWinEvent(closing.Cloak)");
+        StringAssert.Contains(host.Split("private void UnregisterTaskbarLocationHook()")[1].Split("private ")[0],
+            "StopClosingFlyoutWatch();");
+    }
+
+    [TestMethod]
     public void Bug1378_OnlyAnotherThreadOnTheCurrentDesktopHookCanSupplementTheTrayHook()
     {
         var dock = new TaskbarDockService.DockBinding(1, 2, 0, 3, 4);
@@ -130,6 +157,33 @@ public sealed class TaskbarPopupRecoveryTests
     }
 
     [TestMethod]
+    public void Bug1385_InvisibleRunIsBoundedAndCannotJumpOverOpeningMenu()
+    {
+        const int menu = 18;
+        var attempts = new List<nint>();
+        bool Run(int opening, int limit = menu)
+        {
+            bool walked = false;
+            return TaskbarDockService.AlignPastClearWindows(1, 100, true,
+                h =>
+                {
+                    if (h == 17) walked = true;
+                    return h + 1;
+                }, _ => true,
+                h => h < limit && !(walked && h == opening),
+                h => { attempts.Add(h); return 0; }, h => h < limit);
+        }
+
+        Assert.IsTrue(Run(0));
+        CollectionAssert.AreEqual(new nint[] { menu }, attempts, "Stay below the first visible menu.");
+        attempts.Clear();
+        Assert.IsFalse(Run(3), "An earlier window now covers the tray. Do not promote.");
+        Assert.IsFalse(Run(17), "The last hidden window opened during revalidation.");
+        Assert.IsFalse(Run(0, 80), "An unbounded invisible chain must not stall the UI.");
+        Assert.AreEqual(0, attempts.Count);
+    }
+
+    [TestMethod]
     public void Bug1378_ASecondDenialMustNotJumpOverAnExpandingMenu()
     {
         bool expanded = false;
@@ -219,6 +273,35 @@ public sealed class TaskbarPopupRecoveryTests
         Assert.IsTrue(FullscreenSuspensionPolicy.CoversDisplay(display, display, display, work, true, true));
         Assert.IsFalse(FullscreenSuspensionPolicy.CoversDisplay(display, work, display, work, true, true));
         Assert.IsTrue(FullscreenSuspensionPolicy.IsUncoveredTaskbar(display, new Rect(0, 0, 1920, 1080)));
+    }
+
+    [TestMethod]
+    public void Bug1391_LeftControllerKeepsOnlyDocksCoveredByThePlayerHidden()
+    {
+        Rect left = new(-2560, -320, 2560, 1440);
+        Rect right = new(0, 0, 1920, 1080);
+        Rect both = Rect.Union(left, right);
+        Rect controls = new(-1800, 950, 720, 60);
+        Assert.IsTrue(left.Contains(controls));
+        Assert.IsFalse(FullscreenSuspensionPolicy.CoversDisplay(controls, Rect.Empty, left, left, false, false));
+
+        foreach (var (frame, client, rightVisible) in new[]
+        {
+            (both, Rect.Empty, false), (both, both, false),
+            (left, Rect.Empty, true), (both, left, true)
+        })
+        {
+            Assert.IsTrue(FullscreenSuspensionPolicy.CoversDisplay(frame, client, left, left, !client.IsEmpty, false));
+            var content = FullscreenSuspensionPolicy.ContentBounds(frame, client);
+            Assert.IsFalse(FullscreenSuspensionPolicy.IsUncoveredTaskbar(content, left));
+            Assert.AreEqual(rightVisible, FullscreenSuspensionPolicy.IsUncoveredTaskbar(content, right));
+        }
+
+        var root = Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar");
+        var service = File.ReadAllText(Path.Combine(root, "Classes/Services/Display/DisplayMonitorService.cs"));
+        var taskbar = File.ReadAllText(Path.Combine(root, "Views/Windows/TaskbarWindow.xaml.cs"));
+        StringAssert.Contains(service, "ownerContent = FullscreenSuspensionPolicy.ContentBounds(Physical(bounds), client)");
+        StringAssert.Contains(taskbar, "frame = ownerContent;");
     }
 
     [TestMethod]

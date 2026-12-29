@@ -54,6 +54,8 @@ public static class FullscreenSuspensionPolicy
         visible && !minimized && sameMonitor &&
         (ownerExStyle & (0x80 | AFMediaBar.Classes.Interop.NativeMethods.WS_EX_TRANSPARENT)) == 0;
 
+    internal static Rect ContentBounds(Rect frame, Rect client) => client.IsEmpty ? frame : client;
+
     // A fullscreen game may span several displays. Treat unknown geometry
     // as covered and do not hide a neighbouring bar just for a frame overhang.
     internal static bool IsUncoveredTaskbar(Rect content, Rect trayMonitor) =>

@@ -1094,6 +1094,64 @@ public sealed class FixedWidthLyricLayoutTests
         }, autoApplyDesiredSize: false);
     }
 
+    [STATestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Bug1389_CornerRenderingAt192Dpi(bool dark)
+    {
+        ConfigureSettings(TaskbarLengthMode.Fixed, 445, LyricsTextAlignment.Left,
+            TaskbarMediaTextAlignment.Left, true, true);
+        SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with
+        {
+            TaskbarCornerEnabled = true,
+            CapsuleBackgroundMode = CapsuleBackgroundMode.SolidColor,
+            CapsuleSolidColor = dark ? "#18191C" : "#F1F2F6",
+            CapsuleSolidOpacityPercent = 100
+        };
+        WithHostedControl(445, (bar, host) =>
+        {
+            var lyrics = CreateLyrics(new LyricLine(0, 40, dark ? "风穿过窗前的树影" : "A quiet afternoon by the sea"));
+            bar.ApplyAdaptiveForegroundDecision(new PlayerForegroundDecision(dark, false));
+            bar.UpdateSongInfo(CreateSnapshot("Track", "Artist", lyrics, 12, 100, true, DateTimeOffset.UtcNow));
+            var slot = TaskbarWindow.ResolveCornerRange(new(12, 890), 2, bar.CornerMinimumPrimaryLength(48), out bool corner);
+            Assert.IsTrue(corner);
+            bar.SetTaskbarCorner(corner);
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal, 100, 100);
+            bar.ApplyPrimaryLength(slot.Length / 2d);
+            host.UpdateLayout();
+            var surface = GetElement<FrameworkElement>(bar, "MainBorder");
+            Assert.AreEqual(445d, bar.CurrentLayout!.Canvas.Width, .01);
+            Assert.AreEqual(445d, surface.Width, .01);
+            Assert.AreEqual(445d, surface.ActualWidth, 1 / VisualTreeHelper.GetDpi(surface).DpiScaleX);
+            if (Environment.GetEnvironmentVariable("MELOS_AUDIT_VISUALS") is { Length: > 0 } path)
+            {
+                System.IO.Directory.CreateDirectory(path);
+                // Corner mode draws over the taskbar itself. Sample the actual border
+                // in its own coordinates, without the offscreen host's centering offset.
+                var visual = new DrawingVisual();
+                var bounds = new Rect(surface.RenderSize);
+                using (var dc = visual.RenderOpen())
+                {
+                    dc.DrawRectangle(new SolidColorBrush((Color)ColorConverter.ConvertFromString(
+                        SettingsManager.Current.TaskbarExperience.CapsuleSolidColor)), null, bounds);
+                    var content = new VisualBrush(bar)
+                    {
+                        ViewboxUnits = BrushMappingMode.Absolute,
+                        Viewbox = surface.TransformToAncestor(bar).TransformBounds(bounds)
+                    };
+                    dc.DrawRectangle(content, null, bounds);
+                }
+                var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                    slot.Length, (int)Math.Ceiling(bounds.Height * 2), 192, 192, PixelFormats.Pbgra32);
+                bmp.Render(visual);
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                using var output = System.IO.File.Create(System.IO.Path.Combine(path, $"Corner-{dark}-192.png"));
+                encoder.Save(output);
+            }
+        }, autoApplyDesiredSize: false);
+    }
+
     private static void WithHostedControl(
         double hostWidth,
         Action<TaskBarMediaControl, Window> body,

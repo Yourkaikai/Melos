@@ -269,6 +269,259 @@ public sealed class QQMusicQrLoginServiceTests
         Assert.IsTrue(result.RawCookie.Contains("refresh_key=RK_LIVE", StringComparison.Ordinal));
     }
 
+    private static HttpResponseMessage Redirect(string location, HttpStatusCode status = HttpStatusCode.Found)
+    {
+        var response = new HttpResponseMessage(status);
+        response.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute);
+        return response;
+    }
+
+    [TestMethod]
+    [DataRow("qm_keyst", "object", true)]
+    [DataRow("qqmusic_key", "object", true)]
+    [DataRow("musickey", "object", true)]
+    [DataRow("musickey", "absent", true)]
+    [DataRow("qm_keyst", "null", true)]
+    [DataRow("qm_keyst", "malformed", false)]
+    [DataRow("qm_keyst", "noRootCode", false)]
+    [DataRow("qqmusic_key", "rejected", false)]
+    [DataRow("delete", "object", false)]
+    [DataRow("unchanged", "object", false)]
+    [DataRow("copied", "object", false)]
+    public async Task Bug1392_OnlyNewMusicTicketsFromSuccessfulExchangeCanBind(
+        string issued, string shape, bool expected)
+    {
+        const string ticket = "fresh_fixture";
+        var login = new Uri(QQMusicQrLoginService.QQMusicLoginUrl);
+        using var session = CreateMockSession((request, cookies) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/check_sig")
+            {
+                cookies.SetCookies(login, "qm_keyst=first_old; Path=/; Secure");
+                cookies.SetCookies(login, "qqmusic_key=second_old; Path=/; Secure");
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+            if (request.RequestUri.AbsoluteUri == QQMusicQrLoginService.OAuthAuthorizeUrl)
+                return Redirect(QQMusicQrLoginService.OAuthRedirectUri + "&code=OK&state=state");
+            if (request.RequestUri != login) return new HttpResponseMessage(HttpStatusCode.NotFound);
+            switch (issued)
+            {
+                case "delete": cookies.SetCookies(login, "qm_keyst=; Max-Age=0; Path=/; Secure"); break;
+                case "unchanged": break;
+                case "copied": cookies.SetCookies(login, "qm_keyst=second_old; Path=/; Secure"); break;
+                default: cookies.SetCookies(login, $"{issued}={ticket}; Secure; HttpOnly"); break;
+            }
+            string body = shape switch
+            {
+                "absent" => """{"code":0,"req":{"code":0}}""",
+                "null" => """{"code":"0","req":{"code":0,"data":null}}""",
+                "malformed" => """{"code":0,"req":{"code":0,"data":[]}}""",
+                "noRootCode" => """{"req":{"code":0,"data":{}}}""",
+                "rejected" => """{"code":0,"req":{"code":-1,"data":{}}}""",
+                _ => """{"code":0,"req":{"code":0,"data":{"musicid":1234}}}"""
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+        });
+        var result = await QQMusicQrLoginService.ParsePollResponseAsync(
+            "ptuiCB('0','0','https://ptlogin2.graph.qq.com/check_sig','0','ok','')", session, default);
+        Assert.AreEqual(expected ? QQMusicQrPhase.Success : QQMusicQrPhase.Error, result.Phase);
+        if (!expected) Assert.AreEqual(string.Empty, result.RawCookie);
+        else
+        {
+            var fields = QQMusicCookiePolicy.ParseFields(result.RawCookie);
+            foreach (string key in new[] { "qm_keyst", "qqmusic_key", "musickey" })
+                Assert.AreEqual(ticket, fields[key]);
+        }
+    }
+
+    [TestMethod]
+    public void Bug1392_QQLoginAlsoRecognizesTheLegacyJsonTicket()
+    {
+        var data = QQMusicQrLoginService.ParseQQLoginResponse(
+            """{"code":0,"req":{"code":0,"data":{"qqmusic_key":"valid_fixture","musicid":1234}}}""");
+        Assert.AreEqual("valid_fixture", data?.MusicKey);
+        Assert.AreEqual("1234", data?.MusicId);
+    }
+
+    [TestMethod]
+    [DataRow("login_type=1", "code=GOOD&state=state", "GOOD")]
+    [DataRow("code=GOOD", "login_type=1", "GOOD")]
+    [DataRow("code=GOOD", "code=GOOD", "GOOD")]
+    [DataRow("code=FIRST", "code=SECOND", "")]
+    [DataRow("code=GOOD", "error=denied", "")]
+    [DataRow("code=GOOD&state=wrong", "code=GOOD", "")]
+    [DataRow("error=denied", "code=GOOD", "")]
+    [DataRow("login_type=1", "login_type=1", "")]
+    public void Bug1392_IgnoreAnEmptyRedirectTemplateButNeverConflictingResults(
+        string first, string second, string expected)
+    {
+        const string address = "https://y.qq.com/portal/wx_redirect.html?";
+        var html = $"<script>const target='{address}{first}';window.location='{address}{second}';</script>";
+        using var ok = new HttpResponseMessage(HttpStatusCode.OK);
+        Assert.AreEqual(expected, QQMusicQrLoginService.ExtractOAuthCode(ok, html));
+    }
+
+    [TestMethod]
+    [DataRow("https://ssl.ptlogin2.graph.qq.com/check_sig?uin=1234", false, false)]
+    [DataRow("https://ptlogin2.graph.qq.com/check_sig?uin=1234", true, false)]
+    [DataRow("https://ptlogin2.graph.qq.com/check_sig?uin=1234", false, true)]
+    [DataRow("https://ssl.ptlogin2.graph.qq.com/check_sig?uin=1234", true, true)]
+    public async Task Bug1388_QQConfirmationHandlesTrustedHandoffsWithoutForwardingTheCode(
+        string callback, bool checkHop, bool authHop)
+    {
+        var steps = new List<string>();
+        const string ticket = "Q_H_L_fresh";
+        const string redirect = "https://y.qq.com/portal/wx_redirect.html?login_type=1&code=AUTH%2BTEST&state=state";
+        string form = "", body = "";
+        using var session = CreateMockSession((request, cookies) =>
+        {
+            var uri = request.RequestUri!;
+            steps.Add($"{request.Method} {uri.Host}{uri.AbsolutePath}");
+            if (uri.AbsoluteUri == callback && checkHop)
+                return Redirect("https://graph.qq.com/oauth2.0/login_jump?stage=scan");
+            if (uri.AbsoluteUri == callback || uri.Query == "?stage=scan")
+            {
+                cookies.Add(new Uri("https://graph.qq.com/oauth2.0/authorize"),
+                    new Cookie("p_skey", "scoped", checkHop ? "/oauth2.0/" : "/", "graph.qq.com"));
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+            if (uri.AbsoluteUri == QQMusicQrLoginService.OAuthAuthorizeUrl)
+            {
+                form = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return authHop ? Redirect("/oauth2.0/login_jump?stage=approved", HttpStatusCode.SeeOther) : Redirect(redirect);
+            }
+            if (uri.Query == "?stage=approved" && request.Method == HttpMethod.Get && request.Content == null)
+                return Redirect(redirect);
+            if (uri.AbsoluteUri == QQMusicQrLoginService.QQMusicLoginUrl)
+            {
+                body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"code":0,"req":{"code":0,"data":{"musickey":"Q_H_L_fresh","musicid":1234}}}""")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.BadRequest);
+        });
+        var result = await QQMusicQrLoginService.ParsePollResponseAsync(
+            $"ptuiCB('0','0','{callback}','0','confirmed','')", session, default);
+        Assert.AreEqual(QQMusicQrPhase.Success, result.Phase);
+        Assert.AreEqual(ticket, QQMusicCookiePolicy.Parse(result.RawCookie).MusicTicket);
+        var expected = new List<string> { $"GET {new Uri(callback).Host}/check_sig" };
+        if (checkHop) expected.Add("GET graph.qq.com/oauth2.0/login_jump");
+        expected.Add("POST graph.qq.com/oauth2.0/authorize");
+        if (authHop) expected.Add("GET graph.qq.com/oauth2.0/login_jump");
+        expected.Add("POST u.y.qq.com/cgi-bin/musicu.fcg");
+        CollectionAssert.AreEqual(expected, steps);
+        StringAssert.Contains(form, $"g_tk={QQMusicCookiePolicy.ComputeGtk("scoped")}");
+        using var parsed = JsonDocument.Parse(body);
+        Assert.AreEqual("AUTH+TEST", parsed.RootElement.GetProperty("req").GetProperty("param").GetProperty("code").GetString());
+    }
+
+    [TestMethod]
+    [DataRow("https://ssl.ptlogin2.graph.qq.com.invalid/check_sig")]
+    [DataRow("https://ssl.ptlogin2.graph.qq.com@other.invalid/check_sig")]
+    [DataRow("https://ssl.ptlogin2.graph.qq.com:444/check_sig")]
+    [DataRow("http://ssl.ptlogin2.graph.qq.com/check_sig")]
+    [DataRow("https://ssl.ptlogin2.graph.qq.com/other")]
+    public void Bug1388_UseExactQQCallbackOriginAndPath(string url) =>
+        Assert.IsFalse(QQMusicQrLoginService.IsCheckSigAddress(url));
+
+    [TestMethod]
+    [DataRow("https://other.invalid/portal/wx_redirect.html?code=DENIED")]
+    [DataRow("http://y.qq.com/portal/wx_redirect.html?code=DENIED")]
+    [DataRow("https://y.qq.com/other?code=DENIED")]
+    [DataRow("https://y.qq.com/portal/wx_redirect.html?login_type=2&code=DENIED")]
+    [DataRow("https://y.qq.com/portal/wx_redirect.html?code=DENIED&state=wrong")]
+    [DataRow("https://y.qq.com/portal/wx_redirect.html?code=A&code=B")]
+    [DataRow("https://y.qq.com/portal/wx_redirect.html?code=A&state=state&state=wrong")]
+    [DataRow("https://y.qq.com/portal/wx_redirect.html?error=denied&code=A")]
+    public void Bug1388_RejectMisdirectedAuthorizationCode(string location)
+    {
+        using var redirect = Redirect(location);
+        Assert.AreEqual("", QQMusicQrLoginService.ExtractOAuthCode(redirect));
+        using var ok = new HttpResponseMessage(HttpStatusCode.OK);
+        Assert.AreEqual("", QQMusicQrLoginService.ExtractOAuthCode(ok, $"<script>location='{location}'</script>"));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Bug1388_ScopedTicketRequiresSuccessfulExchange(bool success)
+    {
+        var visited = new List<string>();
+        using var session = CreateMockSession((request, cookies) =>
+        {
+            var uri = request.RequestUri!;
+            visited.Add(uri.AbsoluteUri);
+            if (uri.AbsolutePath == "/check_sig")
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            if (uri.AbsoluteUri == QQMusicQrLoginService.OAuthAuthorizeUrl)
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(@"<script>location='https:\/\/y.qq.com\/portal\/wx_redirect.html?login_type=1&amp;code=GOOD\u0026state=state'</script>")
+                };
+
+            cookies.SetCookies(uri, "qm_keyst=Q_H_L_scoped; Secure; HttpOnly");
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(success
+                    ? """{"code":0,"req":{"code":0,"data":{"musicid":1234}}}"""
+                    : """{"code":0,"req":{"code":12,"data":{"musicid":1234}}}""")
+            };
+        });
+        var result = await QQMusicQrLoginService.ParsePollResponseAsync(
+            @"ptuiCB('0','0','https:\/\/ssl.ptlogin2.graph.qq.com\/check_sig?a=a%26b\x26b=2\u0026c=3','0','ok','')",
+            session, default);
+        CollectionAssert.AreEqual(new[] { "https://ssl.ptlogin2.graph.qq.com/check_sig?a=a%26b&b=2&c=3",
+            QQMusicQrLoginService.OAuthAuthorizeUrl, QQMusicQrLoginService.QQMusicLoginUrl }, visited);
+        Assert.AreEqual(success ? QQMusicQrPhase.Success : QQMusicQrPhase.Error, result.Phase);
+        Assert.AreEqual(success ? "Q_H_L_scoped" : "", QQMusicCookiePolicy.Parse(result.RawCookie).MusicTicket);
+    }
+
+    [TestMethod]
+    [DataRow(307, 1)]
+    [DataRow(308, 1)]
+    [DataRow(302, 4)]
+    public async Task Bug1388_RejectReplayAndLimitOAuthHops(int status, int expectedRequests)
+    {
+        int hops = 0;
+        using var session = CreateMockSession((request, cookies) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/check_sig")
+            {
+                cookies.SetCookies(new Uri("https://y.qq.com/"), "qm_keyst=previous; Path=/");
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+            return Redirect("/oauth2.0/login_jump?step=" + (++hops), (HttpStatusCode)status);
+        });
+        var result = await QQMusicQrLoginService.ParsePollResponseAsync(
+            "ptuiCB('0','0','https://ptlogin2.graph.qq.com/check_sig','0','ok','')", session, default);
+        Assert.AreEqual(expectedRequests, hops);
+        Assert.AreEqual(QQMusicQrPhase.Error, result.Phase);
+        Assert.AreEqual("", result.RawCookie);
+    }
+
+    [TestMethod]
+    [DataRow("https://other.invalid/check_sig", false)]
+    [DataRow("http://graph.qq.com/oauth2.0/login_jump", false)]
+    [DataRow("https://graph.qq.com/unrelated", false)]
+    [DataRow("https://graph.qq.com/oauth2.0/login_jump", true)]
+    public async Task Bug1388_RejectUntrustedCheckRedirectOrLoopWithoutContinuing(string next, bool loop)
+    {
+        var calls = new List<string>();
+        using var session = CreateMockSession((request, _) =>
+        {
+            calls.Add(request.RequestUri!.AbsoluteUri);
+            return Redirect(next);
+        });
+        var result = await QQMusicQrLoginService.ParsePollResponseAsync(
+            "ptuiCB('0','0','https://ptlogin2.graph.qq.com/check_sig','0','ok','')", session, default);
+        Assert.AreEqual(QQMusicQrPhase.Error, result.Phase);
+        Assert.AreEqual("", result.RawCookie);
+        Assert.AreEqual(loop ? 2 : 1, calls.Count);
+        if (loop) Assert.AreEqual(next, calls[1]);
+    }
+
     [TestMethod]
     public async Task ParsePollResponseReturnsErrorWhenNoCredentialsObtainedAfterScan()
     {
@@ -344,7 +597,7 @@ public sealed class QQMusicQrLoginServiceTests
         var handler = new HttpClientHandler
         {
             UseCookies = true,
-            AllowAutoRedirect = true
+            AllowAutoRedirect = false
         };
         var mock = new DelegateHttpMessageHandler(req => responder(req, handler.CookieContainer));
         var client = new HttpClient(mock);

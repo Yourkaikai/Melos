@@ -280,6 +280,178 @@ public sealed class TaskbarPlacementRecoveryTests
     }
 
     [STATestMethod]
+    [DataRow(false, false, -1)]
+    [DataRow(true, false, -1)]
+    [DataRow(false, true, -1)]
+    [DataRow(true, true, -1)]
+    [DataRow(false, false, 4)]
+    [DataRow(true, false, 16)]
+    public void Bug1385_StartOverAppChecksVisibleOrderAcrossHiddenShellWindows(bool topmost, bool clamped, int cloaked)
+    {
+        using var imeOwner = TestTrayDocking.VisibleTray("STA", 1, 1);
+        using var menu = TestTrayDocking.VisibleTray("Menu");
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = TestTrayDocking.VisibleTray("Capsule");
+        var dock = new TestDock();
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, [new RECT { Left = 6, Top = 4, Right = 320, Bottom = 36 }]));
+        var tips = new List<HwndSource>();
+        const uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200;
+        try
+        {
+            for (int i = 0; i < 17; i++)
+            {
+                if (i != cloaked) tips.Add(HiddenSource("Tip", 40, 20));
+                else
+                {
+                    tips.Add(TestTrayDocking.VisibleTray("Cloaked"));
+                    int on = 1;
+                    Assert.AreEqual(0, DwmSetWindowAttribute(tips[i].Handle, 13, ref on, sizeof(int)));
+                    Assert.IsTrue(TaskbarOccupiedAreaProbe.IsWindowCloaked(tips[i].Handle));
+                }
+            }
+            // Inserting after the last topmost window need not promote a normal
+            // window. Set the test tray's band explicitly before arranging the stack.
+            if (topmost) Assert.IsTrue(SetWindowPos(tray.Handle, -1, 0, 0, 0, 0, flags));
+            Assert.IsTrue(SetWindowPos(menu.Handle, topmost ? -1 : 0, 0, 0, 0, 0, flags));
+            nint anchor = menu.Handle;
+            foreach (var tip in tips)
+            {
+                if (topmost) Assert.IsTrue(SetWindowPos(tip.Handle, -1, 0, 0, 0, 0, flags));
+                Assert.IsTrue(SetWindowPosAfter(tip.Handle, anchor, 0, 0, 0, 0, flags));
+                anchor = tip.Handle;
+            }
+            Assert.IsTrue(SetWindowPosAfter(tray.Handle, anchor, 0, 0, 0, 0, flags));
+            Assert.IsTrue(SetWindowPosAfter(child.Handle, tray.Handle, 0, 0, 0, 0, flags));
+            Assert.AreEqual(topmost, (GetWindowLong(tray.Handle, GWL_EXSTYLE) & 8) != 0, "Test tray band");
+            int requests = 0;
+            nint Redirect(nint hwnd, int message, nint wp, nint lp, ref bool handled)
+            {
+                // Emulate a shell boundary that accepts the request but places
+                // the popup at the end of the allowed band, or leaves it below.
+                if (message == 0x46 && tips.Any(t => t.Handle == System.Runtime.InteropServices.Marshal.ReadIntPtr(lp, IntPtr.Size)))
+                {
+                    requests++;
+                    System.Runtime.InteropServices.Marshal.WriteIntPtr(lp, IntPtr.Size, clamped ? menu.Handle : tray.Handle);
+                }
+                return 0;
+            }
+            child.AddHook(Redirect);
+            bool ok;
+            try
+            {
+                ok = TaskbarDockService.AlignIndependent(binding, default, false);
+                if (ok)
+                {
+                    int before = requests;
+                    Assert.IsTrue(TaskbarDockService.AlignIndependent(binding, default, false, out bool changed));
+                    Assert.IsFalse(changed, "An invisible gap alone must not trigger another reorder.");
+                    Assert.AreEqual(before, requests);
+                }
+            }
+            finally { child.RemoveHook(Redirect); }
+            Assert.IsTrue(ok, $"The capsule must recover without a second click. Hidden anchors requested {requests} times.");
+            var order = new List<nint>();
+            Assert.IsTrue(EnumWindows((h, _) =>
+            {
+                if (h == tray.Handle || h == child.Handle || h == menu.Handle) order.Add(h);
+                return true;
+            }, 0));
+            CollectionAssert.AreEqual(new[] { menu.Handle, child.Handle, tray.Handle }, order);
+            Assert.AreEqual(topmost, (GetWindowLong(child.Handle, GWL_EXSTYLE) & 8) != 0);
+            Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion((child.Handle, true, 6, 4, 320, 36)));
+            Assert.AreNotEqual(child.Handle, GetForegroundWindow());
+            Assert.IsTrue(requests <= 1, "Do not repeat the same rejected order.");
+        }
+        finally { foreach (var tip in tips) tip.Dispose(); }
+    }
+
+    [STATestMethod]
+    public void Bug1386_StartTakingFocusFromFullscreenMayRaiseTrayAfterPopupWasRevealed()
+    {
+        using var menu = TestTrayDocking.VisibleTray("Start");
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = HiddenSource("Capsule", 800, 40);
+        var dock = new TestDock();
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+
+        // When the foreground event arrives the bar is still hidden by fullscreen.
+        // Rebuilding its clip does not prevent Explorer from raising the tray later.
+        Assert.IsFalse(TaskbarHostMessagePolicy.CanRecheckDock(false, null, binding));
+        Assert.IsTrue(GetWindowRect(tray.Handle, out var area));
+        var placement = new TaskbarWindow.NativePlacement();
+        Assert.IsTrue(placement.TryMeasure(dock, binding, area, 1, null, out _, out bool deferred));
+        Assert.IsFalse(deferred);
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, [new RECT { Left = 8, Top = 2, Right = 360, Bottom = 38 }]));
+        Assert.IsTrue(TaskbarWindow.RevealDockedPopup(binding));
+        Assert.IsTrue(TaskbarHostMessagePolicy.CanRecheckDock(IsWindowVisible(child.Handle), null, binding));
+        const uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200;
+        Assert.IsTrue(SetWindowPos(menu.Handle, 0, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(child.Handle, menu.Handle, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(tray.Handle, menu.Handle, 0, 0, 0, 0, flags));
+        Assert.IsTrue(TaskbarDockService.AlignIndependent(binding, default, false, out bool repaired));
+        Assert.IsTrue(repaired);
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion((child.Handle, true, 8, 2, 360, 38)));
+        Assert.AreNotEqual(child.Handle, GetForegroundWindow());
+
+        var host = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs"));
+        var coverage = host.Split("private void SetFullscreenGameFocused(")[1].Split("UpdateAudioSampling();")[0];
+        StringAssert.Contains(coverage, "_recheckAfterFullscreen = covered ? null : _independentDock;");
+        var reveal = host.Split("Visibility = target;")[1].Split("internal static bool RevealDockedPopup(")[0];
+        StringAssert.Contains(reveal, "_recheckAfterFullscreen == shown");
+        StringAssert.Contains(reveal, "_recheckAfterFullscreen = null;");
+        StringAssert.Contains(reveal, "BeginDockOrderChecks(shown);");
+        var unregister = host.Split("private void UnregisterTaskbarLocationHook()")[1].Split("private ")[0];
+        StringAssert.Contains(unregister, "_recheckAfterFullscreen = null;");
+    }
+
+    [STATestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public void Bug1390_DemotionMustNotOvertakeMenuBehindHiddenNeighbor(bool move, bool destroyed)
+    {
+        using var imeOwner = TestTrayDocking.VisibleTray("STA", 1, 1);
+        using var menu = TestTrayDocking.VisibleTray("Menu");
+        using var tip = HiddenSource("Hidden IME", 20, 20);
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = TestTrayDocking.VisibleTray("Capsule");
+        var service = new TestDock();
+        Assert.IsTrue(service.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        var neighbor = tip.Handle;
+        const uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200;
+        Assert.IsTrue(SetWindowPos(menu.Handle, 0, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(neighbor, menu.Handle, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(tray.Handle, neighbor, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPos(child.Handle, -1, 0, 0, 0, 0, flags));
+        Assert.IsFalse(TaskbarDockService.SameDockBand(binding));
+        Assert.IsTrue(GetWindowRect(tray.Handle, out var target));
+        Assert.IsFalse(TaskbarDockService.IsClearOfTray(menu.Handle, target));
+        Assert.IsTrue(TaskbarDockService.IsClearOfTray(neighbor, target));
+        if (destroyed) tip.Dispose();
+
+        // Only the first failed insert-after is injected. The actual layer
+        // transition, current anchor, visibility and order are all native.
+        Assert.IsTrue(TaskbarDockService.TryPositionWithoutNeighbor(binding, target, move,
+            neighbor, destroyed ? 1400 : 5));
+        Assert.IsTrue(TaskbarDockService.SameDockBand(binding));
+        var order = new List<nint>();
+        Assert.IsTrue(EnumWindows((h, _) =>
+        {
+            if (h == tray.Handle || h == child.Handle || h == menu.Handle) order.Add(h);
+            return true;
+        }, 0));
+        CollectionAssert.AreEqual(new[] { menu.Handle, child.Handle, tray.Handle }, order);
+        Assert.IsTrue(IsWindowVisible(child.Handle));
+        Assert.AreNotEqual(child.Handle, GetForegroundWindow());
+    }
+
+    [STATestMethod]
     public void Bug1380_DemotionCannotLeaveCapsuleInFrontOfAnOverlappingMenu()
     {
         using var imeOwner = TestTrayDocking.VisibleTray("STA", 1, 1);

@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.27
+
+- Fixed several cases where Melos reported a failed QQ Music sign-in after you approved the QR code in the QQ mobile app.
+- Improved how the taskbar capsule reappears when you open or close the Start menu, especially with a maximized or full-screen app.
+- When the capsule sits flush with the bottom-left corner, long lyrics can use more of the space on the left without covering the Start button.
+- Fixed an issue where clicking playback controls during full-screen video spanning two displays could bring the secondary taskbar capsule over the video.
+
 ## V2.0.26
 
 - Right-click the capsule or the tray icon to turn on Game Mode. In a detected fullscreen game, choose one line of lyrics, brief track announcements, or the full capsule.

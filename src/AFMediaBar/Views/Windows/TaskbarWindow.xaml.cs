@@ -137,6 +137,7 @@ public partial class TaskbarWindow : Window
     /// </summary>
     private bool _fullscreenGameFocused;
     private bool _fullscreenCoversTaskbar;
+    private TaskbarDockService.DockBinding? _recheckAfterFullscreen;
     private IntPtr _foregroundBoundsHook;
     private IntPtr _foregroundHideHook;
     private IntPtr _foregroundCloakHook;
@@ -195,6 +196,19 @@ public partial class TaskbarWindow : Window
     internal static bool FreeCorner(TaskbarPrimaryRange slot, double dpi, double minimumWidth) =>
         slot.Length > 0 && slot.Start <= ResolveEdgePaddingPixels(dpi) &&
         slot.Length >= Math.Ceiling(Math.Max(1, minimumWidth) * dpi);
+
+    private double? CornerMinimumWidth(TaskbarClientViewport viewport) =>
+        WantsCorner && !_isDragging
+            ? MediaControl.CornerMinimumPrimaryLength((viewport.ClientOnScreen.Bottom - viewport.ClientOnScreen.Top) / viewport.DpiScale)
+            : null;
+
+    // BUG-1389: sizing and placement may reclaim only the left inset of a confirmed corner slot.
+    internal static TaskbarPrimaryRange ResolveCornerRange(
+        TaskbarPrimaryRange slot, double dpi, double? minimumWidth, out bool corner)
+    {
+        corner = minimumWidth is double width && FreeCorner(slot, dpi, width);
+        return corner ? new TaskbarPrimaryRange(0, slot.End) : slot;
+    }
 
     private void CornerTarget_Click(object sender, RoutedEventArgs e)
     {
@@ -454,6 +468,9 @@ public partial class TaskbarWindow : Window
         _fullscreenProbeTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = FullscreenPollInterval };
         _fullscreenProbeTimer.Tick += (_, _) =>
         {
+            // Bound the lifetime even if the menu was destroyed without a hide event.
+            if (_closingFlyout is { } closing && closing.Expired(Environment.TickCount64))
+                StopClosingFlyoutWatch();
             ProbeFullscreenForeground();
             _fullscreenProbeTimer.Interval = FullscreenPollInterval;
         };
@@ -664,6 +681,13 @@ public partial class TaskbarWindow : Window
             if (_isClosing || _isEnvironmentSuspended || _capsuleDisabled || IsBackgroundPruned) return;
             // The out-of-context hook runs on our dispatcher. Coalesce resize bursts;
             // never classify windows, move the dock or change focus in the callback.
+            if (_closingFlyout is { } closing &&
+                closing.Matches(hook, eventType, hwnd, objectId, childId, _independentDock, Environment.TickCount64))
+            {
+                StopClosingFlyoutWatch();
+                BeginDockOrderChecks(closing.Dock);
+                return;
+            }
             bool watchedEvent = hook != IntPtr.Zero &&
                 (hook == _foregroundBoundsHook || hook == _foregroundHideHook || hook == _foregroundCloakHook);
             if (eventType == EVENT_SYSTEM_FOREGROUND || watchedEvent)
@@ -760,12 +784,45 @@ public partial class TaskbarWindow : Window
             IntPtr.Zero, _taskbarLocationCallback, 0, 0, WINEVENT_OUTOFCONTEXT);
     }
 
+    // BUG-1387: focus can return to an app long before Start finishes fading.
+    // Transfer the two existing thread hooks only for that outgoing shell flyout.
+    internal readonly record struct ClosingFlyout(nint Window, nint Hide, nint Cloak,
+        TaskbarDockService.DockBinding Dock, long Started)
+    {
+        internal bool Expired(long now) => now - Started >= FullscreenPollInterval.TotalMilliseconds;
+
+        internal bool Matches(nint hook, uint type, nint window, int objectId, int childId,
+            TaskbarDockService.DockBinding? current, long now) =>
+            hook != 0 && window == Window && objectId == OBJID_WINDOW && childId == 0 && current == Dock && !Expired(now) &&
+            ((type == EVENT_OBJECT_HIDE && hook == Hide) || (type == EVENT_OBJECT_CLOAKED && hook == Cloak));
+    }
+
+    private ClosingFlyout? _closingFlyout;
+
+    private void StopClosingFlyoutWatch()
+    {
+        if (_closingFlyout is not { } closing) return;
+        _closingFlyout = null;
+        if (closing.Hide != 0) UnhookWinEvent(closing.Hide);
+        if (closing.Cloak != 0) UnhookWinEvent(closing.Cloak);
+    }
+
     // F11 and video fullscreen can resize the same HWND without changing focus.
     // Observe only that foreground thread, never global location changes.
     private void WatchForegroundBounds(IntPtr hwnd, uint threadId)
     {
         if (_watchedForeground == hwnd && (_foregroundBoundsHook != IntPtr.Zero || hwnd == IntPtr.Zero))
             return;
+        StopClosingFlyoutWatch();
+        if (hwnd != 0 && hwnd != _watchedForeground && _independentDock is { } dock &&
+            (_foregroundHideHook != 0 || _foregroundCloakHook != 0) &&
+            DisplayMonitorService.IsVisibleOnDesktop(_watchedForeground) &&
+            GetWindowThreadProcessId(_watchedForeground, out int previousPid) != 0 && previousPid != dock.ProcessId &&
+            TaskbarOverlayOwnerPolicy.IsShellOwned(TaskbarOccupiedAreaProbe.ReadProcessName(previousPid)))
+        {
+            _closingFlyout = new(_watchedForeground, _foregroundHideHook, _foregroundCloakHook, dock, Environment.TickCount64);
+            _foregroundHideHook = _foregroundCloakHook = 0;
+        }
         if (_foregroundBoundsHook != IntPtr.Zero)
             UnhookWinEvent(_foregroundBoundsHook);
         _foregroundBoundsHook = IntPtr.Zero;
@@ -1005,10 +1062,12 @@ public partial class TaskbarWindow : Window
 
     private void UnregisterTaskbarLocationHook()
     {
+        StopClosingFlyoutWatch();
         WatchForegroundBounds(IntPtr.Zero, 0);
         _visibilityRetryTimer.Stop();
         StopSeekRecovery();
         _dockOrderQueue.Cancel();
+        _recheckAfterFullscreen = null;
         _dockPressRecheck.Stop();
         StopDockFrameChecks();
         StopDockReorderHook();
@@ -1868,15 +1927,13 @@ public partial class TaskbarWindow : Window
                 StopSizeAnimation();
             return default;
         }
-        bool corner = WantsCorner && !_isDragging &&
-            FreeCorner(preferredRange, dpiScale, MediaControl.CornerMinimumPrimaryLength(taskbarHeight / dpiScale));
+        preferredRange = ResolveCornerRange(preferredRange, dpiScale, CornerMinimumWidth(viewport), out bool corner);
         if (MediaControl.IsTaskbarCorner != corner)
         {
             MediaControl.SetTaskbarCorner(corner);
             // Refit thickness once, outside the placement pass. Do not change the stored scale.
             Dispatcher.BeginInvoke(UpdatePosition, DispatcherPriority.Background);
         }
-        if (corner) preferredRange = new TaskbarPrimaryRange(0, preferredRange.End);
         var maximumPrimary = preferredRange.Length / dpiScale;
         if (orientation == LayoutOrientation.Vertical)
             maximumPrimary = MediaControl.FitVerticalSlot(barWidth, maximumPrimary);
@@ -2580,7 +2637,14 @@ public partial class TaskbarWindow : Window
         }
         Visibility = target;
         if (target == Visibility.Visible && _independentDock is { } shown)
+        {
             TaskbarDockService.AlignIndependent(shown, default, move: false);
+            if (_recheckAfterFullscreen == shown)
+            {
+                _recheckAfterFullscreen = null;
+                BeginDockOrderChecks(shown);
+            }
+        }
         // Sample only after the tray has settled.
         if (wasHidden && target == Visibility.Visible && !_taskbarMotionState.IsMoving)
         {
@@ -4185,6 +4249,7 @@ public partial class TaskbarWindow : Window
         if (orientation == LayoutOrientation.Vertical && (resolved || range.Length == 0))
             ReportTaskbarLayout(range.Length / viewport.DpiScale);
         if (!resolved) return 0;
+        range = ResolveCornerRange(range, viewport.DpiScale, CornerMinimumWidth(viewport), out _);
         double maximum = range.Length / viewport.DpiScale;
         return orientation == LayoutOrientation.Vertical && MediaControl.CurrentLayout?.Canvas is { } canvas
             ? MediaControl.FitVerticalSlot(canvas.Width, maximum)
@@ -4273,9 +4338,8 @@ public partial class TaskbarWindow : Window
             requiredPixels,
             primaryLength,
             dpiScale);
-        if (WantsCorner && !_isDragging && ranges.Count > 0 &&
-            FreeCorner(ranges[0], dpiScale, MediaControl.CornerMinimumPrimaryLength(
-                (taskbarRect.Bottom - taskbarRect.Top) / dpiScale)))
+        if (ranges.Count > 0 && CornerMinimumWidth(viewport) is double minimum &&
+            FreeCorner(ranges[0], dpiScale, minimum))
         {
             // Fit long lyrics into the left slot even when another slot would be wider.
             effectivePosition = TaskbarBarPosition.Start;
@@ -4698,14 +4762,16 @@ public partial class TaskbarWindow : Window
                     bool eligible = (covers || checkOwner) && !DisplayMonitorService.IsShellSurface(className, processId, out processName);
                     suspended = eligible && covers;
                     if (!suspended && eligible && checkOwner &&
-                        DisplayMonitorService.TryGetFullscreenOwner(hwnd, processId, monitor, monitorInfo, out var owner, out var ownerThread))
+                        DisplayMonitorService.TryGetFullscreenOwner(hwnd, processId, monitor, monitorInfo,
+                            out var owner, out var ownerThread, out var ownerContent))
                     {
                         // Keep the ordinary bar hidden; a controller is not a new
                         // game and must not open the optional game capsule.
                         suspended = true;
                         watch = owner;
                         foregroundThread = ownerThread;
-                        frame = display;
+                        // BUG-1391: the owner may span more displays than the controller.
+                        frame = ownerContent;
                         client = Rect.Empty;
                     }
                     if (suspended && _lastTaskbarHandle != IntPtr.Zero)
@@ -4717,7 +4783,7 @@ public partial class TaskbarWindow : Window
                         {
                             var trayDisplay = _taskBarService.GetTaskbarMonitorBounds(_lastTaskbarHandle, tray);
                             gameOnOtherMonitor = trayDisplay != display && FullscreenSuspensionPolicy.IsUncoveredTaskbar(
-                                client.IsEmpty ? frame : client, trayDisplay);
+                                FullscreenSuspensionPolicy.ContentBounds(frame, client), trayDisplay);
                         }
                     }
                 }
@@ -4777,6 +4843,9 @@ public partial class TaskbarWindow : Window
         _fullscreenCoversTaskbar = covered;
         if (coverageChanged)
         {
+            // BUG-1386: Start can take focus while the popup is still hidden.
+            // Defer that foreground check until this same dock is visible again.
+            _recheckAfterFullscreen = covered ? null : _independentDock;
             if (covered)
                 ApplyMediaBarVisibility(); // collapse and release the native hit region
             else

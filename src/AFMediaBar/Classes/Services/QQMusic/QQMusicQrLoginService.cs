@@ -120,7 +120,7 @@ public sealed class QQMusicQrLoginService
         $"https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid={PtloginAppId}&daid={PtloginDaid}&style=33&login_text=%E7%99%BB%E5%BD%95&hide_title_bar=1&hide_border=1&target=self&s_url={Uri.EscapeDataString(LoginJumpUrl)}&pt_3rd_aid={QQMusicAppId}";
 
     private static readonly Regex RedirectCodeFallbackRegex = new(
-        @"(?:wx_redirect\.html[^""'\s<>]*?[?&]|[?&])code=([^&""'#\s<>]+)",
+        @"(?:^|[""'\s])(?<callback>https://y\.qq\.com/portal/wx_redirect\.html\?[^""'\s<>\\]+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex WeChatUuidRegex = new(
@@ -451,7 +451,8 @@ public sealed class QQMusicQrLoginService
             case "0":
                 // 登录成功：依次完成 check_sig、QQ 互联 OAuth 授权码换取、u.y.qq.com QQLogin 换票。
                 var exchange = await CompletePostScanAuthAsync(callback.Url, session, cancellationToken).ConfigureAwait(false);
-                var rawCookie = BuildFinalCookieString(session.Handler.CookieContainer, exchange);
+                // A rejected handoff must not turn a cookie set by an earlier step into a login.
+                var rawCookie = exchange is null ? string.Empty : BuildFinalCookieString(session.Handler.CookieContainer, exchange);
                 var creds = QQMusicCookiePolicy.Parse(rawCookie);
                 if (string.IsNullOrEmpty(creds.MusicTicket))
                 {
@@ -475,10 +476,19 @@ public sealed class QQMusicQrLoginService
         }
     }
 
+    private static bool IsLoginHttps(Uri uri) =>
+        uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0;
+
     internal static bool IsCheckSigAddress(string address) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
-        uri.IsDefaultPort && uri.UserInfo.Length == 0 && uri.AbsolutePath == "/check_sig" &&
-        uri.IdnHost is "ptlogin2.graph.qq.com" or "ptlogin2.y.qq.com" or "ssl.ptlogin2.qq.com" or "ptlogin2.qq.com";
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && IsCheckSig(uri);
+
+    private static bool IsCheckSig(Uri uri) =>
+        IsLoginHttps(uri) && uri.AbsolutePath == "/check_sig" &&
+        uri.IdnHost is "ptlogin2.graph.qq.com" or "ssl.ptlogin2.graph.qq.com" or
+            "ptlogin2.y.qq.com" or "ssl.ptlogin2.qq.com" or "ptlogin2.qq.com";
+
+    private static bool IsMusicCallback(Uri? uri) => uri != null && IsLoginHttps(uri) &&
+        uri.IdnHost == "y.qq.com" && uri.AbsolutePath == "/portal/wx_redirect.html";
 
     private static async Task<QQMusicLoginExchangeData?> CompletePostScanAuthAsync(
         string checkSigUrl,
@@ -487,68 +497,99 @@ public sealed class QQMusicQrLoginService
     {
         if (!string.IsNullOrEmpty(checkSigUrl))
         {
-            if (!IsCheckSigAddress(checkSigUrl)) return null;
-            try
+            if (!Uri.TryCreate(checkSigUrl, UriKind.Absolute, out var check) || !IsCheckSig(check))
             {
-                using var checkReq = new HttpRequestMessage(HttpMethod.Get, checkSigUrl);
-                checkReq.Headers.Referrer = new Uri("https://xui.ptlogin2.qq.com/");
-                checkReq.Headers.UserAgent.ParseAdd(BrowserUserAgent);
-                using var checkResp = await session.Client.SendAsync(checkReq, cancellationToken).ConfigureAwait(false);
+                AppLogService.Current?.Info("QQMusicQr", "check_sig 回调地址未通过校验");
+                return null;
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                AppLogService.Current?.Info("QQMusicQr", $"check_sig 请求异常 (继续尝试换票): {ex.GetType().Name}");
-            }
+            if (await SendLoginStepAsync(session.Client, check, null, cancellationToken).ConfigureAwait(false) is null)
+                return null;
         }
 
-        // Step 2: 使用 graph.qq.com 域下的 p_skey 发起 OAuth authorize，拿取 wx_redirect.html?code=... 授权码
-        var oauthCode = await TryAcquireOAuthCodeAsync(session, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrEmpty(oauthCode))
-        {
-            AppLogService.Current?.Info("QQMusicQr", "未能从 graph.qq.com/oauth2.0/authorize 取得授权码");
-            return null;
-        }
-
-        // Step 3: 按 y.qq.com/portal/wx_redirect.html 逻辑向 u.y.qq.com 换取 musickey (qm_keyst) 与续期凭据
+        // Read the cookie for the actual POST path. A cookie restricted to
+        // /oauth2.0/ is sent by HttpClient but invisible when queried at "/".
+        var authorize = new Uri(OAuthAuthorizeUrl);
+        var pSkey = FirstCookieValue(session.Handler.CookieContainer, ["p_skey", "skey"], authorize);
+        var form = BuildOAuthAuthorizeForm(QQMusicCookiePolicy.ComputeGtk(pSkey),
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Guid.NewGuid().ToString("D").ToUpperInvariant());
+        var oauthCode = await SendLoginStepAsync(session.Client, authorize, form, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(oauthCode)) return null;
         return await TryExchangeCodeForMusicTicketAsync(oauthCode, session, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<string> TryAcquireOAuthCodeAsync(QQMusicQrSession session, CancellationToken cancellationToken)
+    // BUG-1388: keep automatic redirects disabled. Rebuild every follow-up as a
+    // fresh GET with a fixed referrer. Never replay the form or fetch the final callback.
+    // Null means failure, an empty string completes check_sig, otherwise return the OAuth code.
+    private static async Task<string?> SendLoginStepAsync(HttpClient client, Uri target,
+        Dictionary<string, string>? form, CancellationToken cancellationToken)
     {
+        const int maxRedirects = 3;
+        bool checking = form is null;
+        var stage = checking ? "check_sig" : "OAuth";
+        string? Fail(string reason)
+        {
+            AppLogService.Current?.Info("QQMusicQr", $"{stage} 未完成，{reason}");
+            return null;
+        }
+
         try
         {
-            var container = session.Handler.CookieContainer;
-            var pSkey = FirstCookieValue(
-                container,
-                ["p_skey", "skey"],
-                new Uri("https://graph.qq.com"),
-                new Uri("https://qq.com"));
-            var gtk = QQMusicCookiePolicy.ComputeGtk(pSkey);
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var ui = Guid.NewGuid().ToString("D").ToUpperInvariant();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var seen = new HashSet<Uri>();
+            for (int hop = 0; hop <= maxRedirects; hop++)
+            {
+                timeout.Token.ThrowIfCancellationRequested();
+                if (!seen.Add(target)) return Fail("重复跳转");
+                bool post = hop == 0 && !checking;
+                using var request = new HttpRequestMessage(post ? HttpMethod.Post : HttpMethod.Get, target);
+                request.Headers.Referrer = new Uri(checking ? "https://xui.ptlogin2.qq.com/" : BuildOAuthShowReferer());
+                if (post)
+                {
+                    request.Headers.TryAddWithoutValidation("Origin", "https://graph.qq.com");
+                    request.Content = new FormUrlEncodedContent(form!);
+                }
 
-            using var authReq = new HttpRequestMessage(HttpMethod.Post, OAuthAuthorizeUrl);
-            authReq.Headers.UserAgent.ParseAdd(BrowserUserAgent);
-            authReq.Headers.Referrer = new Uri(BuildOAuthShowReferer());
-            authReq.Headers.TryAddWithoutValidation("Origin", "https://graph.qq.com");
-            authReq.Content = new FormUrlEncodedContent(BuildOAuthAuthorizeForm(gtk, nowMs, ui));
+                using var response = await client.SendAsync(request, timeout.Token).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
+                {
+                    if (checking) return string.Empty;
+                    var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+                    var code = ExtractOAuthCode(response, body);
+                    return code.Length > 0 ? code : Fail("未收到有效授权码");
+                }
 
-            using var authResp = await session.Client.SendAsync(authReq, cancellationToken).ConfigureAwait(false);
-            var body = await authResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return ExtractOAuthCode(authResp, body);
+                if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
+                    HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect))
+                    return Fail($"HTTP {(int)response.StatusCode}");
+
+                if (response.Headers.Location is not { } location ||
+                    !Uri.TryCreate(target, location, out var next) || !IsLoginHttps(next))
+                    return Fail("跳转地址无效");
+
+                if (!checking && IsMusicCallback(next))
+                {
+                    var code = ReadCallbackCode(next);
+                    return code.Length > 0 ? code : Fail("回调未提供有效授权码");
+                }
+
+                if (post && response.StatusCode is HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
+                    return Fail("不重复提交授权表单");
+
+                bool loginJump = next.IdnHost == "graph.qq.com" && next.AbsolutePath == "/oauth2.0/login_jump";
+                if (!loginJump && !(checking && IsCheckSig(next)))
+                    return Fail("跳转目标未通过校验");
+                target = next;
+            }
+            return Fail("跳转次数超限");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or FormatException or System.IO.IOException)
         {
-            AppLogService.Current?.Info("QQMusicQr", $"OAuth authorize 请求异常: {ex.GetType().Name}");
-            return string.Empty;
+            return Fail(ex.GetType().Name);
         }
     }
 
@@ -572,66 +613,45 @@ public sealed class QQMusicQrLoginService
 
     internal static string ExtractOAuthCode(HttpResponseMessage response, string? body = null)
     {
-        var fromLocation = TryExtractQueryParam(response.Headers.Location, "code");
-        if (!string.IsNullOrEmpty(fromLocation))
+        if (response.Headers.Location is { } location) return ReadCallbackCode(location);
+        if (!response.IsSuccessStatusCode) return string.Empty;
+        if (IsMusicCallback(response.RequestMessage?.RequestUri))
+            return ReadCallbackCode(response.RequestMessage!.RequestUri!);
+        if (string.IsNullOrWhiteSpace(body)) return string.Empty;
+        // BUG-1392: the page may declare redirect_uri before the real callback.
+        // Ignore templates, but never pick a winner among conflicting results.
+        string result = string.Empty;
+        var text = DecodeCallbackSeparators(WebUtility.HtmlDecode(body));
+        for (var match = RedirectCodeFallbackRegex.Match(text); match.Success; match = match.NextMatch())
         {
-            return fromLocation;
+            if (!Uri.TryCreate(match.Groups["callback"].Value, UriKind.Absolute, out var callback))
+                return string.Empty;
+            var code = ReadCallbackCode(callback, out bool template);
+            if (template) continue;
+            if (code.Length == 0 || (result.Length > 0 && code != result)) return string.Empty;
+            result = code;
         }
-
-        var fromFinalUri = TryExtractQueryParam(response.RequestMessage?.RequestUri, "code");
-        if (!string.IsNullOrEmpty(fromFinalUri))
-        {
-            return fromFinalUri;
-        }
-
-        if (!string.IsNullOrWhiteSpace(body))
-        {
-            var match = RedirectCodeFallbackRegex.Match(body);
-            if (match.Success)
-            {
-                return Uri.UnescapeDataString(match.Groups[1].Value);
-            }
-        }
-
-        return string.Empty;
+        return result;
     }
 
-    private static string TryExtractQueryParam(Uri? uri, string key)
+    // Only unescape separators in the JS string. Decoding the entire URL here
+    // would turn encoded values (e.g. a nested URL) into new query parameters.
+    private static string DecodeCallbackSeparators(string value) =>
+        value.Replace(@"\/", "/").Replace(@"\x26", "&").Replace(@"\u0026", "&");
+
+    private static string ReadCallbackCode(Uri callback) => ReadCallbackCode(callback, out _);
+
+    private static string ReadCallbackCode(Uri callback, out bool template)
     {
-        if (uri is null)
-        {
+        template = false;
+        if (!IsMusicCallback(callback)) return string.Empty;
+        var query = System.Web.HttpUtility.ParseQueryString(callback.Query);
+        if (query["error"] != null || query["error_description"] != null ||
+            query["login_type"] is not (null or "1") || query["state"] is not (null or "state"))
             return string.Empty;
-        }
-
-        var raw = uri.IsAbsoluteUri ? uri.Query : uri.OriginalString;
-        var queryStart = raw.IndexOf('?');
-        if (queryStart >= 0)
-        {
-            raw = raw[(queryStart + 1)..];
-        }
-
-        var hashIndex = raw.IndexOf('#');
-        if (hashIndex >= 0)
-        {
-            raw = raw[..hashIndex];
-        }
-
-        foreach (var pair in raw.Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var eq = pair.IndexOf('=');
-            if (eq <= 0)
-            {
-                continue;
-            }
-
-            var name = Uri.UnescapeDataString(pair[..eq]);
-            if (string.Equals(name, key, StringComparison.OrdinalIgnoreCase))
-            {
-                return Uri.UnescapeDataString(pair[(eq + 1)..]);
-            }
-        }
-
-        return string.Empty;
+        var codes = query.GetValues("code");
+        template = codes == null;
+        return codes is [var code] && !string.IsNullOrWhiteSpace(code) ? code : string.Empty;
     }
 
     private static async Task<QQMusicLoginExchangeData?> TryExchangeCodeForMusicTicketAsync(
@@ -651,16 +671,20 @@ public sealed class QQMusicQrLoginService
                 // Ignore host-restricted cookie container exceptions in test environments.
             }
 
+            var loginUri = new Uri(QQMusicLoginUrl);
             var keyForGtk = FirstCookieValue(
                 container,
                 ["qqmusic_key", "p_skey", "skey", "p_lskey", "lskey"],
+                loginUri,
                 new Uri("https://y.qq.com"),
-                new Uri("https://qq.com"),
-                new Uri("https://graph.qq.com"));
+                new Uri(OAuthAuthorizeUrl));
             var gtk = QQMusicCookiePolicy.ComputeGtk(keyForGtk);
             var payload = BuildQQLoginRequestBody(oauthCode, gtk);
 
-            using var loginReq = new HttpRequestMessage(HttpMethod.Post, QQMusicLoginUrl);
+            // Compare every applicable value, across names and paths. Removing a
+            // preferred cookie must not make an older fallback look newly issued.
+            var previousTickets = MusicTicketValues(container.GetCookies(loginUri)).ToHashSet(StringComparer.Ordinal);
+            using var loginReq = new HttpRequestMessage(HttpMethod.Post, loginUri);
             loginReq.Headers.UserAgent.ParseAdd(BrowserUserAgent);
             loginReq.Headers.Referrer = new Uri(OAuthRedirectUri);
             loginReq.Headers.TryAddWithoutValidation("Origin", "https://y.qq.com");
@@ -674,7 +698,9 @@ public sealed class QQMusicQrLoginService
             }
 
             var responseText = await loginResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            var data = ParseQQLoginResponse(responseText);
+            var ticket = MusicTicketValues(container.GetCookies(loginUri))
+                .FirstOrDefault(value => !previousTickets.Contains(value));
+            var data = ParseQQLoginResponse(responseText, cookieTicket: ticket);
             if (data is null)
             {
                 AppLogService.Current?.Info("QQMusicQr", "QQLogin 换票返回非 0 业务码或缺少 musickey");
@@ -690,6 +716,14 @@ public sealed class QQMusicQrLoginService
             AppLogService.Current?.Info("QQMusicQr", $"QQLogin 换票异常: {ex.GetType().Name}");
             return null;
         }
+    }
+
+    private static IEnumerable<string> MusicTicketValues(CookieCollection cookies)
+    {
+        foreach (var name in new[] { "qm_keyst", "qqmusic_key", "musickey" })
+            foreach (Cookie cookie in cookies)
+                if (name.Equals(cookie.Name, StringComparison.OrdinalIgnoreCase) && MusicCookieFields.Valid(cookie.Value))
+                    yield return cookie.Value;
     }
 
     internal static string BuildQQLoginRequestBody(string oauthCode, int gtk) =>
@@ -779,7 +813,8 @@ public sealed class QQMusicQrLoginService
         return null;
     }
 
-    internal static QQMusicLoginExchangeData? ParseQQLoginResponse(string jsonText, string defaultLoginType = "2")
+    internal static QQMusicLoginExchangeData? ParseQQLoginResponse(string jsonText, string defaultLoginType = "2",
+        string? cookieTicket = null)
     {
         if (string.IsNullOrWhiteSpace(jsonText))
         {
@@ -810,13 +845,18 @@ public sealed class QQMusicQrLoginService
                 return null;
             }
 
-            if (!req.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
-            {
+            req.TryGetProperty("data", out var data);
+            if (data.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null or JsonValueKind.Undefined))
                 return null;
-            }
 
             var musicKey = ReadJsonString(data, "musickey");
-            if (string.IsNullOrEmpty(musicKey))
+            if (string.IsNullOrEmpty(musicKey)) musicKey = ReadJsonString(data, "qm_keyst");
+            if (string.IsNullOrEmpty(musicKey)) musicKey = ReadJsonString(data, "qqmusic_key");
+            // A cookie-only exchange needs explicit success at both levels,
+            // even when the service omits the optional account metadata.
+            if (string.IsNullOrEmpty(musicKey) && MusicJsonNumber.ReadInt(root, "code") == 0)
+                musicKey = cookieTicket;
+            if (string.IsNullOrEmpty(musicKey) || !MusicCookieFields.Valid(musicKey))
             {
                 return null;
             }
@@ -958,6 +998,7 @@ public sealed class QQMusicQrLoginService
     }
 
     private static string ReadJsonString(JsonElement element, string propertyName) =>
+        element.ValueKind == JsonValueKind.Object &&
         element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() ?? string.Empty
             : string.Empty;
@@ -1034,7 +1075,7 @@ public sealed class QQMusicQrLoginService
 
         return new QQMusicQrRawCallback(
             Code: args[0],
-            Url: args.Count > 2 ? args[2] : string.Empty,
+            Url: DecodeCallbackSeparators(args[2]),
             Message: args.Count > 4 ? args[4] : string.Empty,
             NickName: args.Count > 5 ? args[5] : string.Empty);
     }

@@ -156,8 +156,13 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
         hwnd != 0 && IsWindowVisible(hwnd) && !TaskbarOccupiedAreaProbe.IsWindowCloaked(hwnd);
 
     internal static bool TryGetFullscreenOwner(nint popup, int processId, nint monitor, MONITORINFOEX info,
-        out nint owner, out uint thread)
+        out nint owner, out uint thread) =>
+        TryGetFullscreenOwner(popup, processId, monitor, info, out owner, out thread, out _);
+
+    internal static bool TryGetFullscreenOwner(nint popup, int processId, nint monitor, MONITORINFOEX info,
+        out nint owner, out uint thread, out Rect ownerContent)
     {
+        ownerContent = Rect.Empty;
         const uint rootOwner = 3; // GA_ROOTOWNER
         owner = GetAncestor(popup, rootOwner);
         thread = 0;
@@ -167,10 +172,13 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
             GetWindowLong(owner, GWL_EXSTYLE), IsVisibleOnDesktop(owner), IsIconic(owner),
             MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST) == monitor) ||
             !GetWindowRect(owner, out var bounds) ||
-            !DisplayMonitorService.CoversDisplay(owner, GetWindowLong(owner, GWL_STYLE), bounds, info))
+            !DisplayMonitorService.CoversDisplay(owner, GetWindowLong(owner, GWL_STYLE), bounds, info, out var client))
             return false;
         var name = new System.Text.StringBuilder(256);
-        return GetClassName(owner, name, name.Capacity) > 0 && !DisplayMonitorService.IsShellSurface(name.ToString(), ownerPid);
+        if (GetClassName(owner, name, name.Capacity) <= 0 || DisplayMonitorService.IsShellSurface(name.ToString(), ownerPid))
+            return false;
+        ownerContent = FullscreenSuspensionPolicy.ContentBounds(Physical(bounds), client);
+        return true;
     }
 
     // Resolve only plausible fullscreen candidates. No UI Automation, title matching or persistent PID cache.

@@ -128,6 +128,32 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     }
 
     [TestMethod]
+    public void Bug1389_CornerSizingReclaimsOnlyTheLeftInsetAndStopsBeforeStart()
+    {
+        foreach (double dpi in new[] { 1d, 1.25, 1.75, 2d, 2.25 })
+        {
+            int edge = TaskbarWindow.ResolveEdgePaddingPixels(dpi);
+            var slot = new TaskbarPrimaryRange(edge, 890);
+            var fit = TaskbarWindow.ResolveCornerRange(slot, dpi, 168, out bool corner);
+            Assert.IsTrue(corner);
+            Assert.AreEqual(new TaskbarPrimaryRange(0, slot.End), fit);
+            Assert.AreEqual(edge, fit.Length - slot.Length);
+            Assert.AreEqual(slot, TaskbarWindow.ResolveCornerRange(slot, dpi, null, out corner));
+            Assert.IsFalse(corner);
+            foreach (var blocked in new TaskbarPrimaryRange[]
+                     { default, new(edge + 1, 890), new(edge, edge + (int)Math.Ceiling(168 * dpi) - 1) })
+            {
+                Assert.AreEqual(blocked, TaskbarWindow.ResolveCornerRange(blocked, dpi, 168, out corner));
+                Assert.IsFalse(corner);
+            }
+        }
+
+        var host = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs"));
+        foreach (var method in new[] { "private RECT PositionBar(", "private double GetAvailablePrimaryLengthDip(" })
+            StringAssert.Contains(host.Split(method)[1].Split("\n    private ")[0], "= ResolveCornerRange(");
+    }
+
+    [TestMethod]
     public void CornerNeedsTheLeftEdgeAndEnoughSpaceForTheCapsule()
     {
         foreach (double dpi in new[] { 1d, 1.25, 1.75, 2.0 })
