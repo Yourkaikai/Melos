@@ -43,6 +43,70 @@ public sealed class DesktopCapsuleTests
     }
 
     [TestMethod]
+    public void QuickGameShortcutRestoresTheLastScopeButExplicitOffDisablesBoth()
+    {
+        var off = TaskbarExperienceSettings.Default.WithFullscreenScope(OverlayScope.Off);
+        Assert.AreEqual(OverlayScope.Off, off.FullscreenScope);
+        var all = off.WithFullscreenScope(OverlayScope.AllFullscreen);
+        foreach (var initial in new[] { off, all })
+        {
+            var game = initial.WithFullscreenScope(OverlayScope.Games);
+            Assert.AreEqual(OverlayScope.Games, game.FullscreenScope);
+            Assert.IsTrue(game.ShowOnFullscreen(true));
+            Assert.IsFalse(game.ShowOnFullscreen(false));
+            Assert.AreEqual(initial, game with { GameModeEnabled = false });
+            Assert.AreEqual(off, game.WithFullscreenScope(OverlayScope.Off));
+            Assert.AreEqual(all, game.WithFullscreenScope(OverlayScope.AllFullscreen));
+            Assert.AreEqual(game, game.WithFullscreenScope((OverlayScope)(-1)));
+        }
+    }
+
+    [TestMethod]
+    [DataRow(GameCapsuleStyle.Full)]
+    [DataRow(GameCapsuleStyle.Lyrics)]
+    public void GameTimingRemembersLayoutAndControlsAcrossNoticesAndRestarts(GameCapsuleStyle layout)
+    {
+        var initial = TaskbarExperienceSettings.Default with
+        {
+            GameModeEnabled = true, GameCapsule = new(layout, true, false, true),
+            FullscreenCapsuleEnabled = true, FullscreenCapsuleCompact = true
+        };
+        var paused = MediaSnapshot.Disconnected with { IsConnected = true, IsPlaying = false };
+        Assert.AreEqual(OverlayTiming.Playing, initial.DisplayTiming);
+        Assert.IsFalse(GameCapsuleWindow.CanShowTrack(paused, initial));
+        var notice = initial.WithDisplayTiming(OverlayTiming.TrackNotice);
+        var restored = JsonSerializer.Deserialize<TaskbarExperienceSettings>(JsonSerializer.Serialize(notice)).Normalize();
+        Assert.AreEqual(OverlayTiming.TrackNotice, restored.DisplayTiming);
+        Assert.IsFalse(restored.OverlayClickable || restored.OverlayMotion || restored.OverlayKeepPaused);
+        var keep = restored.WithDisplayTiming(OverlayTiming.IncludePaused);
+        Assert.AreEqual(layout, keep.GameCapsule.Style);
+        Assert.IsTrue(keep.OverlayClickable && keep.OverlayMotion && keep.OverlayKeepPaused);
+        Assert.IsTrue(GameCapsuleWindow.CanShowTrack(paused, keep));
+        Assert.IsFalse(GameCapsuleWindow.CanShowTrack(MediaSnapshot.Disconnected, keep));
+        Assert.AreEqual(initial, keep.WithDisplayTiming(OverlayTiming.Playing));
+        var normal = keep with { GameModeEnabled = false };
+        Assert.AreEqual(OverlayTiming.Playing, normal.DisplayTiming);
+        Assert.AreEqual(normal, normal.WithDisplayTiming(OverlayTiming.TrackNotice));
+        Assert.AreEqual(normal, normal.WithDisplayTiming((OverlayTiming)(-1)));
+        var normalPaused = normal.WithDisplayTiming(OverlayTiming.IncludePaused);
+        Assert.IsTrue(normalPaused.FullscreenCapsuleKeepPaused);
+        Assert.AreEqual(keep.GameCapsule, normalPaused.GameCapsule);
+    }
+
+    [TestMethod]
+    public void LegacyNoticeHintCanBeChangedToKeepPausedWithoutEnablingClicks()
+    {
+        var game = TaskbarExperienceSettings.Default with
+        {
+            GameModeEnabled = true, GameCapsule = new(GameCapsuleStyle.TrackNotice, false, true, false)
+        };
+        Assert.AreEqual(OverlayTiming.TrackNotice, game.DisplayTiming);
+        var keep = game.WithDisplayTiming(OverlayTiming.IncludePaused);
+        Assert.IsTrue(keep.OverlayKeepPaused && keep.OverlayCompact);
+        Assert.IsFalse(keep.TrackNoticeOnly || keep.OverlayClickable);
+    }
+
+    [TestMethod]
     public void GameControlsAreIndependentAndNeverCaptureInputInNoticeMode()
     {
         var initial = TaskbarExperienceSettings.Default with { FullscreenCapsuleEnabled = true,

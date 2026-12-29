@@ -22,7 +22,7 @@ public partial class TaskbarWindow
     private bool _readingExpanded;
 
     private static double CapsuleMotionNow => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
-    private bool CanAnimateCapsule => !_isClosing && !_isEnvironmentSuspended && !_fullscreenGameFocused &&
+    private bool CanAnimateCapsule => !HoldingShell && !_isClosing && !_isEnvironmentSuspended && !_fullscreenGameFocused &&
         !IsBackgroundPruned && !IsTaskbarPresentationSuspended && MediaControl.IsVisible && MotionPolicy.ResolveCurrent().UseContinuousMotion;
 
     private bool IsContentSizedHorizontalCapsule => _appliedOrientation == LayoutOrientation.Horizontal &&
@@ -111,6 +111,11 @@ public partial class TaskbarWindow
 
     private void ApplyDesiredSizeRequest(MediaBarSizeRequest request, LayoutOrientation orientation)
     {
+        if (HoldingShell)
+        {
+            _sizeDeferredForSafeRange = true;
+            return;
+        }
         double maximum = GetAvailablePrimaryLengthDip(orientation);
         if (maximum <= 0)
         {
@@ -263,11 +268,18 @@ public partial class TaskbarWindow
 
     private void ApplyAnimatedBarFrame(double primaryLength)
     {
-        if (_isClosing || _isEnvironmentSuspended || IsTaskbarPresentationSuspended ||
+        if (_isClosing || _isEnvironmentSuspended || HoldingShell || IsTaskbarPresentationSuspended ||
             !TryGetConfirmedTaskbarViewport(out var viewport))
             return;
 
         var binding = _independentDock;
+        // A lyric can start resizing one frame before the posted shell event.
+        // The dispatched repair owns the transition, never the render callback.
+        if (binding is { } active && TaskbarDockService.IsTrayElevatedBand(active.Tray, active.Child))
+        {
+            QueueDockOrderRepair(active);
+            return;
+        }
         bool hadSurface = IsVisible && CanPresentCapsule;
         ApplyPrimaryLength(primaryLength);
         MediaControl.ApplyResizeExpression(_capsuleResize.Velocity);

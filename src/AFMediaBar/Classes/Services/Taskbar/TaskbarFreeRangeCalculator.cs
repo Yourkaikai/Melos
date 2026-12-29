@@ -140,22 +140,44 @@ public static class TaskbarFreeRangeCalculator
         slots is LimitedSlots limited ? limited.Source : slots;
 
     internal static IReadOnlyList<TaskbarPrimaryRange> LimitSlots(
-        IReadOnlyList<TaskbarPrimaryRange> slots, TaskbarPrimaryRange? liveStart)
+        IReadOnlyList<TaskbarPrimaryRange> slots, TaskbarPrimaryRange? liveStart) =>
+        new LiveButtons(liveStart, null).LimitSlots(slots);
+
+    // Only a measured Search HWND can prove its far edge. Even then we
+    // subtract from the accepted slot, never create space beyond the old end.
+    internal readonly record struct LiveButtons(TaskbarPrimaryRange? Start, TaskbarPrimaryRange? Search)
     {
-        if (liveStart is null) return slots;
-        LimitedSlots? limited = null;
-        for (int i = 0; i < slots.Count; i++)
+        internal TaskbarPrimaryRange Limit(TaskbarPrimaryRange slot)
         {
-            var clipped = LimitBeforeStart(slots[i], liveStart);
-            if (limited is null)
-            {
-                if (clipped == slots[i]) continue;
-                limited = new(SourceOf(slots));
-                for (int j = 0; j < i; j++) limited.Add(slots[j]);
-            }
-            if (clipped.Length > 0) limited.Add(clipped);
+            if (Search is not { } search || slot.End <= search.Start || slot.Start >= search.End)
+                return LimitBeforeStart(slot, Start);
+
+            // Leave a left-anchored capsule on the left. If the front of a
+            // right-hand slot was consumed, retreat past Search's measured end.
+            if (slot.Start < search.Start &&
+                !(Start is { } start && slot.Start >= start.Start && slot.Start < start.End))
+                return LimitBeforeStart(new(slot.Start, search.Start), Start);
+
+            return search.End < slot.End ? LimitBeforeStart(new(search.End, slot.End), Start) : default;
         }
-        return limited ?? slots;
+
+        internal IReadOnlyList<TaskbarPrimaryRange> LimitSlots(IReadOnlyList<TaskbarPrimaryRange> slots)
+        {
+            if (Start is null && Search is null) return slots;
+            LimitedSlots? limited = null;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                var clipped = Limit(slots[i]);
+                if (limited is null)
+                {
+                    if (clipped == slots[i]) continue;
+                    limited = new(SourceOf(slots));
+                    for (int j = 0; j < i; j++) limited.Add(slots[j]);
+                }
+                if (clipped.Length > 0) limited.Add(clipped);
+            }
+            return limited ?? slots;
+        }
     }
 
     internal static TaskbarPrimaryRange Intersect(TaskbarPrimaryRange a, TaskbarPrimaryRange b)

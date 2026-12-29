@@ -54,13 +54,35 @@ public sealed class TaskbarPopupRecoveryTests
         StringAssert.Contains(afterShell, "_wakeAfterShellChange = dock;");
         Assert.IsFalse(afterShell.Contains("_occupiedAreaService."));
         var repair = host.Split("private void RepairDockOrderIfCurrent(")[1].Split("private ")[0];
-        StringAssert.Contains(repair, "if (wake) _occupiedAreaService.WakeAfterShellChange(dock.Tray);");
+        StringAssert.Contains(repair, "if (wake && _blockedDock != dock) _occupiedAreaService.WakeAfterShellChange(dock.Tray, _shellProbeCheck);");
         StringAssert.Contains(repair, "if (wake) _wakeAfterShellChange = null;");
         StringAssert.Contains(afterShell, "BeginDockOrderChecks(dock);");
         StringAssert.Contains(host, "UnhookWinEvent(closing.Hide)");
         StringAssert.Contains(host, "UnhookWinEvent(closing.Cloak)");
         StringAssert.Contains(host.Split("private void UnregisterTaskbarLocationHook()")[1].Split("private ")[0],
             "StopClosingFlyoutWatch();");
+    }
+
+    [TestMethod]
+    public void Bug1401_VisibleButBlockedTrayRechecksAfterConfirmedOrderNotJustForeground()
+    {
+        var host = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs"));
+        var repair = host.Split("private void RepairDockOrderIfCurrent(")[1].Split("private ")[0];
+        StringAssert.Contains(repair, "else if (_blockedDock == dock || (wake && _nativePlacement.AwaitingOrder == dock))");
+        var measure = host.Split("private void CalculateAndSetPosition(")[1].Split("private void UpdateRegionRecovery")[0];
+        StringAssert.Contains(measure, "if (_dockOrderDeferred)");
+        StringAssert.Contains(measure, "else if (_blockedDock == dock)");
+        StringAssert.Contains(measure, "ScheduleShellExitCheck(dock, restored: true);");
+        var timer = host.Split("private void VerifyShellExit(")[1].Split("private void RecheckAfterShellChange(")[0];
+        StringAssert.Contains(timer, "_shellExitCheck.Stop();");
+        StringAssert.Contains(timer, "TaskbarDockService.HasConfirmedOrder(dock)");
+        StringAssert.Contains(timer, "MatchesNativePaintRegion(region)");
+        StringAssert.Contains(timer, "_fullscreenCoversTaskbar");
+        Assert.IsFalse(timer.Contains(".Start();"));
+        var report = host.Split("private void ReportDockOrderBlock(")[1].Split("private void ReportDockRecovery(")[0];
+        Assert.IsTrue(report.IndexOf("_blockedDock = dock;", StringComparison.Ordinal) <
+            report.IndexOf("if (now < _nextDockOrderReport)", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -342,12 +364,12 @@ public sealed class TaskbarPopupRecoveryTests
         Assert.AreEqual(12, TaskbarHostMessagePolicy.DockFrameLimit);
         Assert.AreEqual(48, TaskbarHostMessagePolicy.DockFrameWindowMs);
         StringAssert.Contains(source, "_mouseInputMonitor.WatchTaskbarRelease(press.PressId,");
-        StringAssert.Contains(checks, "(!IsVisible && _pressedDock != dock && _nativePlacement.AwaitingOrder != dock)");
+        StringAssert.Contains(checks, "(_pressedDock != dock && !CanRecheckDock(dock))");
         var repair = checks.Split("private void RepairDockOrderIfCurrent(")[1];
         var beforeHide = repair.Split("if (!IsWindowVisible(dock.Child))")[0];
         StringAssert.Contains(beforeHide, "!MatchesNativePaintRegion(clip)");
         StringAssert.Contains(beforeHide, "ApplyMediaBarVisibility(verifyNative: true)");
-        StringAssert.Contains(repair, "if (allowReveal && _nativePlacement.AwaitingOrder == dock");
+        StringAssert.Contains(repair, "if (allowReveal && CanRecheckDock(dock)");
         Assert.IsFalse(repair.Contains("_pressedDock"));
         StringAssert.Contains(source, "_dockOrderQueue.Cancel()");
         StringAssert.Contains(checks, "Environment.TickCount64 >= _dockFrameDeadline");

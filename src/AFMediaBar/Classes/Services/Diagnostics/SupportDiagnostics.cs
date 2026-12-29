@@ -105,6 +105,16 @@ internal static class SupportDiagnostics
             {
                 if (body == "Dock reorder recovered.")
                     records.Add(("dock.recovered", $"{time:MM-dd HH:mm:ss}  dock.recovered"));
+                else if (body is "Dock band: held" or "Dock band: returned" or "Dock band: returnedInMelos")
+                {
+                    var stage = body["Dock band: ".Length..];
+                    records.Add(("dock.band", $"{time:MM-dd HH:mm:ss}  dock.band  stage={stage}"));
+                }
+                else if (body is "Dock recheck: order" or "Dock recheck: region" or "Dock recheck: visibility" or "Dock recheck: controls")
+                {
+                    var stage = body["Dock recheck: ".Length..];
+                    records.Add(("dock.pending", $"{time:MM-dd HH:mm:ss}  dock.pending  stage={stage}"));
+                }
                 else if (body == "Occupancy: controls unavailable")
                     records.Add(("dock.controlsUnavailable", $"{time:MM-dd HH:mm:ss}  dock.controlsUnavailable"));
                 else if (body == "Occupancy: no controls")

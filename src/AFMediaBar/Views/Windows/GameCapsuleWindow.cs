@@ -67,6 +67,9 @@ internal sealed partial class GameCapsuleWindow : Window
     private MediaSnapshot? _snapshot, _atPress;
     internal TaskBarMediaControl Controls => _bar;
     internal Action? OpenSettings { get; set; }
+    internal Func<GameCapsuleWindow, int, bool>? VolumeWheelRequested { get; set; }
+    private readonly DispatcherTimer _volumeHold = new() { Interval = TimeSpan.FromMilliseconds(1050) };
+    private Viewbox? _volumeReadout;
     private bool _overlayPress;
     private double _gameWidth;
     private bool Compact => Automatic && SettingsManager.Current.TaskbarExperience.OverlayCompact;
@@ -177,6 +180,7 @@ internal sealed partial class GameCapsuleWindow : Window
         _back.RenderTransformOrigin = new(.5,.5);
         _back.RenderTransform = new TransformGroup { Children = { _press, _arrival } };
         _watch.Tick += Poll;
+        _volumeHold.Tick += EndVolumeReadout;
         _manualGap.Tick += (_, _) =>
         {
             _manualGap.Stop();
@@ -313,6 +317,7 @@ internal sealed partial class GameCapsuleWindow : Window
         if (!Automatic || _closed || _awaitingTrack) return;
         _awaitingTrack = true;
         _inactiveDeadline ??= Environment.TickCount64 + TrackGapMs;
+        HideVolumeReadout();
         CancelTransportPress();
         SyncMotion();
     }
@@ -346,6 +351,7 @@ internal sealed partial class GameCapsuleWindow : Window
             _awaitingTrack = false;
             _manualGap.Stop();
         }
+        if (_volumeHold.IsEnabled && !SameTrack(_snapshot, snapshot)) HideVolumeReadout();
         if (_atPress != null && !SameTrack(_atPress, snapshot)) CancelTransportPress();
         _snapshot = snapshot;
         SyncMotion();
@@ -470,6 +476,7 @@ internal sealed partial class GameCapsuleWindow : Window
         CancelTransportPress();
         EndFullscreenMove(false);
         StopDropChecks();
+        if (!playbackOnly) HideVolumeReadout();
         _playbackOnly = playbackOnly;
         _bar.SetFullscreenTransport(playbackOnly);
         int style = NativeMethods.GetWindowLong(_handle,NativeMethods.GWL_EXSTYLE);
@@ -779,6 +786,68 @@ internal sealed partial class GameCapsuleWindow : Window
         _route == null && _resizeEdge == 0 && !_fullscreenDragOwner.HasValue &&
         (_playbackOnly || (_unlocked && _landed));
 
+    // Handle only wheel messages delivered to this window. In particular, a hidden cursor
+    // parked on the capsule during mouse-look must never adjust the player's volume.
+    protected override void OnPreviewMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnPreviewMouseWheel(e);
+        if (e.Handled || !_playbackOnly || !NativeMethods.TryGetVisibleCursor(out var cursor) ||
+            !new Rect(_back.RenderSize).Contains(_back.PointFromScreen(new Point(cursor.X, cursor.Y)))) return;
+        e.Handled = TryVolumeWheel(e.Delta, NativeMethods.GetForegroundWindow());
+    }
+
+    private bool CanAdjustFullscreenVolume => _playbackOnly && TransportAvailable && FullscreenInputAllowed &&
+        !_yielding && _pressedButton == null && !_bar.IsUpdateOverlayActive && IsVisible && Opacity > 0 &&
+        CanShowTrack(_snapshot, SettingsManager.Current.TaskbarExperience);
+
+    internal bool TryVolumeWheel(int delta, nint foreground)
+    {
+        if (delta == 0 || !CanAdjustFullscreenVolume || VolumeWheelRequested is not { } adjust ||
+            (Automatic ? foreground != _foreground : !_passive || !CoveredBy(foreground)) ||
+            _media.CurrentSnapshot is not { IsConnected: true } active ||
+            !string.Equals(active.SourceId, _snapshot!.SourceId, StringComparison.OrdinalIgnoreCase)) return false;
+
+        return adjust(this, Math.Sign(delta) * WheelInput.GetStepCount(delta));
+    }
+
+    // A static, in-place readout also works while decorative motion is suspended.
+    // Keep the transport visible and the capsule's geometry unchanged.
+    internal void ShowVolumeReadout(int? percent)
+    {
+        if (!CanAdjustFullscreenVolume) return;
+        var slot = _bar.SongInfoStackPanel;
+        if (_volumeReadout == null)
+        {
+            _volumeReadout = new Viewbox
+            {
+                StretchDirection = System.Windows.Controls.StretchDirection.DownOnly,
+                IsHitTestVisible = false,
+                Child = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold }
+            };
+            slot.Children.Add(_volumeReadout);
+        }
+        var label = (TextBlock)_volumeReadout.Child;
+        label.Foreground = _bar.SongTitle.Foreground;
+        label.Text = percent is int value
+            ? $"{Translations.Get("Quick.Volume")}  {value}%"
+            : Translations.Get("Panel.FullPanel.VolumeUnavailable");
+        _volumeReadout.Height = slot.Height;
+        _volumeReadout.Visibility = Visibility.Visible;
+        _bar.SongInfoSurface.Visibility = Visibility.Collapsed;
+        _volumeHold.Stop();
+        _volumeHold.Start();
+    }
+
+    private void EndVolumeReadout(object? sender, EventArgs e) => HideVolumeReadout();
+
+    internal void HideVolumeReadout()
+    {
+        if (!_volumeHold.IsEnabled) return;
+        _volumeHold.Stop();
+        _volumeReadout!.Visibility = Visibility.Collapsed;
+        _bar.SongInfoSurface.Visibility = Visibility.Visible;
+    }
+
     private sealed class TransportSurface(GameCapsuleWindow owner) : Border
     {
         protected override HitTestResult? HitTestCore(PointHitTestParameters hit) =>
@@ -1080,6 +1149,9 @@ internal sealed partial class GameCapsuleWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        HideVolumeReadout();
+        _volumeHold.Tick -= EndVolumeReadout;
+        VolumeWheelRequested = null;
         AFMediaBar.Resources.Translations.LanguageChanged -= RefreshResizeTooltip;
         _manualGap.Stop();
         StopGripChecks();

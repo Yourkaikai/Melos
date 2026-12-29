@@ -21,6 +21,9 @@ public sealed class TaskbarOccupiedAreaService
     private readonly Dictionary<ProbeCacheKey, ActiveProbe> _activeProbes = [];
     private readonly Dictionary<ProbeCacheKey, (int Count, long Until, long NextWake)> _failures = [];
     internal Func<long> Ticks { private get; init; } = static () => Environment.TickCount64;
+    internal Func<DateTime> UtcNow { private get; init; } = static () => DateTime.UtcNow;
+    internal Func<nint, bool> IsTrayShellElevated { private get; init; } =
+        static tray => TaskbarDockService.IsTrayElevatedBand(tray);
     private long _cacheGeneration;
     private long _nextProbeId;
 
@@ -104,22 +107,29 @@ public sealed class TaskbarOccupiedAreaService
         var probeStartedAtUtc = default(DateTime);
         lock (_cacheGate)
         {
-            var now = DateTime.UtcNow;
+            var now = UtcNow();
+            bool failed = _failures.ContainsKey(key);
             if (_cache.TryGetValue(key, out var entry))
             {
                 lastCompletedProbeId = entry.ProbeId;
-                if (now >= entry.CachedAtUtc && now - entry.CachedAtUtc < cacheDuration)
+                // BUG-1403: Start/Search can hide the entire controls tree. Freeze only
+                // a matching, previously healthy sample. Never extend its timestamp.
+                bool fresh = !failed && now >= entry.CachedAtUtc && now - entry.CachedAtUtc < cacheDuration;
+                if (fresh || IsTrayShellElevated(taskbarHandle))
                 {
                     coldCheck?.Cancel();
-                    ranges = entry.Ranges;
-                    return true;
+                    bool usable = !failed && now >= entry.CachedAtUtc;
+                    ranges = usable ? entry.Ranges : [];
+                    return usable;
                 }
-                if (now >= entry.CachedAtUtc && now - entry.CachedAtUtc <= staleHoldDuration)
+                // Keep the old slot during an ordinary refresh, but after a real
+                // failure the window's PendingProbe owns the only grace period.
+                if (!failed && now >= entry.CachedAtUtc && now - entry.CachedAtUtc <= staleHoldDuration)
                     availableCache = entry.Ranges;
             }
 
             if (_activeProbes.TryGetValue(key, out var activeProbe) &&
-                (activeProbe.Generation != _cacheGeneration || now < activeProbe.StartedAtUtc || now - activeProbe.StartedAtUtc > ProbeResultTimeout || activeProbe.Cancelled))
+                !activeProbe.IsPending(_cacheGeneration, now))
             {
                 // UIA 偶尔会永久卡在失效的 Explorer 树上；只释放这个任务栏的槽位，旧回调靠 probeId 淘汰。
                 // UIA can occasionally remain stuck on a stale Explorer tree forever. Release only this taskbar's slot and discard the old callback by probeId.
@@ -142,7 +152,9 @@ public sealed class TaskbarOccupiedAreaService
                 _activeProbes[key] = new ActiveProbe(probeGeneration, probeId, probeStartedAtUtc);
                 startProbe = true;
             }
-            if (confirmExpansion)
+            // A waiter with no usable slot must see a completion even if a
+            // concurrent refresh returns exactly the previous coordinates.
+            if (confirmExpansion || availableCache is null)
                 _activeProbes[key] = _activeProbes[key] with { ConfirmExpansion = true };
             if (coldCheck is not null)
             {
@@ -184,15 +196,57 @@ public sealed class TaskbarOccupiedAreaService
         }
     }
 
-    // A genuine foreground change can arrive while all six dock checks
-    // would fit inside a failed probe's backoff. Allow one attempt, preserving
-    // the count, the previous sample and any active work on this or other trays.
-    internal void WakeAfterShellChange(nint tray)
+    // BUG-1403: coalesce unchanged button notifications behind a slow UIA read.
+    // A different tray, retired generation or timed-out read must not delay work.
+    internal bool HasPendingRead(nint tray)
     {
         lock (_cacheGate)
         {
-            if (_failures.Count == 0) return;
+            if (_activeProbes.Count == 0) return false;
+            var now = UtcNow();
+            foreach (var (key, probe) in _activeProbes)
+                if (key.TaskbarHandle == tray && probe.IsPending(_cacheGeneration, now))
+                    return true;
+            return false;
+        }
+    }
+
+    // Once Shell returns to the desktop band, the caller schedules fresh
+    // placement. Retire any pre-exit reads by id, including late successes,
+    // without disturbing independent trays or the window's last verified slot.
+    internal void ResumeAfterShellElevation(nint tray) => InvalidateCache(tray);
+
+    // A genuine foreground change can arrive while all six dock checks
+    // would fit inside a failed probe's backoff. Allow one attempt, preserving
+    // the count, the previous sample and any active work on this or other trays.
+    internal void WakeAfterShellChange(nint tray, ColdProbeCheck? recovery = null)
+    {
+        lock (_cacheGate)
+        {
             long now = Ticks();
+            // BUG-1401: Escape can precede the last inaccessible UIA reply.
+            // Join only the newest request for this tray. Its owner can retry
+            // once on late failure, even after the final timer tick has passed.
+            if (recovery != null && _activeProbes.Count > 0)
+            {
+                ProbeCacheKey key = default;
+                ActiveProbe probe = default;
+                foreach (var item in _activeProbes)
+                    if (item.Key.TaskbarHandle == tray && item.Value.Id > probe.Id)
+                        (key, probe) = item;
+                if (probe.Id != 0 && !probe.Cancelled)
+                {
+                    var previous = _failures.GetValueOrDefault(key);
+                    if (probe.RetryOf is null && now >= previous.NextWake)
+                    {
+                        recovery.Arm(probe.Id);
+                        probe = probe with { Check = recovery };
+                        if (previous.Count > 0)
+                            _failures[key] = (previous.Count, previous.Until, now + 500);
+                    }
+                    _activeProbes[key] = probe with { ConfirmExpansion = true };
+                }
+            }
             foreach (var (key, failure) in _failures)
             {
                 if (key.TaskbarHandle == tray && now < failure.Until && now >= failure.NextWake &&
@@ -237,7 +291,8 @@ public sealed class TaskbarOccupiedAreaService
                     probeId,
                     probeStartedAtUtc,
                     ranges),
-                () => FailProbe(key, probeId));
+                () => FailProbe(key, probeId),
+                () => SuspendProbe(key, probeId));
         }
         catch (Exception)
         {
@@ -252,23 +307,25 @@ public sealed class TaskbarOccupiedAreaService
         DateTime probeStartedAtUtc,
         IReadOnlyList<TaskbarPrimaryRange> ranges)
     {
+        bool elevated = IsTrayShellElevated(key.TaskbarHandle);
         TaskbarSafeRangesUpdatedEventArgs? updated = null;
         lock (_cacheGate)
         {
-            var completedAtUtc = DateTime.UtcNow;
+            var completedAtUtc = UtcNow();
             if (_activeProbes.TryGetValue(key, out var activeProbe) &&
                 probeId == activeProbe.Id &&
                 probeGeneration == _cacheGeneration && !activeProbe.Cancelled &&
+                (!elevated || !_cache.ContainsKey(key)) &&
                 completedAtUtc >= probeStartedAtUtc && completedAtUtc - probeStartedAtUtc <= ProbeResultTimeout)
             {
                 var hadPrevious = _cache.TryGetValue(key, out var previousEntry);
                 var snapshot = ranges.ToArray();
                 _cache[key] = new CacheEntry(completedAtUtc, snapshot, probeId);
-                _failures.Remove(key);
+                bool recovered = _failures.Remove(key);
                 PruneOldEntries();
                 // 稳态重复探测结果与上次缓存完全一致时静默续期，不触发冗余 UI 定位回流；首次探测、失效重建或区间真实变化仍立即广播。
                 // Refresh cache silently when a steady-state probe produces identical ranges; initial probes, invalidations, and actual geometry changes still broadcast immediately.
-                if (activeProbe.ConfirmExpansion || !hadPrevious || !previousEntry!.Ranges.SequenceEqual(snapshot))
+                if (activeProbe.ConfirmExpansion || recovered || !hadPrevious || !previousEntry!.Ranges.SequenceEqual(snapshot))
                 {
                     updated = new TaskbarSafeRangesUpdatedEventArgs(
                         key.TaskbarHandle,
@@ -288,14 +345,30 @@ public sealed class TaskbarOccupiedAreaService
             RaiseSafeRangesUpdated(updated);
     }
 
+    private void SuspendProbe(ProbeCacheKey key, long probeId)
+    {
+        lock (_cacheGate)
+        {
+            if (_activeProbes.TryGetValue(key, out var current) && current.Id == probeId)
+                _activeProbes.Remove(key);
+        }
+    }
+
     private void FailProbe(ProbeCacheKey key, long probeId, bool onOwner = false)
     {
+        // Timeouts and older probe implementations can also report a generic
+        // failure while Shell is elevated. Do not burn the recovery retry.
+        if (IsTrayShellElevated(key.TaskbarHandle))
+        {
+            SuspendProbe(key, probeId);
+            return;
+        }
         ActiveProbe probe;
         lock (_cacheGate)
         {
             if (!_activeProbes.TryGetValue(key, out probe) || probeId != probe.Id)
                 return;
-            var now = DateTime.UtcNow;
+            var now = UtcNow();
             if (probe.RetryOf is not null || probe.Check?.IsArmed(probeId) != true ||
                 probe.Generation != _cacheGeneration || now < probe.StartedAtUtc || now - probe.StartedAtUtc > ProbeResultTimeout)
             {
@@ -369,6 +442,8 @@ public sealed class TaskbarOccupiedAreaService
         ColdProbeCheck? Check = null, long? RetryOf = null, bool ConfirmExpansion = false)
     {
         internal bool Cancelled => RetryOf is { } id && Check?.IsArmed(id) != true;
+        internal bool IsPending(long generation, DateTime now) =>
+            Generation == generation && now >= StartedAtUtc && now - StartedAtUtc <= ProbeResultTimeout && !Cancelled;
     }
 
     // 仅当 220 ms 复查仍遇到同一次请求时保留这次机会。失败回调不持有窗口。
@@ -382,6 +457,7 @@ public sealed class TaskbarOccupiedAreaService
         private bool _ticked;
         private long _armed;
         internal bool IsArmed(long id) => Volatile.Read(ref _armed) == id;
+        internal void Arm(long id) => Volatile.Write(ref _armed, id);
         internal void Schedule() => _scheduled = true;
         internal void Tick() => _ticked = _scheduled;
 
@@ -392,7 +468,7 @@ public sealed class TaskbarOccupiedAreaService
             _observed = id;
             if (_ticked)
             {
-                Volatile.Write(ref _armed, id);
+                Arm(id);
                 _ticked = _scheduled = false;
                 return true;
             }

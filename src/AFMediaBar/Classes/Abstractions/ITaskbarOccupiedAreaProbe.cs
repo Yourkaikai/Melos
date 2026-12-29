@@ -28,4 +28,13 @@ public interface ITaskbarOccupiedAreaProbe
         int edgePaddingPixels,
         Action<IReadOnlyList<TaskbarPrimaryRange>> succeeded,
         Action failed);
+
+    /// <summary>
+    /// 系统临时接管任务栏时可以单独报告挂起。旧探测器仍使用原有完成回调。
+    /// Allows a separate suspension result while Shell owns the tray. Older probes use their original callbacks.
+    /// </summary>
+    void Start(IntPtr taskbarHandle, NativeMethods.RECT taskbarRect, LayoutOrientation orientation,
+        double dpiScale, int edgePaddingPixels, Action<IReadOnlyList<TaskbarPrimaryRange>> succeeded,
+        Action failed, Action suspended) =>
+        Start(taskbarHandle, taskbarRect, orientation, dpiScale, edgePaddingPixels, succeeded, failed);
 }

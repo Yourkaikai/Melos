@@ -42,7 +42,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
     /// Resolves the DPI-scaled safety gap around occupied taskbar controls (6 DIP: crisp yet collision-safe).
     /// </summary>
     internal static int ResolveOccupiedGapPixels(double dpiScale) =>
-        Math.Max(6, (int)Math.Round(OccupiedGapDip * Math.Max(1.0, double.IsFinite(dpiScale) ? dpiScale : 1.0)));
+        Math.Max(6, (int)Math.Ceiling(OccupiedGapDip * Math.Max(1.0, double.IsFinite(dpiScale) ? dpiScale : 1.0)));
 
     /// <summary>
     /// 决定是否叠加旧版 Win32 <c>Start</c> 子窗口回退：Windows 11 XAML 任务栏在居中模式下会在最左端保留不可见/被覆盖的兼容 <c>Start</c> 代理窗口，
@@ -115,10 +115,17 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         double dpiScale,
         int edgePaddingPixels,
         Action<IReadOnlyList<TaskbarPrimaryRange>> succeeded,
-        Action failed)
+        Action failed) =>
+        Start(taskbarHandle, taskbarRect, orientation, dpiScale, edgePaddingPixels, succeeded, failed, failed);
+
+    /// <inheritdoc />
+    public void Start(IntPtr taskbarHandle, RECT taskbarRect, LayoutOrientation orientation,
+        double dpiScale, int edgePaddingPixels, Action<IReadOnlyList<TaskbarPrimaryRange>> succeeded,
+        Action failed, Action suspended)
     {
         ArgumentNullException.ThrowIfNull(succeeded);
         ArgumentNullException.ThrowIfNull(failed);
+        ArgumentNullException.ThrowIfNull(suspended);
 
         var workItem = new ProbeWorkItem(
             taskbarHandle,
@@ -127,7 +134,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             dpiScale,
             edgePaddingPixels,
             succeeded,
-            failed);
+            failed,
+            suspended);
 
         List<Action>? callbacksToFail = null;
         Action? supersededFailure = null;
@@ -246,7 +254,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         double DpiScale,
         int EdgePaddingPixels,
         Action<IReadOnlyList<TaskbarPrimaryRange>> Succeeded,
-        Action Failed);
+        Action Failed,
+        Action Suspended);
 
     private sealed class ProbeWorker
     {
@@ -408,7 +417,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                                 else
                                     item.Succeeded(ranges);
                             },
-                            () => InvokeSafe(item.Failed));
+                            () => InvokeSafe(item.Failed),
+                            () => InvokeSafe(item.Suspended));
                     }
                     finally
                     {
@@ -454,7 +464,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         double dpiScale,
         int edgePaddingPixels,
         Action<IReadOnlyList<TaskbarPrimaryRange>> succeeded,
-        Action failed)
+        Action failed,
+        Action suspended)
     {
         IReadOnlyList<TaskbarPrimaryRange> ranges;
         try
@@ -465,8 +476,13 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                     orientation,
                     dpiScale,
                     edgePaddingPixels,
-                    out ranges))
+                    out ranges, out bool shellElevated))
             {
+                if (shellElevated)
+                {
+                    suspended();
+                    return;
+                }
                 // UIA 未发现任何控件（经典/第三方任务栏未暴露树或 Explorer 正在切换）：
                 // 绝不把中间区域误判为“全空”去覆盖应用图标；交由上层保留上次安全位置或安全收起到托盘。
                 // UIA returned zero controls (incomplete probe or classic/third-party taskbar not exposing its tree):
@@ -493,9 +509,11 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         LayoutOrientation orientation,
         double dpiScale,
         int edgePaddingPixels,
-        out IReadOnlyList<TaskbarPrimaryRange> safeRanges)
+        out IReadOnlyList<TaskbarPrimaryRange> safeRanges,
+        out bool shellElevated)
     {
         safeRanges = [];
+        shellElevated = false;
         var primaryLength = orientation == LayoutOrientation.Horizontal
             ? taskbarRect.Right - taskbarRect.Left
             : taskbarRect.Bottom - taskbarRect.Top;
@@ -505,12 +523,14 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         var automationOccupied = new List<TaskbarPrimaryRange>();
         if (!TryCollectAutomationRanges(taskbarHandle, taskbarRect, orientation, primaryLength, dpiScale, automationOccupied))
         {
-            LogFailure("controls unavailable");
+            shellElevated = TaskbarDockService.IsTrayElevatedBand(taskbarHandle);
+            if (!shellElevated) LogFailure("controls unavailable");
             return false;
         }
         if (automationOccupied.Count == 0)
         {
-            LogFailure("no controls");
+            shellElevated = TaskbarDockService.IsTrayElevatedBand(taskbarHandle);
+            if (!shellElevated) LogFailure("no controls");
             return false;
         }
 
@@ -713,7 +733,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             // from the actual tray, keeping the UIA and hit-test requirements.
             uint thread = GetWindowThreadProcessId(tray, out int process);
             if (thread == 0 || !IsWindowVisible(tray) || !GetWindowRect(tray, out var before) ||
-                !TryReadPredecessors(tray, windows, TaskbarDockService.WindowAbove) ||
+                !TryReadStablePredecessors(tray, windows, TaskbarDockService.WindowAbove, () => TaskbarDockService.IsTrayElevatedBand(tray)) ||
                 GetWindowThreadProcessId(tray, out int current) != thread || current != process ||
                 !IsWindowVisible(tray) || !GetWindowRect(tray, out var after) || !before.Equals(after))
             {
@@ -726,8 +746,19 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         return true;
     }
 
-    internal static bool TryReadPredecessors(nint tray, List<nint> windows, Func<nint, nint?> above)
+    // A menu can leave between the two passes. Discard the entire walk and
+    // retry once only for a changed link, never for a cycle or an excessive chain.
+    internal static bool TryReadStablePredecessors(nint tray, List<nint> windows, Func<nint, nint?> above,
+        Func<bool> elevated) =>
+        TryReadPredecessors(tray, windows, above, out var changed) ||
+        (changed && !elevated() && TryReadPredecessors(tray, windows, above));
+
+    internal static bool TryReadPredecessors(nint tray, List<nint> windows, Func<nint, nint?> above) =>
+        TryReadPredecessors(tray, windows, above, out _);
+
+    private static bool TryReadPredecessors(nint tray, List<nint> windows, Func<nint, nint?> above, out bool changed)
     {
+        changed = false;
         windows.Clear();
         var seen = new HashSet<nint> { tray };
         nint current = tray;
@@ -735,7 +766,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         {
             if (above(current) is not { } window) return false;
             if (window == 0) break;
-            if (windows.Count == 128 || !seen.Add(window)) return false;
+            if (windows.Count == 512 || !seen.Add(window)) return false;
             windows.Add(window);
             current = window;
         }
@@ -745,10 +776,15 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         nint parent = tray;
         foreach (nint expected in windows)
         {
-            if (above(parent) != expected) return false;
+            if (above(parent) != expected)
+            {
+                changed = true;
+                return false;
+            }
             parent = expected;
         }
-        return above(parent) == 0;
+        changed = above(parent) != 0;
+        return !changed;
     }
 
     /// <summary>沿任务栏中线取样，把命中的顶层窗口交给同一个判定。/ Samples the taskbar's centre line and hands the hit top-level windows to the same decision.</summary>
@@ -872,66 +908,82 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         LayoutOrientation orientation,
         int primaryLength,
         double dpiScale,
+        List<TaskbarPrimaryRange> occupied) =>
+        TryReadCompleteTree(occupied,
+            () => CollectAutomationRanges(taskbarHandle, taskbarRect, orientation, primaryLength, dpiScale, occupied),
+            () => TaskbarDockService.IsTrayElevatedBand(taskbarHandle));
+
+    // A disappearing branch invalidates the entire UIA snapshot. Retry once
+    // on the dedicated MTA worker only, and never while Start owns the tray.
+    internal static bool TryReadCompleteTree(List<TaskbarPrimaryRange> occupied, Action collect, Func<bool> elevated)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                collect();
+                return true;
+            }
+            catch (ElementNotAvailableException)
+            {
+                occupied.Clear();
+                if (attempt != 0 || elevated()) return false;
+                Thread.Sleep(30);
+                if (elevated()) return false;
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+                occupied.Clear();
+                return false;
+            }
+        }
+    }
+
+    private static void CollectAutomationRanges(
+        IntPtr taskbarHandle,
+        RECT taskbarRect,
+        LayoutOrientation orientation,
+        int primaryLength,
+        double dpiScale,
         List<TaskbarPrimaryRange> occupied)
     {
-        try
+        var root = AutomationElement.FromHandle(taskbarHandle);
+        var interactiveControlCondition = new OrCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.SplitButton),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem));
+        // Skip our direct child before entering its subtree. A predicate on Descendants
+        // alone still marshals every WPF provider request back to the capsule dispatcher.
+        // Keep the process check inside other branches as well (nested hosts).
+        var otherProcess = new NotCondition(
+            new PropertyCondition(AutomationElement.ProcessIdProperty, Environment.ProcessId));
+        var branches = root.FindAll(TreeScope.Children, otherProcess);
+        var otherProcessControls = new AndCondition(interactiveControlCondition, otherProcess);
+        var cacheRequest = new CacheRequest
         {
-            var root = AutomationElement.FromHandle(taskbarHandle);
-            var interactiveControlCondition = new OrCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.SplitButton),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem));
-            // Skip our direct child before entering its subtree. A predicate on Descendants
-            // alone still marshals every WPF provider request back to the capsule dispatcher.
-            // Keep the process check inside other branches as well (nested hosts).
-            var otherProcess = new NotCondition(
-                new PropertyCondition(AutomationElement.ProcessIdProperty, Environment.ProcessId));
-            var branches = root.FindAll(TreeScope.Children, otherProcess);
-            var otherProcessControls = new AndCondition(interactiveControlCondition, otherProcess);
-            var cacheRequest = new CacheRequest
-            {
-                TreeScope = TreeScope.Element,
-                TreeFilter = Automation.ControlViewCondition,
-                AutomationElementMode = AutomationElementMode.None
-            };
-            cacheRequest.Add(AutomationElement.IsOffscreenProperty);
-            cacheRequest.Add(AutomationElement.BoundingRectangleProperty);
+            TreeScope = TreeScope.Element,
+            TreeFilter = Automation.ControlViewCondition,
+            AutomationElementMode = AutomationElementMode.None
+        };
+        cacheRequest.Add(AutomationElement.IsOffscreenProperty);
+        cacheRequest.Add(AutomationElement.BoundingRectangleProperty);
+        cacheRequest.Add(AutomationElement.ControlTypeProperty);
 
-            using var scope = cacheRequest.Activate();
-            foreach (AutomationElement branch in branches)
+        using var scope = cacheRequest.Activate();
+        foreach (AutomationElement branch in branches)
+        {
+            // Include the branch itself for direct buttons and its subtree for XAML.
+            var elements = branch.FindAll(TreeScope.Subtree, otherProcessControls);
+            foreach (AutomationElement element in elements)
             {
-                AutomationElementCollection elements;
-                try
-                {
-                    // Subtree includes the branch itself. A native taskbar button can be
-                    // a direct child, while XAML hosts may contain many nested controls.
-                    elements = branch.FindAll(TreeScope.Subtree, otherProcessControls);
-                }
-                catch (ElementNotAvailableException)
-                {
-                    return false; // An entire subtree may have disappeared during enumeration.
-                }
-
-                foreach (AutomationElement element in elements)
-                {
-                    try
-                    {
-                        if (!element.Cached.IsOffscreen)
-                            AddAutomationRange(element.Cached.BoundingRectangle, taskbarRect,
-                                orientation, primaryLength, dpiScale, occupied);
-                    }
-                    catch (ElementNotAvailableException) { return false; }
-                    catch (InvalidOperationException) { return false; }
-                }
+                var cached = element.Cached;
+                if (!cached.IsOffscreen)
+                    AddAutomationRange(cached.BoundingRectangle, taskbarRect,
+                        orientation, primaryLength, dpiScale, occupied, cached.ControlType);
             }
-            return true;
-        }
-        catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException)
-        {
-            return false;
         }
     }
 
@@ -941,9 +993,10 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         LayoutOrientation orientation,
         int primaryLength,
         double dpiScale,
-        List<TaskbarPrimaryRange> occupied)
+        List<TaskbarPrimaryRange> occupied,
+        ControlType? controlType = null)
     {
-        if (!IsUsefulTaskbarElement(bounds, taskbarRect, orientation, primaryLength, dpiScale))
+        if (!IsUsefulTaskbarElement(bounds, taskbarRect, orientation, primaryLength, dpiScale, controlType))
             return;
 
         var rawStart = orientation == LayoutOrientation.Horizontal
@@ -964,7 +1017,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         RECT taskbarRect,
         LayoutOrientation orientation,
         int primaryLength,
-        double dpiScale)
+        double dpiScale,
+        ControlType? controlType = null)
     {
         if (bounds.IsEmpty ||
             !double.IsFinite(bounds.Left) ||
@@ -994,27 +1048,58 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             return false;
 
         var primary = orientation == LayoutOrientation.Horizontal ? bounds.Width : bounds.Height;
-        // UIA reports physical pixels. At 175% the 220 DIP Windows search box occupies 385 px.
+        // Windows exposes the horizontal Search box as either a button or
+        // an edit control. Keep the tighter limit for lists and whole bands.
+        bool search = orientation == LayoutOrientation.Horizontal &&
+            (controlType == ControlType.Button || controlType == ControlType.Edit);
+        double maxDip = search ? 400 : MaximumElementPrimaryDip;
         return primary >= MinimumElementPrimaryPixels &&
-               primary <= Math.Min(MaximumElementPrimaryDip * Math.Max(1.0, dpiScale), primaryLength * 0.45);
+               primary <= Math.Min(maxDip * Math.Max(1.0, dpiScale), primaryLength * (search ? 0.55 : 0.45));
     }
 
-    // A centered Start HWND can move before UIA refreshes its children.
-    // Read only its bounds, never send messages to Explorer on the layout path.
-    internal static TaskbarPrimaryRange? ReadLiveStart(nint tray, RECT bounds, double dpi)
+    // Layout and resize frames read only two known direct child classes. No
+    // UIA, child enumeration, text retrieval or synchronous Explorer messages.
+    internal static TaskbarFreeRangeCalculator.LiveButtons ReadLiveButtons(nint tray, RECT bounds, double dpi, bool centered)
     {
-        var start = FindWindowEx(tray, 0, "Start", null);
-        return start != 0 && IsWindowVisible(start) && GetWindowRect(start, out var button)
+        if (tray == 0) return default;
+        var start = centered ? ReadLiveStart(tray, bounds, dpi) : null;
+        var search = TryReadButton(tray, "TrayDummySearchControl", out var button)
+            ? SearchBounds(bounds, button, dpi) : null;
+        return new(start, search);
+    }
+
+    internal static TaskbarPrimaryRange? ReadLiveStart(nint tray, RECT bounds, double dpi) =>
+        tray != 0 && TryReadButton(tray, "Start", out var button)
             ? CenteredStartBounds(bounds, button, dpi) : null;
+
+    private static bool TryReadButton(nint tray, string className, out RECT button)
+    {
+        button = default;
+        nint child = FindWindowEx(tray, 0, className, null);
+        return child != 0 && IsWindowVisible(child) && GetWindowRect(child, out button) && GetParent(child) == tray;
     }
 
     internal static TaskbarPrimaryRange? CenteredStartBounds(RECT tray, RECT button, double dpi)
     {
-        // The compatibility HWND at x=0 is not the centered button.
-        if (!TryCreateShellFallbackRange(button, tray, LayoutOrientation.Horizontal, true, out var start) ||
-            start.Start == 0 || start.Length > 2 * (tray.Bottom - tray.Top))
+        // Ignore the x=0 compatibility proxy and large container rectangles.
+        if (button.Left <= tray.Left || button.Right > tray.Right ||
+            !TryCreateShellFallbackRange(button, tray, LayoutOrientation.Horizontal, true, out var start) ||
+            start.Length > 2 * (tray.Bottom - tray.Top))
             return null;
-        return new(Math.Max(0, start.Start - ResolveOccupiedGapPixels(dpi)), start.End);
+        return PadButton(start, tray.Right - tray.Left, dpi);
+    }
+
+    internal static TaskbarPrimaryRange? SearchBounds(RECT tray, RECT button, double dpi)
+    {
+        if (!TryCreateShellFallbackRange(button, tray, LayoutOrientation.Horizontal, true, out var search,
+            isSearch: true)) return null;
+        return PadButton(search, tray.Right - tray.Left, dpi);
+    }
+
+    private static TaskbarPrimaryRange PadButton(TaskbarPrimaryRange button, int length, double dpi)
+    {
+        int gap = ResolveOccupiedGapPixels(dpi);
+        return new(Math.Max(0, button.Start - gap), Math.Min(length, button.End + gap));
     }
 
     /// <summary>
@@ -1027,7 +1112,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         RECT taskbarRect,
         LayoutOrientation orientation,
         bool isVisible,
-        out TaskbarPrimaryRange range)
+        out TaskbarPrimaryRange range,
+        bool isSearch = false)
     {
         range = default;
         if (!isVisible)
@@ -1060,7 +1146,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         start = Math.Clamp(start, 0, primaryLength);
         end = Math.Clamp(end, start, primaryLength);
         var length = end - start;
-        if (length < MinimumElementPrimaryPixels || length > primaryLength * 0.5)
+        if (length < MinimumElementPrimaryPixels || length > primaryLength * (isSearch ? 0.55 : 0.5))
             return false;
 
         range = new TaskbarPrimaryRange(start, end);
@@ -1090,7 +1176,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
 
     private const string XamlBridgeClass = "Windows.UI.Composition.DesktopWindowContentBridge";
 
-    private static bool HasXamlTaskbarHost(nint parent, RECT? requiredBounds = null, int maxDepth = 6)
+    internal static bool HasXamlTaskbarHost(nint parent, RECT? requiredBounds = null, int maxDepth = 6)
     {
         if (parent == IntPtr.Zero || maxDepth <= 0)
             return false;
@@ -1173,7 +1259,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             }
 
             if (IsWindowVisible(child) && GetWindowRect(child, out var rect) &&
-                TryCreateShellFallbackRange(rect, taskbarRect, orientation, true, out var range))
+                TryCreateShellFallbackRange(rect, taskbarRect, orientation, true, out var range,
+                    isSearch: orientation == LayoutOrientation.Horizontal && name is "TrayDummySearchControl"))
                 occupied.Add(range);
             return true;
         }, IntPtr.Zero);

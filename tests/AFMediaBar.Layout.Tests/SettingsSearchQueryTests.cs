@@ -48,6 +48,15 @@ public class SettingsSearchQueryTests
     [DataRow("找回胶囊", "DisplayModes.Placement.Row.Enabled.Title")]
     [DataRow("膠囊不見了", "DisplayModes.Placement.Row.Enabled.Title")]
     [DataRow("missing capsule", "DisplayModes.Placement.Row.Enabled.Title")]
+    [DataRow("游戏模式", "DisplayModes.GameCapsule.Title")]
+    [DataRow("全屏时保留胶囊", "DisplayModes.GameCapsule.Title")]
+    [DataRow("仅切歌时", "DisplayModes.GameCapsule.Timing.Title")]
+    [DataRow("暂停时保持显示", "DisplayModes.GameCapsule.Timing.Title")]
+    [DataRow("暫停也顯示", "DisplayModes.GameCapsule.Timing.Title")]
+    [DataRow("keep visible when paused", "DisplayModes.GameCapsule.Timing.Title")]
+    [DataRow("全屏时允许点击", "DisplayModes.GameCapsule.Click.Title")]
+    [DataRow("游戏调音量", "DisplayModes.GameCapsule.Click.Title")]
+    [DataRow("game volume", "DisplayModes.GameCapsule.Click.Title")]
     [DataRow("默认位置", "Common.ResetPosition")]
     [DataRow("靠近時鐘", "DisplayModes.Placement.Row.Position.Title")]
     [DataRow("开机启动", "About.Row.Startup.Title")]
@@ -346,12 +355,6 @@ public class SettingsSearchQueryTests
         foreach (var (key, gate) in new[]
         {
             ("Lyrics.Row.TwoLine.Title", "Lyrics.Row.ShowLyrics.Title"),
-            ("DisplayModes.GameCapsule.Style.Title", "DisplayModes.GameCapsule.Mode.Title"),
-            ("DisplayModes.GameCapsule.Paused.Title", "DisplayModes.GameCapsule.Title"),
-            ("DisplayModes.GameCapsule.Position.Title", "DisplayModes.GameCapsule.Title"),
-            ("DisplayModes.GameCapsule.Click.Title", "DisplayModes.GameCapsule.Title"),
-            ("DisplayModes.GameCapsule.Compact.Title", "DisplayModes.GameCapsule.Title"),
-            ("DisplayModes.GameCapsule.Motion.Title", "DisplayModes.GameCapsule.Title"),
             ("Appearance.Row.CustomPlayerFont.Title", "Appearance.Row.ApplyFontsToPlayerAndLyrics.Title"),
             ("DisplayModes.Row.EfficiencyRimLight.Title", "DisplayModes.Row.CapsuleRimLight.Title")
         })
@@ -372,40 +375,44 @@ public class SettingsSearchQueryTests
     }
 
     [STATestMethod]
-    public void HiddenGameControlsLeadBackToDisplayChoiceWithoutSwitchingIt()
+    public void HiddenGameControlsLeadBackToTimingWithoutSwitchingIt()
     {
-        var combo = new ComboBox { Items = { "Lyrics", "Notice", "Full" }, SelectedIndex = 1 };
-        var row = new SettingsRow { Title = Translations.Get("DisplayModes.GameCapsule.Style.Title"), Content = combo };
+        var combo = new ComboBox { Items = { "Playing", "Paused", "Notice" }, SelectedIndex = 2 };
+        var row = new SettingsRow { Title = Translations.Get("DisplayModes.GameCapsule.Timing.Title"), Content = combo };
         var group = new SettingsGroup { Content = new StackPanel { Children = { row } } };
         group.Measure(new Size(440, 480));
         group.Arrange(new Rect(0, 0, 440, 480));
-        foreach (var name in new[] { "Click", "Motion", "Paused", "Compact" })
+        foreach (var name in new[] { "Click", "Motion", "Style" })
         {
             var hit = SettingsSearchIndex.Entries.Single(x => x.TargetKey == $"DisplayModes.GameCapsule.{name}.Title").ToHit();
             var result = SettingsSearchLocator.Locate(group, hit);
             Assert.AreSame(combo, result.Focus, name);
             Assert.IsNotNull(result.Notice);
-            Assert.AreEqual(1, combo.SelectedIndex);
+            Assert.AreEqual(2, combo.SelectedIndex);
         }
     }
 
     [STATestMethod]
-    public void GameModeSearchReturnsToTheActiveSwitchWithoutChangingTheProfile()
+    public void GameModeSearchFindsTheScopeWithoutChangingIt()
     {
-        var toggle = new CheckBox { IsChecked = true };
-        var row = new SettingsRow { Title = Translations.Get("DisplayModes.GameCapsule.Mode.Title"), Content = toggle };
-        var hidden = new SettingsRow { Title = Translations.Get("DisplayModes.GameCapsule.Title"),
-            Visibility = Visibility.Collapsed, Content = new CheckBox() };
-        var group = new SettingsGroup { Content = new StackPanel { Children = { row, hidden } } };
+        var scope = new ComboBox { Items = { "Off", "Games", "All" }, SelectedIndex = 0 };
+        var row = new SettingsRow { Title = Translations.Get("DisplayModes.GameCapsule.Title"), Content = scope };
+        var group = new SettingsGroup { Content = new StackPanel { Children = { row } } };
         group.Measure(new Size(440, 480));
         group.Arrange(new Rect(0, 0, 440, 480));
-        foreach (var key in new[] { "DisplayModes.GameCapsule.Mode.Title", "DisplayModes.GameCapsule.Title" })
+        foreach (var name in new[] { "Style", "Timing", "Position", "Click", "Motion" })
         {
-            var hit = SettingsSearchIndex.Entries.Single(x => x.TargetKey == key).ToHit();
+            var hit = SettingsSearchIndex.Entries.Single(x => x.TargetKey == $"DisplayModes.GameCapsule.{name}.Title").ToHit();
             var result = SettingsSearchLocator.Locate(group, hit);
-            Assert.AreSame(toggle, result.Focus, key);
-            Assert.IsTrue(toggle.IsChecked);
+            Assert.AreSame(scope, result.Focus, name);
+            Assert.IsNotNull(result.Notice);
+            Assert.IsTrue(result.FollowAfterActivation);
+            Assert.AreEqual(0, scope.SelectedIndex);
         }
+        scope.SelectedIndex = 1;
+        var game = SettingsSearchIndex.Entries.Single(x => x.TargetKey == "DisplayModes.GameCapsule.Title").ToHit();
+        Assert.AreSame(scope, SettingsSearchLocator.Locate(group, game).Focus);
+        Assert.AreEqual(1, scope.SelectedIndex);
     }
 
     [STATestMethod]

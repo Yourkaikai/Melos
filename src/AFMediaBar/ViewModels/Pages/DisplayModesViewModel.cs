@@ -513,18 +513,23 @@ public partial class DisplayModesViewModel : ObservableObject
         }
     }
 
-    public bool FullscreenCapsuleKeepPaused
+    public int FullscreenTimingIndex
     {
-        get => SettingsManager.Current.TaskbarExperience.OverlayKeepPaused;
+        get => (int)SettingsManager.Current.TaskbarExperience.DisplayTiming;
         set
         {
             var current = SettingsManager.Current.TaskbarExperience;
-            if (current.TrackNoticeOnly) return;
-            UpdateExperience(current.GameModeEnabled
-                ? current with { GameCapsule = current.GameCapsule with { KeepPaused = value } }
-                : current with { FullscreenCapsuleKeepPaused = value });
+            var updated = current.WithDisplayTiming((OverlayTiming)value);
+            if (updated != current) UpdateExperience(updated);
         }
     }
+
+    public string FullscreenTimingHint => Translations.Get(SettingsManager.Current.TaskbarExperience.DisplayTiming switch
+    {
+        OverlayTiming.IncludePaused => "DisplayModes.GameCapsule.Timing.PausedHint",
+        OverlayTiming.TrackNotice => "DisplayModes.GameCapsule.Timing.NoticeHint",
+        _ => "DisplayModes.GameCapsule.Timing.PlayingHint"
+    });
 
     public bool FullscreenCapsuleMotion
     {
@@ -539,45 +544,46 @@ public partial class DisplayModesViewModel : ObservableObject
         }
     }
 
-    public bool GameModeEnabled
-    {
-        get => SettingsManager.Current.TaskbarExperience.GameModeEnabled;
-        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { GameModeEnabled = value });
-    }
+    public bool GameModeEnabled => SettingsManager.Current.TaskbarExperience.GameModeEnabled;
 
-    public int GameStyleIndex
+    public int FullscreenScopeIndex
     {
-        get => (int)SettingsManager.Current.TaskbarExperience.GameCapsule.Style;
+        get => (int)SettingsManager.Current.TaskbarExperience.FullscreenScope;
         set
         {
             var current = SettingsManager.Current.TaskbarExperience;
-            if (!current.GameModeEnabled || !Enum.IsDefined((GameCapsuleStyle)value) || value == GameStyleIndex) return;
-            UpdateExperience(current with { GameCapsule = current.GameCapsule with { Style = (GameCapsuleStyle)value } });
+            var updated = current.WithFullscreenScope((OverlayScope)value);
+            if (updated != current) UpdateExperience(updated);
         }
     }
 
-    public string FullscreenClickHint => Translations.Get(GameModeEnabled
-        ? "DisplayModes.GameCapsule.Click.GameHint" : "DisplayModes.GameCapsule.Click.Description");
-
-    public bool ShowPersistentControls => !SettingsManager.Current.TaskbarExperience.TrackNoticeOnly;
-    public string GameStyleHint => Translations.Get(SettingsManager.Current.TaskbarExperience.GameCapsule.Style switch
+    public string FullscreenScopeHint => Translations.Get(SettingsManager.Current.TaskbarExperience.FullscreenScope switch
     {
-        GameCapsuleStyle.TrackNotice => "DisplayModes.GameCapsule.Style.NoticeHint",
-        GameCapsuleStyle.Full => "DisplayModes.GameCapsule.Style.FullHint",
-        _ => "DisplayModes.GameCapsule.Style.LyricsHint"
+        OverlayScope.Games => "DisplayModes.GameCapsule.Scope.GameHint",
+        OverlayScope.AllFullscreen => "DisplayModes.GameCapsule.Description",
+        _ => "DisplayModes.GameCapsule.Scope.OffHint"
     });
 
-    public bool ShowNormalFullscreenSwitch => !GameModeEnabled;
-    public bool ShowFullscreenOptions => SettingsManager.Current.TaskbarExperience.OverlayEnabled;
-
-    public bool FullscreenCapsuleCompact
+    public int FullscreenStyleIndex
     {
-        get => SettingsManager.Current.TaskbarExperience.FullscreenCapsuleCompact;
+        get => SettingsManager.Current.TaskbarExperience.OverlayCompact ? 0 : 1;
         set
         {
-            if (!GameModeEnabled) UpdateExperience(SettingsManager.Current.TaskbarExperience.WithOverlayCompact(value));
+            var current = SettingsManager.Current.TaskbarExperience;
+            if (current.TrackNoticeOnly || value is not (0 or 1) || value == FullscreenStyleIndex) return;
+            UpdateExperience(current.WithOverlayCompact(value == 0));
         }
     }
+
+    public string FullscreenClickHint => Translations.Get(FullscreenCapsuleClickable
+        ? "DisplayModes.GameCapsule.Click.EnabledHint"
+        : GameModeEnabled ? "DisplayModes.GameCapsule.Click.GameHint" : "DisplayModes.GameCapsule.Click.Description");
+
+    public bool ShowPersistentControls => !SettingsManager.Current.TaskbarExperience.TrackNoticeOnly;
+    public string FullscreenStyleHint => Translations.Get(SettingsManager.Current.TaskbarExperience.OverlayCompact
+        ? "DisplayModes.GameCapsule.Style.LyricsHint" : "DisplayModes.GameCapsule.Style.FullHint");
+
+    public bool ShowFullscreenOptions => SettingsManager.Current.TaskbarExperience.OverlayEnabled;
 
     public int FullscreenCapsulePositionIndex
     {
@@ -587,12 +593,6 @@ public partial class DisplayModesViewModel : ObservableObject
             if (GameCapsuleGesture.TrySelectPosition(value, out var position))
                 UpdateExperience(SettingsManager.Current.TaskbarExperience.WithOverlayPosition(position));
         }
-    }
-
-    public bool FullscreenCapsuleEnabled
-    {
-        get => SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled;
-        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { FullscreenCapsuleEnabled = value });
     }
 
     /// <summary>主屏全屏时是否在副屏自动弹出桌面音乐卡片。 / Whether to automatically show the desktop music card on a secondary monitor when the primary monitor enters fullscreen.</summary>
@@ -1804,16 +1804,16 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(TaskbarCornerEnabled));
         OnPropertyChanged(nameof(FullscreenCapsuleClickable));
         OnPropertyChanged(nameof(GameModeEnabled));
-        OnPropertyChanged(nameof(GameStyleIndex));
+        OnPropertyChanged(nameof(FullscreenStyleIndex));
         OnPropertyChanged(nameof(ShowPersistentControls));
         OnPropertyChanged(nameof(FullscreenClickHint));
-        OnPropertyChanged(nameof(GameStyleHint));
-        OnPropertyChanged(nameof(ShowNormalFullscreenSwitch));
+        OnPropertyChanged(nameof(FullscreenStyleHint));
+        OnPropertyChanged(nameof(FullscreenScopeHint));
         OnPropertyChanged(nameof(ShowFullscreenOptions));
-        OnPropertyChanged(nameof(FullscreenCapsuleEnabled));
-        OnPropertyChanged(nameof(FullscreenCapsuleKeepPaused));
+        OnPropertyChanged(nameof(FullscreenScopeIndex));
+        OnPropertyChanged(nameof(FullscreenTimingIndex));
         OnPropertyChanged(nameof(FullscreenCapsuleMotion));
-        OnPropertyChanged(nameof(FullscreenCapsuleCompact));
+        OnPropertyChanged(nameof(FullscreenTimingHint));
         OnPropertyChanged(nameof(FullscreenCapsulePositionIndex));
         OnPropertyChanged(nameof(FloatingCapsuleEnabled));
         OnPropertyChanged(nameof(FloatingCapsuleHint));

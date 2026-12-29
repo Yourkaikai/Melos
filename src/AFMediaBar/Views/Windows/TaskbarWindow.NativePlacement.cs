@@ -19,6 +19,9 @@ public partial class TaskbarWindow
     private void InvalidateNativeTaskbarPlacement()
     {
         _coldProbeCheck.Cancel();
+        _shellProbeCheck.Cancel();
+        _shellBand.Reset();
+        _expansionConfirmTimer.Stop();
         _confirmedTaskbarViewport = null;
         _dockOrderDeferred = false;
         _nativePlacement.Invalidate();
@@ -145,6 +148,9 @@ public partial class TaskbarWindow
             }
             if (move)
             {
+                // Keep the binding eligible through throttled, denied or
+                // unapplied moves. Only a verified placement clears it.
+                _orderRetry = binding;
                 long now = Stopwatch.GetTimestamp();
                 if (now < _nextRequest)
                     return false;
@@ -204,6 +210,8 @@ public partial class TaskbarWindow
         _confirmedTaskbarViewport = null;
         if (HostUnavailable)
             return;
+        if (_independentDock is { } dock && dock.IsCurrent)
+            _nativePlacement.AwaitRegionRecovery(dock);
         SetSafePlacement(false);
         ApplyMediaBarVisibility();
         if (IsTaskbarPresentationSuspended || _taskbarPostRevealVerifyTimer.IsEnabled ||

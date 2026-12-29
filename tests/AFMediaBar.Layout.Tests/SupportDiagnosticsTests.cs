@@ -11,6 +11,30 @@ public sealed class SupportDiagnosticsTests
     private static readonly DateTime Now = new(2026, 12, 19, 12, 0, 0);
 
     [TestMethod]
+    public void Bug1405_ShellBandDiagnosticsUseOnlyKnownTransitions()
+    {
+        const string prefix = "2026-12-19 11:00:01.000 [INF] [Taskbar] Dock band: ";
+        foreach (var stage in new[] { "held", "returned", "returnedInMelos" })
+        {
+            var result = SupportDiagnostics.RecentEvents([prefix + stage, prefix + stage + " app=Private",
+                prefix + "unknown", prefix + stage + "\nprivate"], Now);
+            Assert.AreEqual($"12-19 11:00:01  dock.band  stage={stage}", result.Single());
+        }
+    }
+
+    [TestMethod]
+    public void Bug1401_DockRecoveryStageNeverIncludesWindowOrMediaDetails()
+    {
+        const string prefix = "2026-12-19 11:00:01.000 [INF] [Taskbar] Dock recheck: ";
+        foreach (var stage in new[] { "order", "region", "visibility", "controls" })
+        {
+            var result = SupportDiagnostics.RecentEvents([prefix + stage, prefix + stage + " title=Private",
+                prefix + "unknown", prefix + stage + "\nprivate"], Now);
+            Assert.AreEqual($"12-19 11:00:01  dock.pending  stage={stage}", result.Single());
+        }
+    }
+
+    [TestMethod]
     public void Bug1400_ShellDiagnosticsSeparateMissingAndEmptyControlsWithoutWindowData()
     {
         const string prefix = "2026-12-19 11:00:01.000 [WRN] [Taskbar] Occupancy: ";

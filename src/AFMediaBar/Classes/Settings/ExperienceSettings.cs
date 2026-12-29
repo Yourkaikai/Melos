@@ -530,7 +530,15 @@ public enum CapsuleMotionMode
 public enum GameCapsuleStyle { Lyrics, TrackNotice, Full }
 
 /// <summary>游戏中的内容和交互不改动普通全屏偏好。 / Game choices are separate from other fullscreen apps.</summary>
-public readonly record struct GameCapsuleOptions(GameCapsuleStyle Style, bool Clickable, bool KeepPaused, bool Motion);
+public readonly record struct GameCapsuleOptions(GameCapsuleStyle Style, bool Clickable, bool KeepPaused, bool Motion)
+{
+    // TrackNotice 仍写成旧版能识别的样式，只在需要恢复完整布局时多记一位。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RestoreFullAfterNotice { get; init; }
+}
+
+internal enum OverlayScope { Off, Games, AllFullscreen }
+internal enum OverlayTiming { Playing, IncludePaused, TrackNotice }
 
 /// <summary>自动全屏胶囊在可拖动区域内的相对位置。 / Relative position in the fullscreen overlay's available travel.</summary>
 public readonly record struct FullscreenCapsulePosition(double X, double Y);
@@ -633,6 +641,41 @@ public readonly record struct TaskbarExperienceSettings(
 
     internal TaskbarExperienceSettings WithOverlayPosition(FullscreenCapsulePosition? position) =>
         GameModeEnabled ? this with { GameCapsulePosition = position } : this with { FullscreenPosition = position };
+
+    internal OverlayScope FullscreenScope => GameModeEnabled ? OverlayScope.Games
+        : FullscreenCapsuleEnabled ? OverlayScope.AllFullscreen : OverlayScope.Off;
+
+    // A temporary game-mode shortcut still restores the last non-game preference when toggled off.
+    internal TaskbarExperienceSettings WithFullscreenScope(OverlayScope scope) => scope switch
+    {
+        OverlayScope.Off => this with { GameModeEnabled = false, FullscreenCapsuleEnabled = false },
+        OverlayScope.Games => this with { GameModeEnabled = true },
+        OverlayScope.AllFullscreen => this with { GameModeEnabled = false, FullscreenCapsuleEnabled = true },
+        _ => this
+    };
+
+    internal OverlayTiming DisplayTiming => TrackNoticeOnly ? OverlayTiming.TrackNotice
+        : OverlayKeepPaused ? OverlayTiming.IncludePaused : OverlayTiming.Playing;
+
+    internal TaskbarExperienceSettings WithDisplayTiming(OverlayTiming timing)
+    {
+        if (timing == DisplayTiming || !Enum.IsDefined(timing)) return this;
+        if (timing == OverlayTiming.TrackNotice)
+            return !GameModeEnabled ? this : this with
+            {
+                GameCapsule = GameCapsule with
+                {
+                    RestoreFullAfterNotice = GameCapsule.Style == GameCapsuleStyle.Full,
+                    Style = GameCapsuleStyle.TrackNotice
+                }
+            };
+
+        bool paused = timing == OverlayTiming.IncludePaused;
+        if (!GameModeEnabled) return this with { FullscreenCapsuleKeepPaused = paused };
+        var style = !TrackNoticeOnly ? GameCapsule.Style :
+            GameCapsule.RestoreFullAfterNotice ? GameCapsuleStyle.Full : GameCapsuleStyle.Lyrics;
+        return this with { GameCapsule = GameCapsule with { Style = style, KeepPaused = paused, RestoreFullAfterNotice = false } };
+    }
 
     internal TaskbarExperienceSettings WithOverlayCompact(bool compact) =>
         GameModeEnabled ? this with { GameCapsule = GameCapsule with { Style = compact ? GameCapsuleStyle.Lyrics : GameCapsuleStyle.Full } }

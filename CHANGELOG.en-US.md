@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.28
+
+- Improved capsule recovery when you close Start or Windows Search during playback. The capsule could stay hidden or stop responding to clicks.
+- Choose Games only or All fullscreen apps for the fullscreen capsule. Select Even when paused to keep it visible, or use the 4-second track alert in games.
+- With Mouse controls enabled, scroll over the fullscreen capsule to adjust music volume in 2% steps without changing game volume.
+- As lyrics change length, the capsule adjusts to the available space and leaves room for the Start button and search box as they move.
+- Improved recovery on the main display when an app is full screen on a second display.
+- If the capsule still disappears, generate a diagnostic summary in Settings → Application → Files and diagnostics to help identify where recovery stopped.
+
 ## V2.0.27
 
 - Fixed several cases where Melos reported a failed QQ Music sign-in after you approved the QR code in the QQ mobile app.

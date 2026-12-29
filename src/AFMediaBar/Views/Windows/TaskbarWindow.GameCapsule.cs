@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services;
@@ -164,6 +165,41 @@ public partial class TaskbarWindow
     private GameCapsuleWindow CreateCapsule(nint foreground, MonitorUtil.MonitorInfo screen) =>
         PresentCapsule(new GameCapsuleWindow(foreground, screen, _mediaSessions, _gameNotice));
 
+    // A detached capsule can outlive the taskbar switch. Only the live owner
+    // may consume the wheel message or receive the eventual volume readout.
+    internal static bool CanRouteFullscreenWheel(bool taskbarDisabled, bool floatingOwner, bool automaticOwner) =>
+        floatingOwner || (!taskbarDisabled && automaticOwner);
+
+    private bool CanRouteFullscreenWheel(GameCapsuleWindow window) =>
+        !HostUnavailable && _backgroundPruneLevel < MemoryPruneLevel.DisplayOff &&
+        CanRouteFullscreenWheel(_capsuleDisabled, window == _floating, window == _gameCapsule);
+
+    private bool TryAdjustFullscreenVolume(GameCapsuleWindow window, int steps)
+    {
+        if (!CanRouteFullscreenWheel(window)) return false;
+        AdjustFullscreenVolume(window, steps);
+        return true;
+    }
+
+    private async void AdjustFullscreenVolume(GameCapsuleWindow window, int steps)
+    {
+        // Use the same serialized per-player edits as the taskbar volume wheel. A custom
+        // taskbar wheel binding must not switch outputs, players or songs in a game.
+        int generation = ++_wheelVolumeGeneration;
+        _volume.CancelPending();
+        int edit = _volume.EditVersion;
+        var result = await _audioInteractionService.AdjustCurrentMediaVolumeDetailedAsync(steps);
+        if (generation != _wheelVolumeGeneration || !CanRouteFullscreenWheel(window)) return;
+        _lastWheelVolumePercent = result.VolumePercent;
+        if (result.VolumePercent is int percent)
+        {
+            _lastWheelVolumeTick = Environment.TickCount64;
+            _volume.ConfirmPercent(percent);
+        }
+        else _volume.AcceptRefresh(_volume.SourceVersion, edit, null);
+        window.ShowVolumeReadout(result.VolumePercent);
+    }
+
     private GameCapsuleWindow PresentCapsule(GameCapsuleWindow window)
     {
         if (!window.Automatic)
@@ -172,6 +208,7 @@ public partial class TaskbarWindow
             window.Controls.ProgressSeekPrewarmRequested += MediaControl_ProgressSeekPrewarmRequested;
             window.DockPoint = CapsuleDockPoint;
         }
+        window.VolumeWheelRequested = TryAdjustFullscreenVolume;
         window.OpenSettings = () => _viewModel.OpenSettingsCommand.Execute(null);
         window.Controls.FavoriteRequested += OnFavoriteRequested;
         window.Controls.UpdateOverlayRestoreRequested += MediaControl_UpdateOverlayRestoreRequested;

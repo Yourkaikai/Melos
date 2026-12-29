@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Settings;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -83,20 +84,12 @@ internal static class SettingsSearchLocator
         }
 
         var target = Resolve(group, hit.TargetKey);
-        // The brief notification has no controls to click or keep on screen.
-        if (target is null && (hit.TargetKey is "DisplayModes.GameCapsule.Compact.Title" or
-                "DisplayModes.GameCapsule.Click.Title" or "DisplayModes.GameCapsule.Paused.Title" or
-                "DisplayModes.GameCapsule.Motion.Title") &&
-            Resolve(group, "DisplayModes.GameCapsule.Style.Title") is { } style &&
-            FirstControl(style) is ComboBox gameStyle)
-            return new(style, gameStyle, gameStyle.SelectedIndex == 1 ?
-                Translations.Get("DisplayModes.GameCapsule.Style.NoticeHint") : null);
-
-        // The game profile temporarily replaces the regular fullscreen switch.
-        if (hit.TargetKey == "DisplayModes.GameCapsule.Title" && target is null &&
-            Resolve(group, "DisplayModes.GameCapsule.Mode.Title") is { } game &&
-            FirstControl(game) is ToggleButton { IsChecked: true } modeSwitch)
-            return new(game, modeSwitch, Translations.Get("DisplayModes.GameCapsule.Mode.Description"));
+        // A track notice has no persistent controls. Point back to timing without changing it.
+        if (target is null && (hit.TargetKey is "DisplayModes.GameCapsule.Style.Title" or
+                "DisplayModes.GameCapsule.Click.Title" or "DisplayModes.GameCapsule.Motion.Title") &&
+            Resolve(group, "DisplayModes.GameCapsule.Timing.Title") is { } timing &&
+            FirstControl(timing) is ComboBox { SelectedIndex: (int)OverlayTiming.TrackNotice } timingChoice)
+            return new(timing, timingChoice, Translations.Get("DisplayModes.GameCapsule.Timing.NoticeHint"), FollowAfterActivation: true);
 
         if (target is Expander { IsEnabled: true } section)
         {
@@ -222,11 +215,12 @@ internal static class SettingsSearchLocator
                         return new(parent, mode, Translations.Get("Settings.Search.SelectFixedWidth"), FollowAfterActivation: true);
                 }
                 var gate = FirstControl(parent);
+                if (prerequisite == "DisplayModes.GameCapsule.Title" && gate is ComboBox { SelectedIndex: 0 })
+                    return new(parent, gate, Translations.Get("DisplayModes.GameCapsule.Scope.OffHint"), FollowAfterActivation: true);
                 // 目标还在屏外时，用户确认开关后再回到原请求。其他页面的授权等动作不自动跟随。
                 // Continue to a hidden control after an explicit toggle, never through account or device actions.
                 if (gate is ToggleButton { IsChecked: false } &&
-                    (prerequisite is "DisplayModes.GameCapsule.Title" or "DisplayModes.GameCapsule.Mode.Title" ||
-                     hit.GroupKey is "Common.HoverLayer" or "Settings.Capsule.Progress" or "Common.Group.RestLayerComponents" ||
+                    (hit.GroupKey is "Common.HoverLayer" or "Settings.Capsule.Progress" or "Common.Group.RestLayerComponents" ||
                      hit.TargetKey is "Lyrics.Row.TwoLine.Title" or "Appearance.Row.CustomPlayerFont.Title" or "DisplayModes.Row.EfficiencyRimLight.Title"))
                     return new(parent, gate, Translations.Format("Settings.Search.EnableFor", Translations.Get(prerequisite), hit.Title),
                         FollowAfterActivation: true);
@@ -265,9 +259,8 @@ internal static class SettingsSearchLocator
         "Media.IdleBrowser.Title" => "Media.AllowOtherSources.Title",
         "FloatingCapsule.OnDesktop" => "DisplayModes.Host.Title",
         "DisplayModes.Rest.Row.Favorite.Title" => "Media.QQMusicFavorite.Enabled.Title",
-        "DisplayModes.GameCapsule.Style.Title" => "DisplayModes.GameCapsule.Mode.Title",
         "DisplayModes.GameCapsule.Click.Title" or "DisplayModes.GameCapsule.Position.Title" or
-            "DisplayModes.GameCapsule.Compact.Title" or "DisplayModes.GameCapsule.Paused.Title" or
+            "DisplayModes.GameCapsule.Style.Title" or "DisplayModes.GameCapsule.Timing.Title" or
             "DisplayModes.GameCapsule.Motion.Title" => "DisplayModes.GameCapsule.Title",
         "Lyrics.Folder.Embedded.Title" => "Lyrics.Folder.Title",
         _ => GroupPrerequisite(hit)

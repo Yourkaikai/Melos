@@ -55,6 +55,23 @@ public sealed class TaskbarOccupiedAreaServiceTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bug1404_ChangedWindowChainRestartsOnceOnlyOnDesktop(bool elevated)
+    {
+        List<nint> windows = [];
+        int calls = 0;
+        nint? Above(nint hwnd) => hwnd == 5 && ++calls >= 2 ? 2 : hwnd - 1;
+        Assert.AreEqual(!elevated, TaskbarOccupiedAreaProbe.TryReadStablePredecessors(5, windows, Above, () => elevated));
+        Assert.AreEqual(elevated ? 2 : 4, calls);
+        if (!elevated) CollectionAssert.AreEqual(new nint[] { 2, 1 }, windows);
+        calls = 0;
+        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryReadStablePredecessors(5, windows,
+            h => h == 5 && ++calls % 2 == 0 ? 1 : h - 1, () => false));
+        Assert.AreEqual(4, calls);
+    }
+
+    [TestMethod]
     public void Bug1397_TrayMissingFromEnumerationDiscardsUntrustedWindowsAndChecksEveryLink()
     {
         List<nint> windows = [700, 800];
@@ -63,7 +80,9 @@ public sealed class TaskbarOccupiedAreaServiceTests
         Assert.AreEqual((nint)14, windows[0]);
         Assert.AreEqual((nint)1, windows[^1]);
         Assert.IsFalse(TaskbarOccupiedAreaProbe.TryReadPredecessors(15, windows, h => h == 1 ? 15 : h - 1));
-        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryReadPredecessors(200, windows, h => h - 1));
+        Assert.IsTrue(TaskbarOccupiedAreaProbe.TryReadPredecessors(513, windows, h => h - 1));
+        Assert.AreEqual(512, windows.Count);
+        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryReadPredecessors(514, windows, h => h - 1));
         int passes = 0;
         Assert.IsFalse(TaskbarOccupiedAreaProbe.TryReadPredecessors(15, windows,
             h => h == 4 && ++passes == 2 ? 0 : h - 1));
@@ -571,6 +590,91 @@ public sealed class TaskbarOccupiedAreaServiceTests
     }
 
     [TestMethod]
+    public void Bug1401_ExitWhileProbeIsInFlightCannotSpendRecoveryBeforeItFails()
+    {
+        long now = 100;
+        var owner = new ColdCheckQueue();
+        var recovery = new TaskbarOccupiedAreaService.ColdProbeCheck(owner);
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var service = new TaskbarOccupiedAreaService(probe) { Ticks = () => now };
+        var rect = CreateRect(0, 2076, 3840, 2160);
+        void Read(nint tray) => service.GetSafePrimaryRanges(tray, rect, LayoutOrientation.Horizontal, 1.75, 10);
+        foreach (int wait in new[] { 0, 500, 1000, 2000, 4000 })
+        {
+            Read(1);
+            Read(2);
+            probe.FailNext();
+            probe.FailNext();
+            now += wait;
+        }
+        Read(1);
+        Read(2);
+        service.WakeAfterShellChange(1, recovery);
+        Read(1);
+        Assert.AreEqual(12, probe.StartCount, "Do not replace a running probe.");
+        probe.FailNext();
+        probe.FailNext();
+        Read(2);
+        Assert.AreEqual(12, probe.StartCount);
+        owner.Flush();
+        Assert.AreEqual(13, probe.StartCount, "The tray returned just before the stale failure arrived.");
+        service.WakeAfterShellChange(1, recovery);
+        probe.FailNext();
+        now += 288;
+        owner.Flush();
+        Read(1);
+        Assert.AreEqual(13, probe.StartCount, "An event burst must not create a retry loop.");
+        now += 272;
+        service.WakeAfterShellChange(1, recovery);
+        Read(1);
+        Assert.AreEqual(14, probe.StartCount);
+        probe.SucceedNext([new(10, 904)]);
+        Assert.AreEqual(new TaskbarPrimaryRange(10, 904),
+            service.GetSafePrimaryRanges(1, rect, LayoutOrientation.Horizontal, 1.75, 10).Single());
+    }
+
+    [TestMethod]
+    public async Task Bug1401_RestoredTrayNeedsPublicationEvenIfPendingResultReproducesTheOldSlot()
+    {
+        var owner = new ColdCheckQueue();
+        var recovery = new TaskbarOccupiedAreaService.ColdProbeCheck(owner);
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var service = new TaskbarOccupiedAreaService(probe);
+        var rect = CreateRect(0, 2076, 3840, 2160);
+        void Read() => service.GetSafePrimaryRanges(1, rect, LayoutOrientation.Horizontal, 1.75, 10);
+        var slot = new TaskbarPrimaryRange(10, 904);
+        int updates = 0;
+        service.SafeRangesUpdated += (_, _) => ++updates;
+        Read();
+        probe.SucceedNext([slot]);
+        await Task.Delay(400); // expire the 350 ms cache before joining a normal refresh
+        Read();
+        service.WakeAfterShellChange(1, recovery);
+        probe.SucceedNext([slot]);
+        Assert.AreEqual(2, updates);
+        Read();
+        Assert.AreEqual(2, probe.StartCount);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Bug1401_DetachOrTrayReplacementRetiresPostedShellRetry(bool detach)
+    {
+        var owner = new ColdCheckQueue();
+        var recovery = new TaskbarOccupiedAreaService.ColdProbeCheck(owner);
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var service = new TaskbarOccupiedAreaService(probe);
+        service.GetSafePrimaryRanges(1, CreateRect(0, 2076, 3840, 2160), LayoutOrientation.Horizontal, 1.75, 10);
+        service.WakeAfterShellChange(1, recovery);
+        probe.FailNext();
+        if (detach) recovery.Cancel();
+        else service.InvalidateCache(1);
+        owner.Flush();
+        Assert.AreEqual(1, probe.StartCount);
+    }
+
+    [TestMethod]
     public void FailedProbeAllowsLaterRetry()
     {
         var probe = new FakeTaskbarOccupiedAreaProbe();
@@ -600,6 +704,225 @@ public sealed class TaskbarOccupiedAreaServiceTests
         Assert.AreEqual((IntPtr)7, updated.TaskbarHandle);
         Assert.AreEqual(LayoutOrientation.Horizontal, updated.Orientation);
         Assert.AreEqual(new TaskbarPrimaryRange(320, 900), updated.Ranges.Single());
+    }
+
+    [TestMethod]
+    [DataRow(500)]
+    [DataRow(800)]
+    public void Bug1403_SlowReadSurvivesRepeatedUnchangedNotifications(int latencyMs)
+    {
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var started = DateTime.UtcNow;
+        var now = started;
+        var service = new TaskbarOccupiedAreaService(probe) { UtcNow = () => now, IsTrayShellElevated = _ => false };
+        var rect = CreateRect(0, 2076, 3840, 2160);
+        IReadOnlyList<TaskbarPrimaryRange> Read() =>
+            service.GetSafePrimaryRanges(1, rect, LayoutOrientation.Horizontal, 1.75, 10);
+
+        Assert.IsFalse(service.HasPendingRead(1));
+        Read();
+        for (int ms = 350; ms < latencyMs; ms += 350)
+        {
+            now = started.AddMilliseconds(ms);
+            Assert.IsTrue(service.HasPendingRead(1));
+            Assert.IsFalse(service.HasPendingRead(2));
+            Read();
+        }
+        now = started.AddMilliseconds(latencyMs);
+        probe.SucceedNext([new(10, 904)]);
+        Assert.IsFalse(service.HasPendingRead(1));
+        Assert.AreEqual(new TaskbarPrimaryRange(10, 904), Read().Single());
+        Assert.AreEqual(1, probe.StartCount);
+    }
+
+    [TestMethod]
+    public void Bug1403_ExpiredAndRetiredReadsCannotDeferTrailingRefresh()
+    {
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var started = DateTime.UtcNow;
+        var now = started;
+        var service = new TaskbarOccupiedAreaService(probe) { UtcNow = () => now, IsTrayShellElevated = _ => false };
+        var rect = CreateRect(0, 0, 1200, 48);
+        void Read(nint tray) => service.GetSafePrimaryRanges(tray, rect, LayoutOrientation.Horizontal, 1, 10);
+
+        Read(1);
+        now = started.AddMilliseconds(TaskbarOccupiedAreaProbe.WorkerHardTimeoutMilliseconds);
+        Assert.IsTrue(service.HasPendingRead(1));
+        now = now.AddMilliseconds(1);
+        Assert.IsFalse(service.HasPendingRead(1));
+        Read(1);
+        Read(2);
+        probe.SucceedNext([new(10, 1000)]); // The expired callback cannot retire its successor.
+        Assert.IsTrue(service.HasPendingRead(1));
+        service.ResumeAfterShellElevation(1);
+        Assert.IsFalse(service.HasPendingRead(1));
+        Assert.IsTrue(service.HasPendingRead(2));
+        service.InvalidateCache();
+        Assert.IsFalse(service.HasPendingRead(2));
+        Read(2);
+        Assert.IsTrue(service.HasPendingRead(2));
+        now = started;
+        Assert.IsFalse(service.HasPendingRead(2));
+    }
+
+    [TestMethod]
+    public void Bug1403_CancelledShellRetryDoesNotHoldButtonRefresh()
+    {
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var owner = new ColdCheckQueue();
+        var recovery = new TaskbarOccupiedAreaService.ColdProbeCheck(owner);
+        var service = new TaskbarOccupiedAreaService(probe) { IsTrayShellElevated = _ => false };
+        service.GetSafePrimaryRanges(1, CreateRect(0, 0, 1200, 48), LayoutOrientation.Horizontal, 1, 10);
+        service.WakeAfterShellChange(1, recovery);
+        probe.FailNext();
+        owner.Flush();
+        Assert.AreEqual(2, probe.StartCount);
+        Assert.IsTrue(service.HasPendingRead(1));
+        recovery.Cancel();
+        Assert.IsFalse(service.HasPendingRead(1));
+    }
+
+    [TestMethod]
+    public void Bug1403_LongSearchFreezesHealthySlotAndExitRevalidatesOnlyThatTray()
+    {
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var now = DateTime.UtcNow;
+        bool elevated = false;
+        var service = new TaskbarOccupiedAreaService(probe)
+        {
+            IsTrayShellElevated = tray => tray == 1 && elevated,
+            UtcNow = () => now
+        };
+        int updates = 0;
+        service.SafeRangesUpdated += (_, args) => { if (args.TaskbarHandle == 1) updates++; };
+        var rect = CreateRect(0, 2076, 3840, 2160);
+        var slot = new TaskbarPrimaryRange(10, 904);
+        IReadOnlyList<TaskbarPrimaryRange> Read(nint tray) =>
+            service.GetSafePrimaryRanges(tray, rect, LayoutOrientation.Horizontal, 1.75, 10);
+
+        Read(1);
+        probe.SucceedNext([slot]);
+        elevated = true;
+        for (int i = 0; i < 20; i++)
+        {
+            now = now.AddMilliseconds(500);
+            Assert.AreEqual(slot, Read(1).Single());
+        }
+        Assert.AreEqual(1, probe.StartCount);
+        Read(2);
+        probe.SucceedNext([new(10, 680)]);
+        elevated = false;
+        service.ResumeAfterShellElevation(1);
+        Assert.AreEqual(0, Read(1).Count);
+        Assert.AreEqual(new TaskbarPrimaryRange(10, 680), Read(2).Single());
+        Assert.AreEqual(3, probe.StartCount);
+        probe.SucceedNext([slot]);
+        Assert.AreEqual(2, updates, "The matching coordinates after Escape still need a new placement.");
+    }
+
+    [TestMethod]
+    public void Bug1403_ColdSuspensionsDoNotCountAsFailuresOrBlockTheFirstValidMeasurement()
+    {
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var service = new TaskbarOccupiedAreaService(probe) { IsTrayShellElevated = _ => true, Ticks = () => 100 };
+        int updates = 0;
+        service.SafeRangesUpdated += (_, _) => updates++;
+        var rect = CreateRect(0, 0, 1200, 48);
+        bool Read() => service.TryGetSafePrimaryRanges(1, rect, LayoutOrientation.Horizontal, 1, 10, out _);
+        for (int i = 0; i < 4; i++)
+        {
+            Assert.IsFalse(Read());
+            Assert.AreEqual(i + 1, probe.StartCount);
+            if (i % 2 == 0) probe.SuspendNext();
+            else probe.FailNext();
+        }
+        Assert.AreEqual(0, updates);
+        Assert.IsFalse(Read());
+        probe.SucceedNext([new(10, 420)]);
+        Assert.IsTrue(Read());
+        Assert.AreEqual(1, updates);
+    }
+
+    [TestMethod]
+    [DataRow("success")]
+    [DataRow("failure")]
+    [DataRow("suspension")]
+    public void Bug1403_PreExitCallbacksCannotOverwriteOrRemoveTheNewRead(string completion)
+    {
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        bool elevated = true;
+        var service = new TaskbarOccupiedAreaService(probe) { IsTrayShellElevated = _ => elevated };
+        var rect = CreateRect(0, 0, 1200, 48);
+        int updates = 0;
+        service.SafeRangesUpdated += (_, _) => updates++;
+        IReadOnlyList<TaskbarPrimaryRange> Read() =>
+            service.GetSafePrimaryRanges(1, rect, LayoutOrientation.Horizontal, 1, 10);
+
+        Read();
+        elevated = false;
+        service.ResumeAfterShellElevation(1);
+        Read();
+        if (completion == "success") probe.SucceedNext([new(10, 1120)]);
+        else if (completion == "failure") probe.FailNext();
+        else probe.SuspendNext();
+        Assert.AreEqual(0, updates);
+        Assert.AreEqual(0, Read().Count);
+        Assert.AreEqual(2, probe.StartCount);
+        probe.SucceedNext([new(10, 430)]);
+        Assert.AreEqual(new TaskbarPrimaryRange(10, 430), Read().Single());
+        Assert.AreEqual(1, updates);
+    }
+
+    [TestMethod]
+    public void Bug1403_ElevatedRefreshCannotDestroyAHealthySlotOrRenewItsAge()
+    {
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        bool elevated = false;
+        var now = DateTime.UtcNow;
+        var service = new TaskbarOccupiedAreaService(probe) { IsTrayShellElevated = _ => elevated, UtcNow = () => now };
+        var rect = CreateRect(0, 0, 1200, 48);
+        var slot = new TaskbarPrimaryRange(10, 430);
+        IReadOnlyList<TaskbarPrimaryRange> Read() =>
+            service.GetSafePrimaryRanges(1, rect, LayoutOrientation.Horizontal, 1, 10);
+
+        Read();
+        probe.SucceedNext([slot]);
+        now = now.AddMilliseconds(400);
+        Read();
+        elevated = true;
+        probe.SucceedNext([]);
+        Assert.AreEqual(slot, Read().Single());
+        elevated = false; // No explicit exit wake: a normal read must now start a refresh.
+        Read();
+        Assert.AreEqual(3, probe.StartCount);
+    }
+
+    [TestMethod]
+    public void Bug1403_RealFailureDropsStaleGraceAndIdenticalRecoveryStillWakesTheWindow()
+    {
+        var probe = new FakeTaskbarOccupiedAreaProbe();
+        var now = DateTime.UtcNow;
+        var service = new TaskbarOccupiedAreaService(probe) { IsTrayShellElevated = _ => false, UtcNow = () => now };
+        var rect = CreateRect(0, 0, 1200, 48);
+        int updates = 0;
+        service.SafeRangesUpdated += (_, _) => updates++;
+        bool Read(TimeSpan? maxAge = null) =>
+            service.TryGetSafePrimaryRanges(1, rect, LayoutOrientation.Horizontal, 1, 10, out _, maxAge);
+
+        Assert.IsFalse(Read());
+        probe.SucceedNext([new(10, 430)]);
+        now = now.AddMilliseconds(400);
+        Assert.IsTrue(Read(), "Normal refresh can still use the previous slot.");
+        probe.FailNext();
+        Assert.IsFalse(Read());
+        Assert.IsFalse(Read(TimeSpan.FromSeconds(8)), "A longer cache preference must not revive a failed slot.");
+        probe.SucceedNext([new(10, 430)]);
+        Assert.AreEqual(2, updates);
+        Assert.IsTrue(Read());
+        now = now.AddSeconds(6);
+        Assert.IsFalse(Read());
+        probe.SucceedNext([new(10, 430)]);
+        Assert.AreEqual(3, updates, "An expired result must wake a waiter even without a recorded failure.");
     }
 
     private static NativeMethods.RECT CreateRect(int left, int top, int right, int bottom)
@@ -967,7 +1290,7 @@ public sealed class TaskbarOccupiedAreaServiceTests
 
     private sealed class FakeTaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
     {
-        private readonly Queue<(Action<IReadOnlyList<TaskbarPrimaryRange>> Succeeded, Action Failed)> _callbacks = new();
+        private readonly Queue<(Action<IReadOnlyList<TaskbarPrimaryRange>> Succeeded, Action Failed, Action Suspended)> _callbacks = new();
 
         public int StartCount { get; private set; }
 
@@ -978,11 +1301,18 @@ public sealed class TaskbarOccupiedAreaServiceTests
             double dpiScale,
             int edgePaddingPixels,
             Action<IReadOnlyList<TaskbarPrimaryRange>> succeeded,
-            Action failed)
+            Action failed) =>
+            Start(taskbarHandle, taskbarRect, orientation, dpiScale, edgePaddingPixels, succeeded, failed, failed);
+
+        public void Start(IntPtr taskbarHandle, NativeMethods.RECT taskbarRect, LayoutOrientation orientation,
+            double dpiScale, int edgePaddingPixels, Action<IReadOnlyList<TaskbarPrimaryRange>> succeeded,
+            Action failed, Action suspended)
         {
             StartCount++;
-            _callbacks.Enqueue((succeeded, failed));
+            _callbacks.Enqueue((succeeded, failed, suspended));
         }
+
+        public void SuspendNext() => _callbacks.Dequeue().Suspended();
 
         public void SucceedNext(IReadOnlyList<TaskbarPrimaryRange> ranges)
         {

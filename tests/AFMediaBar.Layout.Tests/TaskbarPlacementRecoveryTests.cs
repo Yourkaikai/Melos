@@ -13,6 +13,131 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass, DoNotParallelize]
 public sealed class TaskbarPlacementRecoveryTests
 {
+    [TestMethod]
+    public void Bug1402_CustomTitleBarStillRequiresProofOfZeroOverlap()
+    {
+        const int maximize = 0x01000000;
+        Assert.IsTrue(TaskbarDockService.CanCheckMaximizedFrame(maximize, false, false));
+        Assert.IsFalse(TaskbarDockService.CanCheckMaximizedFrame(0, false, false));
+        Assert.IsFalse(TaskbarDockService.CanCheckMaximizedFrame(maximize, true, false));
+        Assert.IsFalse(TaskbarDockService.CanCheckMaximizedFrame(maximize, false, true));
+        var tray = new RECT { Top = 2076, Right = 3840, Bottom = 2160 };
+        var outer = new RECT { Left = -10, Top = -10, Right = 3850, Bottom = 2086 };
+        var frame = new RECT { Right = 3840, Bottom = 2076 };
+        Assert.IsTrue(TaskbarDockService.IsMaximizedFrameClear(outer, frame, tray));
+        frame.Bottom++;
+        Assert.IsFalse(TaskbarDockService.IsMaximizedFrameClear(outer, frame, tray));
+    }
+
+    [TestMethod]
+    public void Bug1402_OnlyRecognizeTheMeasuredDesktopToShellTransition()
+    {
+        static bool Read(nint window, out uint band)
+        {
+            band = (uint)window;
+            return window != 42;
+        }
+        Assert.IsTrue(TaskbarDockService.DetectShellBand(6, 1, Read));
+        Assert.IsTrue(TaskbarDockService.DetectShellBand(6, 0, Read));
+        Assert.IsFalse(TaskbarDockService.DetectShellBand(6, 6, Read));
+        Assert.IsFalse(TaskbarDockService.DetectShellBand(1, 1, Read));
+        Assert.IsFalse(TaskbarDockService.DetectShellBand(16, 1, Read));
+        Assert.IsFalse(TaskbarDockService.DetectShellBand(6, 2, Read));
+        Assert.IsFalse(TaskbarDockService.DetectShellBand(6, 1, null));
+        Assert.IsFalse(TaskbarDockService.DetectShellBand(42, 1, Read));
+        Assert.IsFalse(TaskbarDockService.DetectShellBand(6, 42, Read));
+        Assert.IsFalse(TaskbarDockService.IsTrayElevatedBand(0));
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bug1402_ShellBandBlocksNativeMovesAndRaisesUntilItReturns(bool topmost)
+    {
+        using var imeOwner = TestTrayDocking.VisibleTray("STA", 1, 1);
+        using var menu = TestTrayDocking.VisibleTray("Flyout");
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = TestTrayDocking.VisibleTray("Capsule", 380, 30);
+        var dock = new TestDock();
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, [new RECT { Left = 10, Top = 4, Right = 300, Bottom = 24 }]));
+        Assert.IsTrue(GetWindowRect(child.Handle, out var original));
+        Assert.IsTrue(GetWindowRect(tray.Handle, out var target));
+        const uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200;
+        if (topmost) Assert.IsTrue(SetWindowPos(tray.Handle, -1, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPos(menu.Handle, topmost ? -1 : 0, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(tray.Handle, menu.Handle, 0, 0, 0, 0, flags));
+        uint trayBand = 6;
+        bool Read(nint window, out uint band)
+        {
+            band = window == tray.Handle ? trayBand : 1u;
+            return true;
+        }
+        int requests = 0;
+        nint Count(nint hwnd, int msg, nint wp, nint lp, ref bool handled)
+        {
+            if (msg == 0x46) requests++;
+            return 0;
+        }
+
+        child.AddHook(Count);
+        try
+        {
+            for (int i = 0; i < 20; i++)
+                Assert.IsFalse(TaskbarDockService.AlignIndependentCore(binding, target, i % 2 == 0, Read, out _));
+            Assert.AreEqual(0, requests);
+            Assert.IsTrue(GetWindowRect(child.Handle, out var current) && original.Equals(current));
+            Assert.IsTrue(IsWindowVisible(child.Handle));
+            Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion((child.Handle, true, 10, 4, 300, 24)));
+            trayBand = 1;
+            Assert.IsTrue(TaskbarDockService.AlignIndependentCore(binding, target, true, Read, out _));
+            Assert.IsTrue(requests > 0);
+            Assert.IsTrue(TaskbarDockService.HasConfirmedOrder(binding));
+            Assert.IsTrue(GetWindowRect(child.Handle, out current) && target.Equals(current));
+        }
+        finally { child.RemoveHook(Count); }
+    }
+
+    [STATestMethod]
+    public void Bug1402_AcceptedButUnappliedDemotionYieldsThenInsertsBelowTheRealMenu()
+    {
+        using var imeOwner = TestTrayDocking.VisibleTray("STA", 1, 1);
+        using var menu = TestTrayDocking.VisibleTray("Menu");
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = TestTrayDocking.VisibleTray("Capsule");
+        Assert.IsTrue(new TestDock().DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        const uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200;
+        Assert.IsTrue(SetWindowPos(menu.Handle, 0, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPosAfter(tray.Handle, menu.Handle, 0, 0, 0, 0, flags));
+        Assert.IsTrue(SetWindowPos(child.Handle, -1, 0, 0, 0, 0, flags));
+        Assert.IsFalse(TaskbarDockService.SameDockBand(binding));
+        var anchors = new List<nint>();
+        nint IgnoreFirst(nint hwnd, int msg, nint wp, nint lp, ref bool handled)
+        {
+            if (msg != 0x46) return 0; // WM_WINDOWPOSCHANGING
+            anchors.Add(System.Runtime.InteropServices.Marshal.ReadIntPtr(lp, IntPtr.Size));
+            if (anchors.Count == 1)
+            {
+                // Let SetWindowPos succeed but leave this popup topmost.
+                int offset = 2 * IntPtr.Size + 4 * sizeof(int);
+                int bits = System.Runtime.InteropServices.Marshal.ReadInt32(lp, offset);
+                System.Runtime.InteropServices.Marshal.WriteInt32(lp, offset, bits | (int)SWP_NOZORDER);
+            }
+            return 0;
+        }
+
+        child.AddHook(IgnoreFirst);
+        try { Assert.IsTrue(TaskbarDockService.AlignIndependent(binding, default, false)); }
+        finally { child.RemoveHook(IgnoreFirst); }
+        CollectionAssert.AreEqual(new nint[] { menu.Handle, 1, menu.Handle }, anchors);
+        Assert.IsTrue(TaskbarDockService.SameDockBand(binding));
+        Assert.AreEqual(menu.Handle, TaskbarDockService.WindowAbove(child.Handle));
+        Assert.AreEqual(child.Handle, TaskbarDockService.WindowAbove(tray.Handle));
+        Assert.AreNotEqual(child.Handle, GetForegroundWindow());
+    }
+
     [STATestMethod]
     [DataRow(false)]
     [DataRow(true)]
