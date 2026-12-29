@@ -1,47 +1,39 @@
 {
-  "version": "V2.0.26",
-  "title": "Melos V2.0.26",
+  "version": "V2.0.27",
+  "title": "Melos V2.0.27",
   "changelog": [
-    "右键胶囊或托盘图标即可开启游戏模式。进入全屏游戏后，可选单行歌词、仅切歌时提示或完整胶囊。",
-    "游戏胶囊可以单独记住位置。关闭点击后，鼠标靠近时它会让开。全屏时也可选择暂停后保持显示、保留逐字高亮和光效。",
-    "专注模式新增「冰蓝云烟」，「长虹玻璃」也换上了冰蓝配色。云烟默认整句浮现，单独记住你选的歌词效果。也可以关闭背景随音乐的律动。",
-    "悬停胶囊或托盘图标时，封面铺满预览，短歌名放大显示，长歌名自动分行。",
-    "本地歌词文件夹可优先读取同名音频里的内嵌歌词。使用 MyPlayerGO 时，还可以直接读取当前歌曲的内嵌歌词。",
-    "展开卡片和桌面卡片可以自选当前句颜色。外观页会说明为什么启用了轻量动效，方便直接调整。",
-    "改善使用浏览器时打开开始菜单后胶囊被遮挡、短句让胶囊向右偏移，以及独占全屏下胶囊隐身后仍挡住鼠标的问题。",
-    "更换歌词时，能区分连接失败、歌词来源已关闭和没有匹配结果。"
+    "修复用手机 QQ 扫码绑定 QQ 音乐时，手机已确认、电脑仍提示授权失败的几种情况。",
+    "改善打开或关闭「开始」菜单时任务栏胶囊被遮挡、迟迟不出现的问题，尤其是在软件最大化或全屏时。",
+    "胶囊贴齐任务栏左下角时，长歌词能多用一点左侧空位，右边仍给开始键留出空间。",
+    "修复跨屏全屏播放视频时，点击播放控件后副屏任务栏胶囊可能盖住画面的问题。"
   ],
   "englishChangelog": [
-    "Right-click the capsule or the tray icon to turn on Game Mode. In a detected fullscreen game, choose one line of lyrics, brief track announcements, or the full capsule.",
-    "The game capsule remembers its own position and moves out of the way when clicks are disabled. You can also keep the fullscreen capsule visible while paused and retain word highlighting and lighting effects.",
-    "Focus mode adds Blue smoke and gives Fluted glass an icy blue palette. Blue smoke shows whole lines by default and remembers your choice separately. You can also turn off background pulses.",
-    "Hover over the capsule or tray icon for a preview filled with cover art. Short titles appear larger and long titles wrap.",
-    "Prefer embedded lyrics from matching audio files in your local lyrics folder. Melos can also read the current track's embedded lyrics directly from MyPlayerGO.",
-    "Choose the current line color for the expanded and desktop cards. Appearance now explains why motion is reduced and links to the relevant setting.",
-    "Improved capsule visibility when opening Start over a browser, kept short lines from pulling the auto-sized capsule to the right, and reduced the risk of an invisible capsule blocking clicks in exclusive fullscreen.",
-    "When changing lyrics, Melos now distinguishes connection failures, disabled sources, and searches with no matches."
+    "Fixed several cases where Melos reported a failed QQ Music sign-in after you approved the QR code in the QQ mobile app.",
+    "Improved how the taskbar capsule reappears when you open or close the Start menu, especially with a maximized or full-screen app.",
+    "When the capsule sits flush with the bottom-left corner, long lyrics can use more of the space on the left without covering the Start button.",
+    "Fixed an issue where clicking playback controls during full-screen video spanning two displays could bring the secondary taskbar capsule over the video."
   ],
-  "installerFilename": "Melos-Setup-V2.0.26.exe",
-  "portableFilename": "Melos-V2.0.26-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.26-source.zip",
+  "installerFilename": "Melos-Setup-V2.0.27.exe",
+  "portableFilename": "Melos-V2.0.27-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.27-source.zip",
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-Setup-V2.0.26.exe",
-      "size": 129232362,
-      "sha256": "3008997b5135ac8c171da02830d9563a8ffb3604d8de4ab60ce0a7b3da86cf74",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.26/Melos-Setup-V2.0.26.exe"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/Melos-Setup-V2.0.27.exe",
+      "size": 129226578,
+      "sha256": "4418e6784fb1eae5acb2ba28d9d9a0fcae43ee56462427e530e942fc81c626aa",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.27/Melos-Setup-V2.0.27.exe"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-V2.0.26-win-x64.zip",
-      "size": 153657839,
-      "sha256": "f962f82cc7f9aeaf00099c48959c8f4b34eed481b937fcb4a80c80162b16779e",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.26/Melos-V2.0.26-win-x64.zip"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/Melos-V2.0.27-win-x64.zip",
+      "size": 153651382,
+      "sha256": "351b87b5b5d0b933df1f141adaee3f123f97811b9c5345a59c6815d3756695cf",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.27/Melos-V2.0.27-win-x64.zip"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/Melos-V2.0.26-source.zip",
-      "size": 84553228,
-      "sha256": "801598c6d3b62acaed096a1b7cc318637714793b215e196400b35e4a87fa0227"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/Melos-V2.0.27-source.zip",
+      "size": 84562478,
+      "sha256": "99e6413b99448394d05ece39ab5aefc384fa2e64a66c1fd4bed7b80276999d61"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.26/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.27/SHA256SUMS.txt"
   }
 }
