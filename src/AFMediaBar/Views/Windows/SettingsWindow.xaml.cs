@@ -61,7 +61,10 @@ namespace AFMediaBar.Views.Windows
         private readonly SettingsPersistenceService _store;
         private DispatcherTimer? _defaultsRetry;
         private int _defaultsReadAttempts;
-        private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _lastPalette;
+        private (Color Surface, Color Accent, bool Dark, bool HighContrast, bool Fallback, bool Glass)? _lastPalette;
+        // Navigation pages have their own resource scope. Share the geometry with
+        // them, while keeping compact switches in other windows unchanged.
+        private readonly ResourceDictionary _windowGlass = new() { ["AfSettingsSwitchThumbWidth"] = 23d };
         private bool _closed;
         private readonly IServiceScope _pageScope;
         private SurfaceEditHistory? _surfaceEdits;
@@ -123,6 +126,7 @@ namespace AFMediaBar.Views.Windows
             if (AppliedBackdrop == backdrop) return;
             AppliedBackdrop = backdrop;
             SettingsCanvas.Opacity = backdrop.CanvasOpacity;
+            RefreshGlass();
             BackdropChanged?.Invoke(backdrop);
         }
 
@@ -148,10 +152,15 @@ namespace AFMediaBar.Views.Windows
             DataContext = this;
 
             InitializeComponent();
+            BrandZone.Width = GlassRail.Width = RootNavigation.OpenPaneLength;
+            RootNavigation.SizeChanged += NavigationSizeChanged;
+            Resources.MergedDictionaries.Add(_windowGlass);
+            SettingsOverlay.Register(_windowGlass, SettingsSurface);
+            RootNavigation.Navigated += OnPageNavigated;
             ApplyUpdateNavBadge(_updates.CurrentState);
             _normalMinimum = new Size(MinWidth, MinHeight);
             SourceInitialized += (_, _) => FitToMonitor();
-            // WPF centers the requested 840 × 640 before applying our per-monitor size limits.
+            // WPF centers the requested size before applying our per-monitor size limits.
             Loaded += (_, _) => FitToMonitor(keepVisible: true);
             LocationChanged += (_, _) =>
             {
@@ -184,6 +193,8 @@ namespace AFMediaBar.Views.Windows
             RefreshSaveStatus();
             ApplicationThemeManager.Changed += OnThemeChanged;
             SystemParameters.StaticPropertyChanged += OnSystemParameterChanged;
+            HardwarePerformanceTierPolicy.TierChanged += OnGlassPolicyChanged;
+            RenderCapability.TierChanged += OnGlassPolicyChanged;
             appearanceService.Attach(this);
             _pageScope = pageScopeFactory.CreateScope();
             SetServiceProvider(_pageScope.ServiceProvider);
@@ -314,6 +325,7 @@ namespace AFMediaBar.Views.Windows
 
         private void FocusSearch(object sender, ExecutedRoutedEventArgs e)
         {
+            CloseQuickSheet();
             if (RootContentDialog.Content != null) { e.Handled = true; return; }
             if (!SearchInput.IsKeyboardFocusWithin) SearchInput.Focus();
             else if (!SearchPopup.IsOpen) RefreshSearchResults();
@@ -584,6 +596,8 @@ namespace AFMediaBar.Views.Windows
         protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
         {
             base.OnPreviewMouseDown(e);
+            if (QuickSheet.IsVisible && !IsSearchPopupOrigin(e.OriginalSource as DependencyObject, QuickAppearance, QuickSheet))
+                CloseQuickSheet();
             if (!SearchPopup.IsOpen) return;
 
             var origin = e.OriginalSource as DependencyObject;
@@ -615,6 +629,7 @@ namespace AFMediaBar.Views.Windows
 
         protected override void OnClosing(CancelEventArgs e)
         {
+            CloseQuickSheet();
             SearchPopup.IsOpen = false;
             if (RootContentDialog.Content is ContentDialog dialog) dialog.Hide();
             base.OnClosing(e);
@@ -623,6 +638,7 @@ namespace AFMediaBar.Views.Windows
         protected override void OnDeactivated(EventArgs e)
         {
             base.OnDeactivated(e);
+            CloseQuickSheet();
             if (SearchPopup.IsOpen)
                 SearchPopup.IsOpen = false;
 
@@ -960,12 +976,18 @@ namespace AFMediaBar.Views.Windows
             _store.SaveStatusChanged -= SaveStatusChanged;
             ApplicationThemeManager.Changed -= OnThemeChanged;
             SystemParameters.StaticPropertyChanged -= OnSystemParameterChanged;
+            HardwarePerformanceTierPolicy.TierChanged -= OnGlassPolicyChanged;
+            RenderCapability.TierChanged -= OnGlassPolicyChanged;
             _appIconService.IconChanged -= OnApplicationIconChanged;
             _updates.UpdateStateChanged -= OnUpdateStateChanged;
             Translations.LanguageChanged -= OnLanguageChanged;
             _surfaceEdits?.Clear();
             _surfaceEdits = null;
             ViewModel.UpdatePreview(null);
+            _sectionStrip = null;
+            UpdateSectionIndex();
+            RootNavigation.Navigated -= OnPageNavigated;
+            RootNavigation.SizeChanged -= NavigationSizeChanged;
             _pageScope.Dispose();
         }
 
@@ -1027,10 +1049,38 @@ namespace AFMediaBar.Views.Windows
 
         private void OnThemeChanged(ApplicationTheme theme, Color accent) => Dispatcher.InvokeAsync(RefreshGlass);
 
+        private void OnGlassPolicyChanged(object? sender, EventArgs e) =>
+            Dispatcher.InvokeAsync(() => { if (!_closed && QuickSheet.IsVisible) RefreshQuickGlass(); });
+
         private void OnSystemParameterChanged(object? sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(SystemParameters.ClientAreaAnimation))
+                OnGlassPolicyChanged(sender, e);
             if (e.PropertyName == nameof(SystemParameters.HighContrast)) Dispatcher.InvokeAsync(RefreshGlass);
             if (e.PropertyName == nameof(SystemParameters.WorkArea)) Dispatcher.InvokeAsync(() => FitToMonitor(keepVisible: true));
+        }
+
+        // WPF Page can resolve dynamic resources directly from the application. Share the
+        // window layer with each scoped page, without tinting detached players or popups.
+        private void OnPageNavigated(NavigationView sender, NavigatedEventArgs args)
+        {
+            CloseQuickSheet();
+            // Reuse the page's own translated anchors and scroll state. The
+            // index belongs to the active editor, never the previous page.
+            _sectionStrip = args.Page is DisplayModesPage or AppearancePage or LyricsPage or
+                InteractionPage or ApplicationPage or ExtraFeaturesPage or AboutPage &&
+                args.Page is System.Windows.Controls.Page { Content: DependencyObject content }
+                ? FindDescendant<SettingsGroupStrip>(content)
+                : null;
+            UpdateSectionIndex();
+            // SelectedItem itself does not notify. Bind to the live item's
+            // translated content so a language change also updates the title.
+            if (sender.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item =>
+                    item.TargetPageType == args.Page?.GetType()) is { } current)
+                CurrentPageTitle.SetBinding(System.Windows.Controls.TextBlock.TextProperty,
+                    new System.Windows.Data.Binding(nameof(current.Content)) { Source = current });
+            if (args.Page is FrameworkElement page && !page.Resources.MergedDictionaries.Contains(_windowGlass))
+                page.Resources.MergedDictionaries.Add(_windowGlass);
         }
 
         private void RefreshGlass()
@@ -1038,11 +1088,26 @@ namespace AFMediaBar.Views.Windows
             if (_closed) return;
             var theme = SettingsGlassPalette.ResolveSurfaceTheme(ViewModel.PreviewArtwork, followCardPolarity: false);
             var highContrast = SystemParameters.HighContrast;
-            if (_lastPalette == (theme.Surface, theme.Accent, theme.IsDark, highContrast)) return;
+            bool fallback = highContrast || (AppliedBackdrop.Mode == ApplicationBackdropMode.FluentSolid &&
+                AppliedBackdrop.NoticeKey != null);
+            if (QuickSheet.IsVisible) SyncQuickSheet(theme.IsDark);
+            bool glassEnabled = SettingsManager.Current.Appearance.SettingsGlassEnabled;
+            var key = (theme.Surface, theme.Accent, theme.IsDark, highContrast, fallback, glassEnabled);
+            if (_lastPalette == key) return;
 
-            _lastPalette = (theme.Surface, theme.Accent, theme.IsDark, highContrast);
+            bool updateMaterial = _lastPalette is not { } previous || previous.Dark != theme.IsDark || previous.Fallback != fallback ||
+                previous.Glass != glassEnabled;
+            _lastPalette = key;
             // WPF Pages and hosted menus resolve dynamic brushes through the application resource scope.
             SettingsGlassPalette.ApplyWorkspace(Application.Current.Resources, theme.Surface, theme.Accent, theme.IsDark, highContrast);
+            // Only the player samples depend on the cover. Keep the window's neutral
+            // surfaces and any current selection animation in place on a track change.
+            if (!updateMaterial) return;
+            var layers = _windowGlass.MergedDictionaries;
+            var glass = SettingsGlassPalette.CreateWindowGlass(theme.IsDark, fallback, glassEnabled);
+            if (layers.Count == 0) layers.Add(glass);
+            else layers[0] = glass;
+            if (QuickSheet.IsVisible) RefreshQuickGlass();
         }
 
         #region INavigationWindow methods

@@ -219,13 +219,13 @@
 
                         <components:SettingsRow
                             Description="{Binding ViewModel.IdleBrowserDescription}"
+                            IsEnabled="{Binding ViewModel.AllowOtherMediaSources}"
                             Icon="{ui:SymbolIcon ArrowSync24}"
                             Title="{DynamicResource Loc.Media.IdleBrowser.Title}">
                             <ui:ToggleSwitch
                                 AutomationProperties.Name="{DynamicResource Loc.Media.IdleBrowser.Title}"
                                 AutomationProperties.HelpText="{Binding ViewModel.IdleBrowserDescription}"
                                 Style="{StaticResource AfSettingsToggleStyle}"
-                                IsEnabled="{Binding ViewModel.AllowOtherMediaSources}"
                                 IsChecked="{Binding ViewModel.AutoFollowBrowserWhenIdle, Mode=TwoWay}" />
                         </components:SettingsRow>
 
@@ -442,7 +442,7 @@
                                                     Background="{TemplateBinding Background}"
                                                     BorderBrush="{TemplateBinding BorderBrush}"
                                                     BorderThickness="1"
-                                                    CornerRadius="10">
+                                                    CornerRadius="14">
                                                     <ScrollViewer
                                                         x:Name="PART_ContentHost"
                                                         Focusable="False"

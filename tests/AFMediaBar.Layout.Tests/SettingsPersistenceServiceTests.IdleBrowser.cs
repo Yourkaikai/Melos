@@ -90,7 +90,8 @@ public sealed partial class SettingsPersistenceServiceTests
         var page = XDocument.Load(Path.Combine(AppContext.BaseDirectory,
             "../../../../../src/AFMediaBar/Views/Pages/ExtraFeaturesPage.xaml"));
         var toggle = page.Descendants().Single(el => ((string?)el.Attribute("IsChecked"))?.Contains("AutoFollowBrowserWhenIdle") == true);
-        StringAssert.Contains((string)toggle.Attribute("IsEnabled")!, "AllowOtherMediaSources");
+        var owningRow = toggle.Ancestors().Single(el => el.Name.LocalName == "SettingsRow");
+        StringAssert.Contains((string)owningRow.Attribute("IsEnabled")!, "AllowOtherMediaSources");
         Assert.IsNotNull(SettingsSearchIndex.FindTarget("Media.IdleBrowser.Title"));
         foreach (var language in Enum.GetValues<LocalizationLanguage>())
         foreach (var dark in new[] { true, false })

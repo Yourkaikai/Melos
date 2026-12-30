@@ -56,15 +56,23 @@ public sealed class SettingsPreviewContrastTests
     }
 
     [STATestMethod]
-    [DataRow("AfSettingsCompactOptionStyle", "AfSettingsOptionFocusVisualStyle", 7)]
-    [DataRow("AfSettingsVisualOptionStyle", "AfSettingsVisualOptionFocusVisualStyle", 14)]
-    public void Bug294_FocusTracksChangesToTheSelectedRadioButtonWithoutRefocusing(string radioStyle, string focusStyle, int radius)
+    [DataRow("AfSettingsCompactOptionStyle", "AfSettingsOptionFocusVisualStyle", "Segment", 12)]
+    [DataRow("AfSettingsVisualOptionStyle", "AfSettingsVisualOptionFocusVisualStyle", "OptionTile", 14)]
+    public void Bug294_FocusTracksChangesToTheSelectedRadioButtonWithoutRefocusing(
+        string radioStyle, string focusStyle, string faceName, int radius)
     {
         var style = Style("Resources/SettingsComponentResources.xaml", radioStyle);
         var focus = style.Elements().Single(e => (string?)e.Attribute("Property") == "FocusVisualStyle");
         Assert.AreEqual("{DynamicResource " + focusStyle + "}", (string?)focus.Attribute("Value"));
 
         var target = new RadioButton();
+        target.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/AFMediaBar;component/Resources/SettingsComponentResources.xaml", UriKind.Relative)
+        });
+        target.Style = (Style)target.FindResource(radioStyle);
+        target.ApplyTemplate();
+        var face = (Border)target.Template.FindName(faceName, target);
         var adorner = new FocusAdorner(target);
         var frame = adorner.Frame;
         frame.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -76,6 +84,7 @@ public sealed class SettingsPreviewContrastTests
         var outline = (Border)VisualTreeHelper.GetChild(frame, 0);
         var inset = (Border)outline.Child;
         Assert.AreEqual(new CornerRadius(radius), outline.CornerRadius);
+        Assert.AreEqual(face.CornerRadius, outline.CornerRadius);
         Assert.AreEqual(new CornerRadius(radius - 2), inset.CornerRadius);
         Assert.IsFalse(outline.IsHitTestVisible);
         foreach (bool highContrast in new[] { true, false, true })

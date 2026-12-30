@@ -108,7 +108,8 @@ public sealed class SponsorTreatContrastTests
         var view = View();
         var resources = view.Root!.Elements().Single(e => e.Name.LocalName == "Page.Resources");
         var brushes = resources.Elements().Where(e => e.Name.LocalName == "SolidColorBrush");
-        foreach (string name in new[] { "HeroWash", "HeroChipBg", "HeroChipBorder", "HeroChipFg", "EmblemBg",
+        Assert.IsFalse(view.Descendants().Attributes().Any(a => a.Value.Contains("SponsorHeroWashBrush", StringComparison.Ordinal)));
+        foreach (string name in new[] { "HeroChipBg", "HeroChipBorder", "HeroChipFg", "EmblemBg",
                      "EmblemBorder", "EmblemFg", "TreatActiveBorder", "WhisperBorder" })
         {
             var brush = brushes.Single(e => e.Attributes().Any(a =>
@@ -118,6 +119,8 @@ public sealed class SponsorTreatContrastTests
         }
         var surface = Style(view, "SponsorTreatButtonStyle").Descendants().Single(e =>
             e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "PillSurface"));
-        Assert.AreEqual("ContentPresenter", surface.Elements().Single().Name.LocalName);
+        Assert.IsFalse(surface.HasElements, "Only the glass surface moves when pressed.");
+        CollectionAssert.AreEqual(new[] { "Border", "ContentPresenter" },
+            surface.Parent!.Elements().Select(e => e.Name.LocalName).ToArray());
     }
 }

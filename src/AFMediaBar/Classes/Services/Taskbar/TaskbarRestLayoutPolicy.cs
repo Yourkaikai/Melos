@@ -303,6 +303,16 @@ public static class TaskbarRestLayoutPolicy
             used = left + width;
         }
 
+        // If a custom order spent the last pixels on a button, prefer one
+        // complete record. Its own circular edge needs no extra end inset.
+        if (visible.Contains(TaskbarRestComponent.Artwork) &&
+            !placements.Any(item => item.Component == TaskbarRestComponent.Artwork))
+        {
+            double diameter = widthOf(TaskbarRestComponent.Artwork);
+            if (double.IsFinite(innerWidth) && diameter > 0 && diameter <= innerWidth)
+                return new([new(TaskbarRestComponent.Artwork, (innerWidth - diameter) / 2, diameter)], innerWidth);
+        }
+
         double offset = (innerWidth - used) / 2;
         for (int i = 0; i < placements.Count; i++)
             placements[i] = placements[i] with { Left = placements[i].Left + offset };

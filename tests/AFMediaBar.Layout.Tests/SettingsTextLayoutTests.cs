@@ -130,7 +130,11 @@ public sealed class SettingsTextLayoutTests
         var pane = window.Descendants().Single(e => (string?)e.Attribute(X + "Name") == "RootNavigation");
         var stack = pane.Descendants().Single(e => (string?)e.Attribute(X + "Name") == "PART_MenuItemsItemsControl").Parent!;
         var gutter = (Thickness)new ThicknessConverter().ConvertFromInvariantString(stack.Attribute("Margin")!.Value)!;
-        var width = (double)pane.Attribute("OpenPaneLength")! - gutter.Left - gutter.Right;
+        var rail = stack.Ancestors().First(e => e.Name.LocalName == "DockPanel");
+        var outer = (Thickness)new ThicknessConverter().ConvertFromInvariantString(rail.Attribute("Margin")!.Value)!;
+        var width = (double)pane.Attribute("OpenPaneLength")! - gutter.Left - gutter.Right - outer.Left - outer.Right;
+        Assert.AreEqual(stack.Attribute("Margin")!.Value, rail.Elements().First().Attribute("Margin")!.Value,
+            "The search bar and destination rows must have the same inset at fractional DPI.");
         var xml = pane.Descendants().Single(e => (string?)e.Attribute("TargetType") == "{x:Type ui:NavigationViewItem}" &&
             e.Name.LocalName == "ControlTemplate");
         xml.SetAttributeValue(XNamespace.Xmlns + "x", X.NamespaceName);
@@ -155,6 +159,14 @@ public sealed class SettingsTextLayoutTests
                 var size = System.Windows.Documents.TextElement.GetFontSize(tab);
                 var weight = System.Windows.Documents.TextElement.GetFontWeight(tab);
                 Assert.IsTrue(Width(title, size, weight) <= slot.ActualWidth, title);
+                // BUG-1394: check the natural label width at the system fallback font too.
+                var label = new TextBlock
+                {
+                    FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+                    FontWeight = weight, FontSize = size, Text = title
+                };
+                label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Assert.IsTrue(Math.Ceiling(label.DesiredSize.Width) + 2 <= slot.ActualWidth, title);
                 Assert.AreEqual(badge, dot.Visibility == Visibility.Visible, title);
                 if (badge)
                     Assert.IsTrue(dot.TranslatePoint(default, slot).X + dot.ActualWidth <= 0, title);

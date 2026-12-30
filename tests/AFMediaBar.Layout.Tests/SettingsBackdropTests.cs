@@ -73,7 +73,7 @@ public sealed class SettingsBackdropTests
         var state = WindowBackdropPolicy.ResolveSettings(choice, build, false, false, true, true, true);
         Assert.AreEqual(expected, state.Mode);
         Assert.AreEqual(tint, state.UsesLegacyTint);
-        Assert.AreEqual(tint ? 0.90 : 0.96, state.CanvasOpacity);
+        Assert.AreEqual(tint ? 0.84 : 0.76, state.CanvasOpacity);
         Assert.AreEqual(reason == null ? null : "Appearance.Backdrop." + reason, state.NoticeKey);
         foreach (bool dark in new[] { false, true })
         {

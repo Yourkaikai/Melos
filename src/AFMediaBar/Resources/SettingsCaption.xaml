@@ -4,6 +4,68 @@
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     xmlns:windows="clr-namespace:AFMediaBar.Views.Windows">
 
+    <!-- One silhouette for the settings lens and the window command group. -->
+    <Style x:Key="AfCaptionGlass" TargetType="Border">
+        <Setter Property="Height" Value="34" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="CornerRadius" Value="17" />
+        <Setter Property="Background" Value="{DynamicResource AfSettingsGlassPaneBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsGlassEdgeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <Style x:Key="AfCaptionGlyph" TargetType="Path">
+        <Setter Property="Width" Value="14" />
+        <Setter Property="Height" Value="14" />
+        <Setter Property="HorizontalAlignment" Value="Center" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="StrokeThickness" Value="1.25" />
+        <Setter Property="StrokeLineJoin" Value="Round" />
+        <Setter Property="StrokeStartLineCap" Value="Round" />
+        <Setter Property="StrokeEndLineCap" Value="Round" />
+    </Style>
+
+    <Style x:Key="AfCaptionOptionsFocus" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <!-- The visible circle is smaller than its transparent hit area. -->
+                    <Ellipse Margin="4" IsHitTestVisible="False" StrokeThickness="1.5"
+                             Stroke="{DynamicResource AfSettingsFocusBrush}" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfCaptionOptions" TargetType="ui:Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource AfCaptionOptionsFocus}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ui:Button">
+                    <Grid Background="Transparent">
+                        <Border x:Name="Surface" Width="26" Height="26" CornerRadius="13"
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path x:Name="Glyph" Style="{StaticResource AfCaptionGlyph}"
+                                  Stroke="{TemplateBinding Foreground}"
+                                  Data="M1.5,4 H7.5 M11.5,4 H12.5 M9.5,2 A2,2 0 1 1 9.5,6 A2,2 0 1 1 9.5,2 Z
+                                        M1.5,10 H2.5 M6.5,10 H12.5 M4.5,8 A2,2 0 1 1 4.5,12 A2,2 0 1 1 4.5,8 Z" />
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsCaptionHoverBrush}" />
+                            <Setter TargetName="Glyph" Property="Stroke" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsCaptionPressedBrush}" />
+                            <Setter TargetName="Glyph" Property="Stroke" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="AfCaptionButton" TargetType="ui:TitleBarButton">
         <Setter Property="Width" Value="36" />
         <Setter Property="Height" Value="30" />
@@ -22,9 +84,7 @@
                     <Grid Background="Transparent">
                         <!-- WPF UI writes Background during native non-client hover (including the Snap target). -->
                         <Border x:Name="Surface" Margin="1,2" CornerRadius="15" Background="{TemplateBinding Background}" />
-                        <Path x:Name="Glyph" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center"
-                              Stroke="{TemplateBinding ButtonsForeground}" StrokeThickness="1.25"
-                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        <Path x:Name="Glyph" Style="{StaticResource AfCaptionGlyph}" Stroke="{TemplateBinding ButtonsForeground}" />
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="ButtonType" Value="Minimize">
@@ -68,9 +128,8 @@
         <Grid x:Name="PART_MainGrid" Background="Transparent">
             <ContentPresenter x:Name="PART_Icon" Visibility="Collapsed" />
             <Grid HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Border CornerRadius="18" Padding="3,1"
-                        Background="{DynamicResource AfSettingsCardFillBrush}" BorderBrush="{DynamicResource AfSettingsStrokeBrush}" BorderThickness="1">
-                    <StackPanel Orientation="Horizontal">
+                <Border x:Name="CaptionGlass" Style="{StaticResource AfCaptionGlass}" Padding="3,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <ui:TitleBarButton x:Name="PART_HelpButton" ButtonType="Help" Style="{StaticResource AfCaptionButton}" Visibility="Collapsed" />
                         <ui:TitleBarButton x:Name="PART_MinimizeButton" ButtonType="Minimize" Style="{StaticResource AfCaptionButton}"
                                            AutomationProperties.AutomationId="TitleBarMinimizeButton" ToolTip="{DynamicResource Loc.Settings.Window.Minimize}" />
@@ -80,8 +139,6 @@
                                            AutomationProperties.AutomationId="TitleBarCloseButton" ToolTip="{DynamicResource Loc.Settings.Window.Close}" />
                     </StackPanel>
                 </Border>
-                <Border Margin="1" CornerRadius="17" BorderThickness="0,1,0,0"
-                        BorderBrush="{DynamicResource AfSettingsCardSheenBrush}" IsHitTestVisible="False" />
             </Grid>
         </Grid>
         <ControlTemplate.Triggers>

@@ -3,6 +3,7 @@
     x:ClassModifier="internal"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:components="clr-namespace:AFMediaBar.Components"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     Title="{DynamicResource Loc.FloatingCapsule.Title}"
     Width="312" SizeToContent="Height" WindowStyle="None" ResizeMode="NoResize"
@@ -20,7 +21,8 @@
         </Style>
     </Window.Resources>
     <Border x:Name="Sheet" Background="{DynamicResource AfSettingsPopupBrush}"
-            CornerRadius="17" BorderBrush="{DynamicResource AfSettingsStrokeBrush}" BorderThickness="1" Padding="18,12,18,16">
+            components:SettingsOverlay.Material="{DynamicResource AfSettingsSheetBrush}"
+            CornerRadius="24" BorderBrush="{DynamicResource AfSettingsGlassEdgeBrush}" BorderThickness="1" Padding="18,12,18,16">
         <StackPanel>
             <DockPanel Margin="0,0,-6,14">
                 <ui:Button x:Name="DismissButton" DockPanel.Dock="Right" Click="Dismiss_Click"

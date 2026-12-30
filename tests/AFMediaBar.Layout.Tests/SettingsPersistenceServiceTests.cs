@@ -495,6 +495,33 @@ public sealed partial class SettingsPersistenceServiceTests
     }
 
     [TestMethod]
+    public void SettingsGlassCanStayOffAcrossThemeChangesAndReloadUntilAppearanceReset()
+    {
+        using var language = new LocalizationService();
+        using (var writer = new SettingsPersistenceService(_directory))
+        {
+            writer.Initialize();
+            Assert.IsTrue(SettingsManager.Current.Appearance.SettingsGlassEnabled);
+            var page = new AppearanceViewModel(language);
+            SettingsManager.SetAppearanceSettings(SettingsManager.Current.Appearance with { SettingsGlassEnabled = false });
+            page.ApplicationThemeMode = ApplicationThemeMode.Dark;
+            page.FontWeight = 700;
+            Assert.IsFalse(SettingsManager.Current.Appearance.SettingsGlassEnabled);
+            writer.Flush();
+        }
+
+        SettingsManager.ResetAll();
+        Assert.IsTrue(SettingsManager.Current.Appearance.SettingsGlassEnabled);
+        using var reader = new SettingsPersistenceService(_directory);
+        reader.Initialize();
+        Assert.IsFalse(SettingsManager.Current.Appearance.SettingsGlassEnabled);
+        Assert.AreEqual(ApplicationThemeMode.Dark, SettingsManager.Current.Appearance.ApplicationThemeMode);
+        Assert.AreEqual(700, SettingsManager.Current.Appearance.FontWeight);
+        SettingsManager.ResetAppearance();
+        Assert.IsTrue(SettingsManager.Current.Appearance.SettingsGlassEnabled);
+    }
+
+    [TestMethod]
     public void AppearanceAccentAndMaterialFieldsNormalizeWithoutRelyingOnMissingFields()
     {
         // 外观这三项是纯新增字段：文件里没有它们，因此必须是文档化的默认值（跟随系统、默认色、浓度 60%），
@@ -512,6 +539,7 @@ public sealed partial class SettingsPersistenceServiceTests
         service.Initialize();
 
         var loaded = SettingsManager.Current.Appearance.Normalize();
+        Assert.IsTrue(loaded.SettingsGlassEnabled);
         Assert.AreEqual(ApplicationBackdropMode.Acrylic, loaded.BackdropMode);
         Assert.AreEqual(700, loaded.FontWeight);
         Assert.AreEqual(AccentColorMode.System, loaded.AccentColorMode);

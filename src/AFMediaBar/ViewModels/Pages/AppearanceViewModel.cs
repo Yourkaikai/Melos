@@ -415,6 +415,7 @@ public partial class AppearanceViewModel : ObservableObject, IDisposable
         BackdropTintOpacityPercent)
     {
         CustomPlayerFont = CustomPlayerFont,
+        SettingsGlassEnabled = SettingsManager.Current.Appearance.SettingsGlassEnabled,
         ApplyFontsToPlayerAndLyrics = ApplyFontsToPlayerAndLyrics
     });
 

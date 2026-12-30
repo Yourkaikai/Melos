@@ -116,6 +116,9 @@ public readonly record struct AppearanceSettings(
     /// </summary>
     public bool ApplyFontsToPlayerAndLyrics { get; init; } = true;
 
+    /// <summary>仅控制设置界面的玻璃效果，旧配置默认开启。 / Glass on settings surfaces only, enabled for existing profiles.</summary>
+    public bool SettingsGlassEnabled { get; init; } = true;
+
     /// <summary>优先用于播放文字的系统字体，空值沿用预设。 / Installed player typeface, or empty to use the presets.</summary>
     public string CustomPlayerFont { get; init; } = string.Empty;
 

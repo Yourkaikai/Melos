@@ -78,7 +78,10 @@ internal readonly record struct CapsulePreviewLayout(
         // Fit the actual capsule first. A different monitor's slider limits must not change which buttons survive.
         var (metrics, leading, gap, height) = Measure(settings, parts);
         if (width < height)
-            return new([], false, false, idle, Trimmed: true);
+        {
+            bool disc = width >= TaskbarRestMetrics.MinimumRecordSlotDip && parts.Contains(TaskbarRestComponent.Artwork);
+            return new(disc ? [TaskbarRestComponent.Artwork] : [], false, false, idle, Trimmed: true);
+        }
         int before = parts.Count;
         var fit = metrics.Fit(parts, !idle, width, leading, measuredTextWidth: 0, gap);
         if (fit.IconsOnly)

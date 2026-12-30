@@ -49,6 +49,34 @@ public static class TaskbarFreeRangeCalculator
         return result.Where(range => range.Length > 0).ToArray();
     }
 
+    internal const int HardGapPixels = 1;
+
+    // BUG-1407: the worker has already excluded all obstacles plus a physical
+    // pixel. Only spend the remaining decorative margin after stabilizing those
+    // bounds. Do not charge it a second time at the screen or a live button.
+    internal readonly record struct DockMargins(int Length, int Edge, double Dpi, LiveButtons Buttons)
+    {
+        internal IReadOnlyList<TaskbarPrimaryRange> ForDisplay(IReadOnlyList<TaskbarPrimaryRange> slots) =>
+            Dpi > 0 ? slots.Select(Fit).Where(slot => slot.Length > 0).ToArray() : slots;
+
+        internal TaskbarPrimaryRange Fit(TaskbarPrimaryRange slot)
+        {
+            if (Dpi <= 0 || slot.Length <= 0) return slot; // vertical uses the worker's original margins
+            int minimum = (int)Math.Ceiling(TaskbarRestMetrics.MinimumRecordSlotDip * Dpi);
+            if (slot.Length < minimum) return default;
+            int gap = TaskbarOccupiedAreaProbe.ResolveOccupiedGapPixels(Dpi) - HardGapPixels;
+            int left = slot.Start <= Edge || slot.Start == Buttons.Search?.End || slot.Start == Buttons.Start?.End ? 0 : gap;
+            int right = slot.End >= Length - Edge || slot.End == Buttons.Start?.Start || slot.End == Buttons.Search?.Start ? 0 : gap;
+            int spare = slot.Length - minimum;
+            if (left + right > spare)
+            {
+                left = Math.Min(left, right == 0 ? spare : spare / 2);
+                right = spare - left;
+            }
+            return new(slot.Start + left, slot.End - right);
+        }
+    }
+
     /// <summary>
     /// 按位置偏好在空闲区间里挑一个：Start 取第一个**放得下**的区间，End 取最后一个放得下的，Center 取最长的。
     ///
@@ -69,12 +97,15 @@ public static class TaskbarFreeRangeCalculator
     public static TaskbarPrimaryRange Select(
         IReadOnlyList<TaskbarPrimaryRange> ranges,
         TaskbarBarPosition position,
-        int requiredPrimaryPixels)
+        int requiredPrimaryPixels) => Select(ranges, position, requiredPrimaryPixels, default);
+
+    private static TaskbarPrimaryRange Select(IReadOnlyList<TaskbarPrimaryRange> ranges,
+        TaskbarBarPosition position, int requiredPrimaryPixels, DockMargins margins)
     {
         if (ranges.Count == 0)
             return default;
 
-        var longest = ranges.OrderByDescending(range => range.Length).First();
+        var longest = ranges.OrderByDescending(range => margins.Fit(range).Length).First();
         if (requiredPrimaryPixels <= 0)
         {
             return position switch
@@ -85,14 +116,14 @@ public static class TaskbarFreeRangeCalculator
             };
         }
 
-        var fitting = ranges.Where(range => range.Length >= requiredPrimaryPixels).ToArray();
+        var fitting = ranges.Where(range => margins.Fit(range).Length >= requiredPrimaryPixels).ToArray();
         if (fitting.Length == 0)
             return longest;
 
         return position switch
         {
             TaskbarBarPosition.End => fitting[^1],
-            TaskbarBarPosition.Center => fitting.OrderByDescending(range => range.Length).First(),
+            TaskbarBarPosition.Center => longest,
             _ => fitting[0]
         };
     }
@@ -194,7 +225,8 @@ public static class TaskbarFreeRangeCalculator
         TaskbarPrimaryRange? previousSelection,
         ref IReadOnlyList<TaskbarPrimaryRange>? expansionProbe,
         double? preferredCenterPixel = null,
-        TaskbarPrimaryRange? liveStart = null)
+        TaskbarPrimaryRange? liveStart = null,
+        DockMargins margins = default)
     {
         // Never pin recovery to a saved anchor that Start now occupies.
         ranges = LimitSlots(ranges, liveStart);
@@ -206,9 +238,18 @@ public static class TaskbarFreeRangeCalculator
         static bool Contains(TaskbarPrimaryRange range, double? point) =>
             point >= range.Start && point < range.End;
         var preferred = position == TaskbarBarPosition.Center && preferredCenterPixel.HasValue
-            ? ranges.FirstOrDefault(range => range.Length >= requiredPrimaryPixels && Contains(range, preferredCenterPixel))
+            ? ranges.FirstOrDefault(range =>
+            {
+                var fitted = margins.Fit(range);
+                return fitted.Length >= requiredPrimaryPixels && Contains(fitted, preferredCenterPixel);
+            })
             : default;
-        var selected = preferred.Length > 0 ? preferred : Select(ranges, position, requiredPrimaryPixels);
+        var selected = preferred.Length > 0 ? preferred : Select(ranges, position, requiredPrimaryPixels, margins);
+        if (margins.Dpi > 0 && margins.Fit(selected).Length == 0)
+        {
+            expansionProbe = null;
+            return default;
+        }
         // A moving group can take pixels on one side while apparently releasing
         // pixels on the other. Only the intersection is safe on the first sample.
         if (previousSelection.HasValue && !previousSafe && Intersect(previous, selected) is { Length: > 0 } sharedSlot)
@@ -217,9 +258,9 @@ public static class TaskbarFreeRangeCalculator
             previousSafe = true;
         }
         bool returnToEdge = position is TaskbarBarPosition.Start or TaskbarBarPosition.End &&
-            selected.Length >= requiredPrimaryPixels && (selected.End <= previous.Start || selected.Start >= previous.End);
-        bool returning = returnToEdge || (preferred.Length > 0 && !Contains(previous, preferredCenterPixel));
-        if (!returning && previousSafe && previous.Length >= requiredPrimaryPixels && selected.Length <= previous.Length)
+            margins.Fit(selected).Length >= requiredPrimaryPixels && (selected.End <= previous.Start || selected.Start >= previous.End);
+        bool returning = returnToEdge || (preferred.Length > 0 && !Contains(margins.Fit(previous), preferredCenterPixel));
+        if (!returning && previousSafe && margins.Fit(previous).Length >= requiredPrimaryPixels && selected.Length <= previous.Length)
         {
             expansionProbe = null;
             return previous;
@@ -240,13 +281,13 @@ public static class TaskbarFreeRangeCalculator
                     .Where(range => previous.Length == 0
                         ? range.Length >= reopenWidth && (preferred.Length == 0 || Contains(range, preferredCenterPixel))
                         : returning
-                        ? range.Length >= requiredPrimaryPixels && (returnToEdge || Contains(range, preferredCenterPixel))
+                        ? margins.Fit(range).Length >= requiredPrimaryPixels && (returnToEdge || Contains(margins.Fit(range), preferredCenterPixel))
                         : range.Length > previous.Length)
                     .ToArray();
                 if (shared.Length > 0)
                 {
                     expansionProbe = null;
-                    return Select(shared, position, requiredPrimaryPixels);
+                    return Select(shared, position, requiredPrimaryPixels, margins);
                 }
             }
             expansionProbe = ranges;

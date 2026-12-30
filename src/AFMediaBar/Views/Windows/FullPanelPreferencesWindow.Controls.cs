@@ -107,12 +107,12 @@ public partial class FullPanelPreferencesWindow
         // Use the arranged track, including fractional-DPI rounding, for equal end insets.
         double travel = track.ActualWidth > 0 && knob.ActualWidth > 0
             ? Math.Max(0, track.ActualWidth - knob.ActualWidth - knob.Margin.Left - knob.Margin.Right)
-            : 14; // A collapsed row has not been arranged yet (32 - 12 - 2 × 3).
-        var slideDuration = TimeSpan.FromMilliseconds(160);
+            : 14; // A collapsed row has not been arranged yet (40 - 20 - 2 × 3).
+        var slideDuration = TimeSpan.FromMilliseconds(285);
         var fadeDuration = motion.FastDuration;
         var offset = EnsureTransform<TranslateTransform>(knob);
         GlassControlMotion.Animate(offset, TranslateTransform.XProperty, enabled ? travel : 0,
-            slideDuration, animate && motion.UseDecorativeEffects, easing: ChoiceSlideEase);
+            slideDuration, animate && motion.UseDecorativeEffects, easing: SettingsSpring.Instance);
         GlassControlMotion.Animate(track, OpacityProperty, enabled ? 1 : 0, fadeDuration, animate, easing: SmoothOutEase);
         if (knobOn != null)
             GlassControlMotion.Animate(knobOn, OpacityProperty, enabled ? 1 : 0, fadeDuration, animate, easing: SmoothOutEase);

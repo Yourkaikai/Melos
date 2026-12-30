@@ -450,7 +450,7 @@ public sealed class Rc5UserReportsRegressionTests
             "TaskbarWindow must pause spectrum/loopback audio sampling while a fullscreen game is focused.");
         Assert.IsTrue(taskbarCode.Contains("!IsTaskbarPresentationSuspended && !_fullscreenGameFocused && MediaControl.IsPerformanceComponentVisible", StringComparison.Ordinal),
             "TaskbarWindow must pause performance/GPU PDH metric subscriptions while a fullscreen game is focused.");
-        Assert.IsTrue(taskbarCode.Contains("if (_fullscreenGameFocused && _hasSafePlacement)", StringComparison.Ordinal),
-            "RefreshTaskbarButtons must defer Explorer UIA invalidations while a fullscreen game is focused.");
+        Assert.IsTrue(taskbarCode.Contains("if (_fullscreenCoversTaskbar && _hasSafePlacement)", StringComparison.Ordinal),
+            "Defer UIA for a covered taskbar only. A visible taskbar on another monitor still needs to avoid icons.");
     }
 }

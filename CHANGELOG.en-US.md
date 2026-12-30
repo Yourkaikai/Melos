@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.29
+
+- Settings has a new blue-gray glass background. Open Application theme in the top right to switch between light and dark, follow the system, or turn off Glass effects for a solid background.
+- Updated the sidebar, search box and menus. Hover, pressed and keyboard focus states make it easier to see which option you are changing.
+- The expanded card and floating capsule settings now share your theme and glass preferences.
+- With Avoid taskbar icons enabled, the horizontal capsule shrinks as new apps take up space. It keeps a clickable record visible when possible and expands again when space opens up.
+- Fixed a sizing issue that could cut off the song title after the record expanded. Your width and font size preferences also survive track changes.
+- When a game or video fills one monitor, the capsule on the other still adjusts to changes in taskbar icons.
+
 ## V2.0.28
 
 - Improved capsule recovery when you close Start or Windows Search during playback. The capsule could stay hidden or stop responding to clicks.

@@ -1343,6 +1343,8 @@ namespace AFMediaBar.Components
             bool verticalTaskbar = mode == WindowMode.Taskbar && orientation == LayoutOrientation.Vertical;
             bool surfaceChanged = _currentMode != mode;
             bool enteringVertical = verticalTaskbar && (surfaceChanged || !_isVertical);
+            if (verticalTaskbar || mode != WindowMode.Taskbar)
+                SongImageDropShadow.Visibility = Visibility.Visible;
             if (enteringVertical)
             {
                 StopMarqueeAnimations();
@@ -1779,6 +1781,14 @@ namespace AFMediaBar.Components
                 return;
             }
 
+            // Keep the preset and desired size intact. Only the rendered shell
+            // contracts on the cross axis while there is room for one record.
+            if (_currentMode == WindowMode.Taskbar && CurrentLayout is { } horizontal)
+            {
+                var height = FittedHeight(primaryLength, horizontal.Canvas.Height);
+                if (MainBorder.Height != height) MainBorder.Height = height;
+            }
+
             // 先按封面自身的比例纠正封面框：下面的文字起点与整条宽度都按封面右缘计算，封面宽度必须是最终值。
             // The artwork box is corrected to the artwork's own aspect first, because the text start and the whole length below are derived
             // from the artwork's right edge, which therefore has to be final.
@@ -1813,6 +1823,9 @@ namespace AFMediaBar.Components
             ApplyRestComponentVisibility(layout);
 
             var barHeight = ResolveHorizontalTaskbarHeight();
+            // Let a small record sit cleanly between the other buttons. Its
+            // normal four-DIP shadow would be clipped by the native region.
+            SongImageDropShadow.Visibility = barHeight < NormalTaskbarHeight ? Visibility.Collapsed : Visibility.Visible;
 
             var capsuleRadius = ResolveCapsuleCornerRadius();
             MainBorder.CornerRadius = capsuleRadius;
@@ -2238,6 +2251,8 @@ namespace AFMediaBar.Components
             return new CornerRadius(Math.Clamp(minDim * 0.32, 10, 16));
         }
 
+        private double NormalTaskbarHeight => CurrentLayout?.Canvas.Height ?? TaskbarHorizontalLayout.HeightDip;
+
         private double ResolveHorizontalTaskbarHeight() => MainBorder.Height > 0
             ? MainBorder.Height
             : TaskbarHorizontalLayout.HeightDip;
@@ -2462,10 +2477,18 @@ namespace AFMediaBar.Components
         /// <param name="primaryLength">媒体栏当前长度（DIP）。/ Current bar length in DIP.</param>
         private TaskbarRestLayout ResolveRestLayout(in TaskbarExperienceSettings experience, double primaryLength)
         {
-            if (primaryLength < ResolveHorizontalTaskbarHeight())
-                return new TaskbarRestLayout([], 0);
-
             var visibility = ResolveRestVisibility(experience);
+            if (primaryLength < NormalTaskbarHeight)
+            {
+                if (primaryLength < MinimumRecordSlotDip ||
+                    !TaskbarRestLayoutPolicy.IsVisible(TaskbarRestComponent.Artwork, visibility))
+                    return new TaskbarRestLayout([], 0);
+
+                var inner = primaryLength - MainBorder.BorderThickness.Left - MainBorder.BorderThickness.Right;
+                var disc = SongImageBorder.Width;
+                return new TaskbarRestLayout([new(TaskbarRestComponent.Artwork, (inner - disc) / 2, disc)], primaryLength);
+            }
+
             var metrics = ResolveRestMetrics(experience.Density);
             var visible = TaskbarRestLayoutPolicy.ResolveOrder(experience.RestComponentOrder)
                 .Where(component => TaskbarRestLayoutPolicy.IsVisible(component, visibility)).ToList();
@@ -4327,7 +4350,12 @@ namespace AFMediaBar.Components
                     .ResolveOrder(experience.RestComponentOrder)
                     .Where(component => TaskbarRestLayoutPolicy.IsVisible(component, restVisibility))
                     .ToArray();
-                var metrics = ResolveRestMetrics(experience.Density);
+                // A track or font change in a tight slot still requests the full
+                // cover footprint so both Fixed and FollowContent can recover.
+                var metrics = ResolveRestMetrics(experience.Density) with
+                {
+                    ArtworkWidth = ResolveTaskbarDiscSize(NormalTaskbarHeight)
+                };
                 var sectionGap = TaskbarExperiencePolicy.ResolveSectionGap(experience.Density, experience.ComponentSpacingDip);
                 // 悬停层下限属于媒体文字组件：它只把文字区撑到"悬停控件放得下"，不再另算一段宽度。
                 // The hover-layer minimum belongs to the media text component: it only widens the text region enough for the hover controls
@@ -4340,7 +4368,7 @@ namespace AFMediaBar.Components
                 bool artworkVisible = visibleComponents.Contains(TaskbarRestComponent.Artwork);
                 double ContentWidth(double availableTextWidth) => TaskbarExperiencePolicy.CalculateRestWidth(
                     visibleComponents,
-                    GetTaskbarLeadingInset(artworkVisible),
+                    HorizontalLeadingInset(NormalTaskbarHeight, artworkVisible),
                     Math.Max(availableTextWidth, hoverMinimum),
                     TaskbarTrailingMargin,
                     sectionGap,
@@ -4355,7 +4383,7 @@ namespace AFMediaBar.Components
                     contentWidth = Math.Max(contentWidth, PreferredConnectedCapsuleLengthDip);
                 _minimumPrimaryLength = ContentWidth(0);
                 _measuredArtworkFootprint = artworkVisible
-                    ? GetTaskbarLeadingInset(true) + metrics.WidthOf(TaskbarRestComponent.Artwork) : 0;
+                    ? HorizontalLeadingInset(NormalTaskbarHeight, true) + metrics.WidthOf(TaskbarRestComponent.Artwork) : 0;
                 // Keep the full line request. Only the host knows the live safe slot and can
                 // restore the requested width when taskbar icons move out of the way.
                 request = request with

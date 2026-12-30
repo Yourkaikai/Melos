@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Components;
 using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -109,9 +110,8 @@ public sealed class SettingsGlassPaletteTests
                     foreach (var key in RequiredSurfaceAndControlKeys)
                         Assert.IsInstanceOfType<Brush>(resources[key], $"Missing brush '{key}' for {name} (dark={dark})");
 
-                    Assert.IsInstanceOfType<double>(resources["AfSettingsSceneOpacity"]);
-                    var sceneOpacity = (double)resources["AfSettingsSceneOpacity"];
-                    Assert.AreEqual(0d, sceneOpacity, $"Solid Settings workspace must keep decorative scene disabled (dark={dark})");
+                    Assert.AreSame(Brushes.Transparent, resources["AfSettingsSceneBaseBrush"],
+                        "The application palette must not apply a window-specific background.");
                     Assert.IsInstanceOfType<SolidColorBrush>(resources["AfSettingsCanvasBrush"]);
                     Assert.IsInstanceOfType<SolidColorBrush>(resources["AfSettingsCardFillBrush"]);
                     Assert.IsInstanceOfType<SolidColorBrush>(resources["AfSettingsMenuSurfaceBrush"]);
@@ -300,7 +300,7 @@ public sealed class SettingsGlassPaletteTests
         Assert.AreSame(SystemColors.HighlightBrush, resources["AfSettingsPopupSelectedBrush"]);
         Assert.AreSame(Brushes.Transparent, resources["AfSettingsPopupSheenBrush"]);
         Assert.AreSame(Brushes.Transparent, resources["AfSettingsCardSheenBrush"]);
-        Assert.AreEqual(0d, (double)resources["AfSettingsSceneOpacity"]);
+        Assert.AreSame(Brushes.Transparent, resources["AfSettingsSceneBaseBrush"]);
     }
 
     [TestMethod]
@@ -627,6 +627,169 @@ public sealed class SettingsGlassPaletteTests
         thread.Join();
         if (failure is not null)
             throw new AssertFailedException($"PopupScrollViewer STA check failed: {failure}", failure);
+    }
+
+    [STATestMethod]
+    public void WindowGlass_OnlyTintsTheMainSettingsWindowAndClearsOnFallback()
+    {
+        var theme = new SettingsGlassPalette.SurfaceTheme(Colors.MidnightBlue, Colors.Teal, true, false);
+        var window = SettingsGlassPalette.CreateWindowGlass(theme.IsDark, solidFallback: false);
+        foreach (Brush brush in window.Values)
+            Assert.IsTrue(brush.IsFrozen);
+        Assert.IsFalse(window.Contains("AfSettingsMenuSurfaceBrush"));
+        Assert.IsFalse(window.Contains("AfSettingsPreviewBrush"));
+        Assert.IsFalse(window.Contains("AfSettingsCapsuleBrush"));
+
+        var layers = new ResourceDictionary();
+        SettingsGlassPalette.ApplyWorkspace(layers, theme.Surface, theme.Accent, dark: true, highContrast: true);
+        var overlay = new ResourceDictionary();
+        overlay.MergedDictionaries.Add(window);
+        layers.MergedDictionaries.Add(overlay);
+        overlay.MergedDictionaries[0] = SettingsGlassPalette.CreateWindowGlass(theme.IsDark, solidFallback: true);
+        Assert.AreSame(Brushes.Transparent, layers["AfSettingsGlassFieldBrush"]);
+        Assert.AreSame(Brushes.Transparent, layers["AfSettingsGlassSidebarBrush"]);
+        Assert.AreSame(SystemColors.WindowBrush, layers["AfSettingsGlassPaneBrush"]);
+        Assert.AreSame(SystemColors.WindowTextBrush, layers["AfSettingsGlassEdgeBrush"]);
+        Assert.AreSame(SystemColors.WindowTextBrush, layers["AfSettingsSheetEdgeBrush"]);
+        Assert.AreSame(SystemColors.WindowTextBrush, layers["AfSettingsPrimaryTextBrush"]);
+    }
+
+    [STATestMethod]
+    public void WindowGlass_CompositedRailAndPaneKeepTextReadableOnBrightAndDarkDesktops()
+    {
+        foreach (bool dark in new[] { false, true })
+        {
+            var glass = SettingsGlassPalette.CreateWindowGlass(dark, solidFallback: false);
+            Brush Get(string key) => (Brush)glass["AfSettings" + key + "Brush"];
+            var tones = SettingsScene.Tones(!dark);
+            var still = SettingsScene.RenderStill(!dark);
+            var flat = new Rect(0, 0, 100, 76);
+            var pane = new Rect(25, 9, 72, 65);
+
+            // The shader and still use only convex interpolation. These colours bound
+            // even peaks between sampled frames, on the most adverse desktop.
+            foreach (var tone in new[] { tones.Blue, tones.Shade, tones.Pearl })
+            foreach (double opacity in new[] { 1d, new SettingsBackdrop(ApplicationBackdropMode.Acrylic).CanvasOpacity })
+            {
+                var visual = new DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                {
+                    dc.DrawRectangle(dark ? Brushes.White : Brushes.Black, null, flat);
+                    dc.PushOpacity(opacity);
+                    dc.DrawRectangle(new SolidColorBrush(Color.FromRgb((byte)tone.X, (byte)tone.Y, (byte)tone.Z)), null, flat);
+                    dc.Pop();
+                    dc.DrawRectangle(Get("GlassField"), null, flat);
+                    dc.DrawRectangle(Get("GlassSidebar"), null, new Rect(0, 0, 23, 76));
+                    dc.DrawRectangle(Get("GlassPane"), null, pane);
+                }
+                var pixels = RenderPixels(visual);
+                // No extra sheen on a flat input. A change in hue comes solely
+                // from the scene underneath, never from a highlight on the card.
+                var rail = Read(pixels, 12, 7);
+                var gap = Read(pixels, 24, 7);
+                var panel = Read(pixels, 48, 10);
+                Assert.AreEqual(rail, Read(pixels, 6, 71));
+                Assert.AreEqual(gap, Read(pixels, 65, 7));
+                Assert.AreEqual(panel, Read(pixels, 90, 62));
+                foreach (var key in new[] { "PrimaryText", "MutedText", "SubtleText" })
+                foreach (var behind in new[] { rail, gap, panel })
+                {
+                    var ink = ((SolidColorBrush)Get(key)).Color;
+                    double contrast = PanelArtworkPalettePolicy.ContrastRatio(ink, behind);
+                    Assert.IsTrue(contrast >= 4.5,
+                        $"dark={dark}, {key} on {behind}, opacity={opacity:F2}, tone={tone}: {contrast:F2}");
+                }
+            }
+
+            byte[]? reference = null;
+            foreach (var (name, cover) in TenHues)
+            {
+                var workspace = new ResourceDictionary();
+                SettingsGlassPalette.ApplyWorkspace(workspace, cover, cover, dark, highContrast: false);
+                workspace.MergedDictionaries.Add(glass);
+                var visual = new DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                {
+                    dc.DrawRectangle(Get("Canvas"), null, flat);
+                    dc.DrawImage(still, new Rect(-6, -6, 112, 88));
+                    dc.DrawRectangle(Get("GlassField"), null, flat);
+                    dc.DrawRectangle(Get("GlassSidebar"), null, new Rect(0, 0, 23, 76));
+                    dc.DrawRectangle((Brush)workspace["AfSettingsGlassPaneBrush"], null, pane);
+                }
+                var pixels = RenderPixels(visual);
+                if (reference != null) CollectionAssert.AreEqual(reference, pixels, $"Unexpected artwork tint from {name}.");
+                reference = pixels;
+            }
+
+            static Color Read(byte[] pixels, int x, int y)
+            {
+                int i = 4 * (100 * y + x);
+                return Color.FromArgb(pixels[i + 3], pixels[i + 2], pixels[i + 1], pixels[i]);
+            }
+
+            static byte[] RenderPixels(DrawingVisual visual)
+            {
+                var bitmap = new RenderTargetBitmap(100, 76, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(visual);
+                var pixels = new byte[100 * 76 * 4];
+                bitmap.CopyPixels(pixels, 400, 0);
+                return pixels;
+            }
+        }
+    }
+
+    [STATestMethod]
+    public void SilkOpeningFrameHasSoftFoldsAndKeepsTheLowerReadingAreaQuiet()
+    {
+        foreach (bool light in new[] { false, true })
+        {
+            var still = SettingsScene.RenderStill(light);
+            Assert.IsTrue(still.IsFrozen);
+            var width = still.PixelWidth;
+            var height = still.PixelHeight;
+            var data = new byte[width * height * 4];
+            still.CopyPixels(data, width * 4, 0);
+            var next = new byte[data.Length];
+            SettingsScene.RenderStill(light, SettingsScene.OpeningPhase + 0.0045).CopyPixels(next, width * 4, 0);
+            int min = 255, max = 0, largestStep = 0, change = 0;
+            long top = 0, bottom = 0;
+            for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+            {
+                int i = (y * width + x) * 4 + 1;
+                int value = data[i];
+                if (y < height / 3) top += value;
+                if (y >= height - height / 3) bottom += value;
+                min = Math.Min(min, value);
+                max = Math.Max(max, value);
+                if (x > 0) largestStep = Math.Max(largestStep, Math.Abs(value - data[i - 4]));
+                if (y > 0) largestStep = Math.Max(largestStep, Math.Abs(value - data[i - width * 4]));
+                change = Math.Max(change, Math.Abs(value - next[i]));
+            }
+
+            Assert.IsTrue(max - min >= 25, "The silk field disappeared.");
+            Assert.IsTrue(light ? top < bottom : top > bottom, "The bottom must fade into the window ground.");
+            Assert.IsTrue(largestStep <= 12, $"Abrupt reflection edge: {largestStep}.");
+            Assert.IsTrue(change is >= 1 and <= 5, $"Unstable or fixed adjacent frames: {change}.");
+        }
+    }
+
+    [STATestMethod]
+    public void SilkIsScopedToSettingsAndNeverReplacesAForcedSolidSurface()
+    {
+        foreach (bool dark in new[] { false, true })
+        {
+            var scene = SettingsGlassPalette.CreateWindowGlass(dark, false);
+            var ground = (SolidColorBrush)scene["AfSettingsSceneBaseBrush"];
+            Assert.AreEqual(dark, ground.Color.R < 128);
+            foreach (string name in new[] { "GlassSidebar", "GlassPane" })
+            {
+                var brush = (SolidColorBrush)scene["AfSettings" + name + "Brush"];
+                Assert.IsTrue(brush.Color.A is > 0 and < 255, name);
+            }
+            Assert.AreSame(Brushes.Transparent, SettingsGlassPalette.CreateWindowGlass(dark, true)["AfSettingsSceneBaseBrush"]);
+            Assert.IsFalse(SettingsGlassPalette.CreateFlyoutGlass(dark, false).Contains("AfSettingsSceneBaseBrush"));
+        }
     }
 
     private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject

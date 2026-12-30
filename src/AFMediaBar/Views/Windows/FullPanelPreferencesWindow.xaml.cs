@@ -46,7 +46,8 @@ public partial class FullPanelPreferencesWindow : Window
     /// <summary>用户点击打开全屏专注歌词模式并选定目标显示器时触发。 / Raised when the user requests Focus lyrics mode for a specific display target.</summary>
     public event Action<FocusDisplayTarget>? FocusLyricsRequested;
 
-    private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _appliedPalette;
+    private (Color Surface, Color Accent, bool Dark, bool HighContrast, bool Glass)? _appliedPalette;
+    private readonly ResourceDictionary _settingsPalette = new();
     private bool _loading = true;
     private bool _closed;
     private bool _userPositioned;
@@ -300,13 +301,25 @@ public partial class FullPanelPreferencesWindow : Window
 
         var theme = SettingsGlassPalette.ResolveSurfaceTheme(_artworkImage?.Source, followCardPolarity: true);
         var highContrast = SystemParameters.HighContrast;
-        var palette = (theme.Surface, theme.Accent, theme.IsDark, highContrast);
+        bool glassEnabled = SettingsManager.Current.Appearance.SettingsGlassEnabled;
+        var palette = (theme.Surface, theme.Accent, theme.IsDark, highContrast, glassEnabled);
         if (_appliedPalette == palette) return;
 
+        var layers = _settingsPalette.MergedDictionaries;
+        if (layers.Count == 0)
+        {
+            SettingsOverlay.Register(_settingsPalette, SheetSurface);
+            layers.Add(new ResourceDictionary());
+            layers.Add(SettingsGlassPalette.CreateFlyoutGlass(theme.IsDark, highContrast, glassEnabled));
+            Resources.MergedDictionaries.Add(_settingsPalette);
+        }
+        else if (_appliedPalette is not { } previous || previous.Dark != theme.IsDark || previous.HighContrast != highContrast ||
+                 previous.Glass != glassEnabled)
+            layers[1] = SettingsGlassPalette.CreateFlyoutGlass(theme.IsDark, highContrast, glassEnabled);
         _appliedPalette = palette;
-        SettingsGlassPalette.ApplyPanelPreferences(Resources, theme, highContrast);
+        SettingsGlassPalette.ApplyPanelPreferences(layers[0], theme, highContrast);
         RefreshLyricColor(SettingsManager.Current.FullPanelPresentation);
-        SheetShadow.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
+        SheetShadow.Visibility = highContrast || !glassEnabled ? Visibility.Collapsed : Visibility.Visible;
         UpdateNoticeTint.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -1112,6 +1125,7 @@ public partial class FullPanelPreferencesWindow : Window
         SystemEvents.DisplaySettingsChanged -= DisplaySettings_Changed;
         Translations.LanguageChanged -= Language_Changed;
         Closed -= Window_Closed;
+        Resources.MergedDictionaries.Remove(_settingsPalette);
         Resources.Clear();
         Content = null;
     }

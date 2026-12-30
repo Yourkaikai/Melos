@@ -7,8 +7,8 @@
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     xmlns:windows="clr-namespace:AFMediaBar.Views.Windows"
     Title="{Binding ViewModel.ApplicationTitle, Mode=OneWay}"
-    Width="840"
-    Height="640"
+    Width="940"
+    Height="700"
     MinWidth="720"
     MinHeight="496"
     ExtendsContentIntoTitleBar="True"
@@ -41,7 +41,7 @@
             <Style TargetType="ComboBox" BasedOn="{StaticResource AfSettingsSelectStyle}" />
             <Style x:Key="SettingsCategory" TargetType="ui:NavigationViewItem" BasedOn="{StaticResource {x:Type ui:NavigationViewItem}}">
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                <Setter Property="Margin" Value="0,2" />
+                <Setter Property="Margin" Value="0,1" />
             </Style>
             <SolidColorBrush x:Key="ScrollBarThumbFill" Color="{DynamicResource AfSettingsScrollThumbColor}" />
             <Style TargetType="TextBox" BasedOn="{StaticResource AfSettingsInputStyle}" />
@@ -66,460 +66,672 @@
             <ScaleTransform x:Name="NarrowWorkAreaScale" />
         </Grid.LayoutTransform>
         <Grid.RowDefinitions>
-            <RowDefinition Height="58" />
+            <RowDefinition x:Name="CaptionRow" Height="84" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Border x:Name="SettingsCanvas" Grid.RowSpan="3" IsHitTestVisible="False"
-                Background="{DynamicResource AfSettingsCanvasBrush}" />
-        <components:SettingsScene Grid.RowSpan="3" Opacity="{DynamicResource AfSettingsSceneOpacity}" />
-        <Border Grid.RowSpan="3" Background="{DynamicResource AfSettingsWorkspaceSurfaceBrush}" IsHitTestVisible="False" />
-
-        <ui:TitleBar x:Name="TitleBar" Height="50" VerticalAlignment="Center" Margin="0,0,17,0" Template="{StaticResource AfSettingsCaptionTemplate}"
+        <ui:TitleBar x:Name="TitleBar" Height="50" VerticalAlignment="Center" Margin="0,0,18,0" Template="{StaticResource AfSettingsCaptionTemplate}"
                      Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
-        <StackPanel Margin="20,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
-                    Orientation="Horizontal" IsHitTestVisible="False">
-            <Rectangle Width="25" Height="25" Fill="{DynamicResource AfSettingsSubtleTextBrush}">
-                <Rectangle.OpacityMask>
-                    <ImageBrush ImageSource="{Binding TitleBarIconSource}" Stretch="Uniform" />
-                </Rectangle.OpacityMask>
-            </Rectangle>
-            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" FontSize="21" FontWeight="{DynamicResource AppTextMediumFontWeight}"
-                       Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" Text="{DynamicResource Loc.Common.Settings}" />
-        </StackPanel>
+        <!-- The heading and wordmark leave the native drag area available. -->
+        <DockPanel Margin="14,0,14,0" IsHitTestVisible="False">
+            <StackPanel x:Name="BrandZone"
+                        VerticalAlignment="Center" Orientation="Horizontal">
+                <Rectangle Width="30" Height="30" Margin="9,0,0,0" Fill="{DynamicResource AfSettingsPrimaryTextBrush}">
+                    <Rectangle.OpacityMask>
+                        <ImageBrush ImageSource="{Binding TitleBarIconSource}" Stretch="Uniform" />
+                    </Rectangle.OpacityMask>
+                </Rectangle>
+                <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+                    <TextBlock FontFamily="Segoe UI" FontSize="17" FontWeight="SemiBold" Text="Melos" />
+                    <TextBlock FontSize="11.5" Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                               Text="{DynamicResource Loc.Common.Settings}" />
+                </StackPanel>
+            </StackPanel>
+            <Grid Margin="10,0,14,0">
+                <TextBlock x:Name="CurrentPageTitle" Margin="1,0,186,0" VerticalAlignment="Center"
+                           FontSize="25" FontWeight="{DynamicResource AppTextStrongFontWeight}"
+                           Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
+            </Grid>
+        </DockPanel>
 
-        <ui:NavigationView x:Name="RootNavigation" Grid.Row="1" Margin="18,4,14,10"
-                           Background="Transparent" PaneDisplayMode="LeftFluent" OpenPaneLength="168"
-                           Transition="None" TransitionDuration="0">
-            <ui:NavigationView.PaneHeader>
-                <Grid Margin="0,0,0,12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <TextBlock x:Name="SearchNotice" Grid.Row="1" Margin="3,6,3,0" FontSize="12"
-                               TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"
-                               Foreground="{DynamicResource AfSettingsMutedTextBrush}" />
-                    <Border x:Name="SearchSurface" MinHeight="36" CornerRadius="10" BorderThickness="1">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Background" Value="{DynamicResource AfSettingsSearchFillBrush}" />
-                                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
-                                <Style.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeHoverBrush}" />
-                                    </Trigger>
-                                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsFocusBrush}" />
-                                    </Trigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <components:SettingsSearchPanel>
-                            <TextBox x:Name="SearchInput" MinHeight="34" Padding="0" BorderThickness="0" FocusVisualStyle="{x:Null}"
-                                     VerticalContentAlignment="Center" FontSize="12.5"
-                                     AutomationProperties.Name="{DynamicResource Loc.Settings.Search.Placeholder}"
-                                     AutomationProperties.HelpText="{DynamicResource Loc.Settings.Search.KeyboardHelp}"
-                                     TextChanged="OnSearchTextChanged" PreviewKeyDown="OnSearchKeyDown"
-                                     PreviewMouseLeftButtonDown="OnSearchInputPressed"
-                                     LostKeyboardFocus="OnSearchLostFocus" GotKeyboardFocus="OnSearchGotFocus">
-                                <TextBox.Template>
-                                    <ControlTemplate TargetType="TextBox">
-                                        <Grid Background="Transparent">
-                                            <ui:SymbolIcon HorizontalAlignment="Left" VerticalAlignment="Center" Margin="11,0,0,0"
-                                                           FontSize="14" Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
-                                                           Symbol="Search20" IsHitTestVisible="False" />
-                                            <Grid Margin="31,0,2,0" VerticalAlignment="Center">
-                                                <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
-                                                              HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
-                                                <!-- Match the native TextBoxView caret inset. -->
-                                                <TextBlock x:Name="SearchHint" Margin="2,0,0,0" IsHitTestVisible="False" Visibility="Hidden"
-                                                           Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
-                                                           FontSize="{TemplateBinding FontSize}"
-                                                           Text="{DynamicResource Loc.Settings.Search.Placeholder}" />
+        <!-- Anchor to the visible circle. The transparent hit box extends seven units on each side. -->
+        <Border x:Name="QuickAnchor" Panel.ZIndex="2" HorizontalAlignment="Right" Margin="0,0,144,0"
+                Width="{Binding Height, RelativeSource={RelativeSource Self}}">
+            <Border.Style>
+                <Style TargetType="Border" BasedOn="{StaticResource AfCaptionGlass}">
+                    <Setter Property="TextElement.Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsVisible, ElementName=QuickSheet}" Value="True">
+                            <Setter Property="TextElement.Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                            <Setter Property="Background" Value="{DynamicResource AfSettingsSelectionBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsSelectionStrokeBrush}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <ui:Button x:Name="QuickAppearance" Style="{StaticResource AfCaptionOptions}" Margin="-8"
+                       Foreground="{Binding (TextElement.Foreground), ElementName=QuickAnchor}"
+                       HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="ToggleAppearance"
+                       WindowChrome.IsHitTestVisibleInChrome="True"
+                       AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.Theme.Title}"
+                       ToolTip="{DynamicResource Loc.Appearance.Row.Theme.Title}" />
+        </Border>
+
+        <!-- The menus sample one registered surface, including the silk underneath the page. -->
+        <Grid x:Name="SettingsSurface" Grid.RowSpan="2" Panel.ZIndex="-1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="{Binding Height, ElementName=CaptionRow}" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Border x:Name="SettingsCanvas" Grid.RowSpan="3" IsHitTestVisible="False"
+                    Background="{DynamicResource AfSettingsCanvasBrush}">
+                <components:SettingsScene />
+            </Border>
+            <Border Grid.RowSpan="3" Background="{DynamicResource AfSettingsGlassFieldBrush}" IsHitTestVisible="False" />
+            <Border Grid.RowSpan="3" HorizontalAlignment="Left" x:Name="GlassRail"
+                    Background="{DynamicResource AfSettingsGlassSidebarBrush}" IsHitTestVisible="False"
+                        BorderBrush="{DynamicResource AfSettingsSidebarBorderBrush}" BorderThickness="0,0,1,0" />
+
+            <ui:NavigationView x:Name="RootNavigation" Grid.Row="1" Margin="14,4,14,10"
+                               Background="Transparent" PaneDisplayMode="LeftFluent" OpenPaneLength="204"
+                               Transition="None" TransitionDuration="0">
+                <ui:NavigationView.PaneHeader>
+                    <Grid Margin="0,0,0,15">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="SearchNotice" Grid.Row="1" Margin="3,6,3,0" FontSize="12"
+                                   TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"
+                                   Foreground="{DynamicResource AfSettingsMutedTextBrush}" />
+                        <Border x:Name="SearchSurface" MinHeight="34" CornerRadius="15" BorderThickness="1">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource AfSettingsSearchFillBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
+                                    <Style.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeHoverBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsFocusBrush}" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <components:SettingsSearchPanel>
+                                <TextBox x:Name="SearchInput" MinHeight="34" Padding="0" BorderThickness="0" FocusVisualStyle="{x:Null}"
+                                         VerticalContentAlignment="Center" FontSize="12.5"
+                                         AutomationProperties.Name="{DynamicResource Loc.Settings.Search.Placeholder}"
+                                         AutomationProperties.HelpText="{DynamicResource Loc.Settings.Search.KeyboardHelp}"
+                                         TextChanged="OnSearchTextChanged" PreviewKeyDown="OnSearchKeyDown"
+                                         PreviewMouseLeftButtonDown="OnSearchInputPressed"
+                                         LostKeyboardFocus="OnSearchLostFocus" GotKeyboardFocus="OnSearchGotFocus">
+                                    <TextBox.Template>
+                                        <ControlTemplate TargetType="TextBox">
+                                            <Grid Background="Transparent">
+                                                <ui:SymbolIcon HorizontalAlignment="Left" VerticalAlignment="Center" Margin="11,0,0,0"
+                                                               FontSize="14" Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                               Symbol="Search20" IsHitTestVisible="False" />
+                                                <Grid Margin="31,0,2,0" VerticalAlignment="Center">
+                                                    <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                                                  HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
+                                                    <!-- Match the native TextBoxView caret inset. -->
+                                                    <TextBlock x:Name="SearchHint" Margin="2,0,0,0" IsHitTestVisible="False" Visibility="Hidden"
+                                                               Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                               FontSize="{TemplateBinding FontSize}"
+                                                               Text="{DynamicResource Loc.Settings.Search.Placeholder}" />
+                                                </Grid>
                                             </Grid>
-                                        </Grid>
-                                        <ControlTemplate.Triggers>
-                                            <MultiTrigger>
-                                                <MultiTrigger.Conditions>
-                                                    <Condition Property="Text" Value="" />
-                                                    <Condition Property="IsKeyboardFocusWithin" Value="False" />
-                                                </MultiTrigger.Conditions>
-                                                <Setter TargetName="SearchHint" Property="Visibility" Value="Visible" />
-                                            </MultiTrigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </TextBox.Template>
-                            </TextBox>
-                            <Button x:Name="BrowseSections" VerticalAlignment="Center" Margin="0,1,1,1" MinWidth="28" MinHeight="30"
-                                    Click="BrowseSections_Click" Cursor="Hand" Focusable="False"
-                                    ToolTip="{DynamicResource Loc.Settings.Search.Sections}"
-                                    AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,4,0">
-                                    <Border BorderThickness="1,0,0,0"
-                                            Padding="7,0,3,0" VerticalAlignment="Center">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsStacked, RelativeSource={RelativeSource AncestorType=components:SettingsSearchPanel}}" Value="True">
-                                                        <Setter Property="BorderBrush" Value="Transparent" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding Text, ElementName=SearchInput}" Value="">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <TextBlock x:Name="BrowseLabel" Text="{DynamicResource Loc.Settings.Search.Groups}"
-                                                   FontSize="12" Foreground="{DynamicResource AfSettingsMutedTextBrush}" />
-                                    </Border>
-                                    <ui:SymbolIcon x:Name="BrowseGlyph" Symbol="ChevronDown20" FontSize="12"
-                                                   VerticalAlignment="Center" Foreground="{DynamicResource AfSettingsMutedTextBrush}" />
-                                </StackPanel>
-                                <Button.Template>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border x:Name="ButtonSurface" Background="Transparent" CornerRadius="7">
-                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <ControlTemplate.Triggers>
+                                                <MultiTrigger>
+                                                    <MultiTrigger.Conditions>
+                                                        <Condition Property="Text" Value="" />
+                                                        <Condition Property="IsKeyboardFocusWithin" Value="False" />
+                                                    </MultiTrigger.Conditions>
+                                                    <Setter TargetName="SearchHint" Property="Visibility" Value="Visible" />
+                                                </MultiTrigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </TextBox.Template>
+                                </TextBox>
+                                <Button x:Name="BrowseSections" VerticalAlignment="Center" Margin="0,1,1,1" MinWidth="28" MinHeight="30"
+                                        Click="BrowseSections_Click" Cursor="Hand" Focusable="False"
+                                        ToolTip="{DynamicResource Loc.Settings.Search.Sections}"
+                                        AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,4,0">
+                                        <Border BorderThickness="1,0,0,0"
+                                                Padding="7,0,3,0" VerticalAlignment="Center">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsStacked, RelativeSource={RelativeSource AncestorType=components:SettingsSearchPanel}}" Value="True">
+                                                            <Setter Property="BorderBrush" Value="Transparent" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=SearchInput}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock x:Name="BrowseLabel" Text="{DynamicResource Loc.Settings.Search.Groups}"
+                                                       FontSize="12" Foreground="{Binding (TextElement.Foreground), RelativeSource={RelativeSource AncestorType=ContentPresenter}}" />
                                         </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Button.Template>
-                            </Button>
-                        </components:SettingsSearchPanel>
-                    </Border>
-                    <Popup x:Name="SearchPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=SearchSurface}"
-                           HorizontalOffset="-8" VerticalOffset="2" AllowsTransparency="True" Focusable="False">
-                        <Grid Margin="8,5,8,12"
-                              TextOptions.TextFormattingMode="Ideal"
-                              TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
-                            <Border Width="312" Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" CornerRadius="12" IsHitTestVisible="False" SnapsToDevicePixels="False">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="20" Direction="270" Opacity="0.34" ShadowDepth="6" Color="#000000" />
-                                </Border.Effect>
-                            </Border>
-                            <Border Width="312" MaxHeight="324" Padding="5" CornerRadius="12" Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
-                                    BorderBrush="{DynamicResource AfSettingsPopupRimBrush}" BorderThickness="1"
-                                    SnapsToDevicePixels="False">
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="*" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock x:Name="GroupListTitle" Margin="10,6,10,5" Visibility="Collapsed" FontSize="12"
-                                               Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
-                                    <!-- The empty state shares the search field's keyboard focus and its existing clear action. -->
-                                    <StackPanel Grid.Row="1" Panel.ZIndex="1">
-                                        <StackPanel.Style>
-                                            <Style TargetType="StackPanel">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding HasItems, ElementName=SearchResults}" Value="False">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
+                                        <ui:SymbolIcon x:Name="BrowseGlyph" Symbol="ChevronDown20" FontSize="12"
+                                                       VerticalAlignment="Center" Foreground="{Binding (TextElement.Foreground), RelativeSource={RelativeSource AncestorType=ContentPresenter}}" />
+                                    </StackPanel>
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="ButtonSurface" Background="Transparent" CornerRadius="12">
+                                                <ContentPresenter x:Name="BrowseContent" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                  TextElement.Foreground="{DynamicResource AfSettingsMutedTextBrush}" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
+                                                </Trigger>
+                                                <Trigger Property="IsPressed" Value="True">
+                                                    <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsCaptionPressedBrush}" />
+                                                    <Setter TargetName="BrowseContent" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </components:SettingsSearchPanel>
+                        </Border>
+                        <Popup x:Name="SearchPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=SearchSurface}"
+                               HorizontalOffset="0" VerticalOffset="4" AllowsTransparency="True" Focusable="False">
+                            <Grid Margin="14,10,14,18"
+                                  TextOptions.TextFormattingMode="Ideal"
+                                  TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
+                                <Border Width="312" Visibility="{DynamicResource AfPopupShadowVisibility}" Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" CornerRadius="22" IsHitTestVisible="False" SnapsToDevicePixels="False">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="18" Direction="270" Opacity="0.26" ShadowDepth="5" Color="#0C1B30" />
+                                    </Border.Effect>
+                                </Border>
+                                <Border Width="312" MaxHeight="324" Padding="7" CornerRadius="22" Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
+                                        components:SettingsOverlay.Material="{DynamicResource AfSettingsSheetBrush}"
+                                        BorderBrush="{DynamicResource AfSettingsPopupRimBrush}" BorderThickness="1"
+                                        SnapsToDevicePixels="False">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock x:Name="GroupListTitle" Margin="10,6,10,5" Visibility="Collapsed" FontSize="12"
+                                                   Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                                        <!-- The empty state shares the search field's keyboard focus and its existing clear action. -->
+                                        <StackPanel Grid.Row="1" Panel.ZIndex="1">
+                                            <StackPanel.Style>
+                                                <Style TargetType="StackPanel">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasItems, ElementName=SearchResults}" Value="False">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </StackPanel.Style>
+                                            <TextBlock x:Name="SearchEmpty" Margin="10,8,10,5" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
+                                                       AutomationProperties.LiveSetting="Polite" Text="{DynamicResource Loc.Settings.Search.NoResults}" />
+                                            <Button x:Name="SearchRecovery" Content="{DynamicResource Loc.Settings.Search.Sections}"
+                                                    AutomationProperties.Name="{DynamicResource Loc.Settings.Search.Sections}" Click="SearchRecovery_Click" Focusable="False" Cursor="Hand"
+                                                    AutomationProperties.AcceleratorKey="Alt+Down" HorizontalAlignment="Stretch" MinHeight="34"
+                                                    >
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border x:Name="Surface" Padding="10,6" Background="Transparent" CornerRadius="13">
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock x:Name="RecoveryLabel" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" TextWrapping="Wrap"
+                                                                           VerticalAlignment="Center" Foreground="{DynamicResource AfSettingsPopupTextBrush}" />
+                                                                <TextBlock x:Name="RecoveryHint" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" Text="Alt + ↓"
+                                                                           FontSize="12" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                                                            </Grid>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
+                                                                <Setter TargetName="RecoveryLabel" Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                                                <Setter TargetName="RecoveryHint" Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                                            </Trigger>
+                                                            <Trigger Property="IsPressed" Value="True">
+                                                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedBrush}" />
+                                                                <Setter TargetName="RecoveryLabel" Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                                                <Setter TargetName="RecoveryHint" Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
+                                        </StackPanel>
+                                    <ListBox Grid.Row="1" x:Name="SearchResults" BorderThickness="0" Background="Transparent" Focusable="False"
+                                             HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             ScrollViewer.ScrollChanged="OnSearchViewportChanged"
+                                             PreviewMouseLeftButtonDown="OnSearchResultPressed">
+                                        <ListBox.Template>
+                                            <ControlTemplate TargetType="ListBox">
+                                                <ScrollViewer Style="{StaticResource AfPopupScrollViewerStyle}"
+                                                              CanContentScroll="True" Focusable="False">
+                                                    <ItemsPresenter />
+                                                </ScrollViewer>
+                                            </ControlTemplate>
+                                        </ListBox.Template>
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem">
+                                                <Setter Property="Focusable" Value="False" />
+                                                <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
+                                                <Setter Property="AutomationProperties.HelpText" Value="{Binding Subtitle}" />
+                                                <Setter Property="Margin" Value="0,1.5" />
+                                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="ListBoxItem">
+                                                            <Border x:Name="Result" CornerRadius="13" Background="Transparent" SnapsToDevicePixels="False">
+                                                                <Grid>
+                                                                    <Border x:Name="ResultSheen" Margin="1" BorderThickness="0,1,0,0"
+                                                                            BorderBrush="{DynamicResource AfSettingsSelectionSheenBrush}"
+                                                                            CornerRadius="12" Opacity="0" IsHitTestVisible="False" />
+                                                                    <Border x:Name="SelectionMark" Width="3" Height="16" Margin="3,0,0,0"
+                                                                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                                            CornerRadius="1.5" IsHitTestVisible="False" Opacity="0"
+                                                                            Background="{DynamicResource AfSettingsSearchSelectionMarkBrush}" />
+                                                                    <ContentPresenter Margin="10,6" />
+                                                                </Grid>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsSelected" Value="True">
+                                                                    <Setter TargetName="Result" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedBrush}" />
+                                                                    <Setter TargetName="ResultSheen" Property="Opacity" Value="0.72" />
+                                                                    <Setter TargetName="SelectionMark" Property="Opacity" Value="1" />
+                                                                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                                                </Trigger>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="Result" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
+                                                                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                                                </Trigger>
+                                                                <MultiTrigger>
+                                                                    <MultiTrigger.Conditions>
+                                                                        <Condition Property="IsSelected" Value="True" />
+                                                                        <Condition Property="IsMouseOver" Value="True" />
+                                                                    </MultiTrigger.Conditions>
+                                                                    <Setter TargetName="Result" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedHoverBrush}" />
+                                                                    <Setter TargetName="ResultSheen" Property="Opacity" Value="0.88" />
+                                                                </MultiTrigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
                                             </Style>
-                                        </StackPanel.Style>
-                                        <TextBlock x:Name="SearchEmpty" Margin="10,8,10,5" TextWrapping="Wrap"
-                                                   Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
-                                                   AutomationProperties.LiveSetting="Polite" Text="{DynamicResource Loc.Settings.Search.NoResults}" />
-                                        <Button x:Name="SearchRecovery" Content="{DynamicResource Loc.Settings.Search.Sections}"
-                                                AutomationProperties.Name="{DynamicResource Loc.Settings.Search.Sections}" Click="SearchRecovery_Click" Focusable="False" Cursor="Hand"
-                                                AutomationProperties.AcceleratorKey="Alt+Down" HorizontalAlignment="Stretch" MinHeight="34"
-                                                >
+                                        </ListBox.ItemContainerStyle>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel>
+                                                    <TextBlock FontWeight="{DynamicResource AppTextMediumFontWeight}" Text="{Binding Title}" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="ResultSubtitle" Margin="0,2,0,0" FontSize="12" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
+                                                               Text="{Binding Subtitle}" Visibility="{Binding SubtitleVisibility}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                        <Setter TargetName="ResultSubtitle" Property="Foreground" Value="{DynamicResource AfSettingsSearchEmphasisTextBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                        <Setter TargetName="ResultSubtitle" Property="Foreground" Value="{DynamicResource AfSettingsSearchEmphasisTextBrush}" />
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    </Grid>
+                                </Border>
+                                <Border Margin="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AfSettingsPopupSheenBrush}"
+                                        CornerRadius="12" IsHitTestVisible="False" />
+                            </Grid>
+                        </Popup>
+                    </Grid>
+                </ui:NavigationView.PaneHeader>
+                <ui:NavigationView.Template>
+                    <ControlTemplate TargetType="{x:Type ui:NavigationView}">
+                        <DockPanel>
+                            <ItemsControl x:Name="PART_FooterMenuItemsItemsControl" Visibility="Collapsed" />
+                            <Border x:Name="TabPane" DockPanel.Dock="Left" Width="{TemplateBinding OpenPaneLength}" Margin="0,0,10,0"
+                                    VerticalAlignment="Top">
+                                <DockPanel Margin="0,0,14,0">
+                                    <ContentPresenter DockPanel.Dock="Top" Margin="0,0,14,0" Content="{TemplateBinding PaneHeader}" />
+                                    <ScrollViewer x:Name="RailScroll" Style="{StaticResource AfSettingsRailScrollStyle}" Focusable="False">
+                                        <Grid Margin="0,0,14,0">
+                                            <components:SettingsSelectionLens />
+                                            <ItemsControl x:Name="PART_MenuItemsItemsControl" AutomationProperties.AutomationId="NavigationItems"
+                                                          Focusable="False" KeyboardNavigation.DirectionalNavigation="Contained" />
+                                        </Grid>
+                                    </ScrollViewer>
+                                </DockPanel>
+                            </Border>
+                            <ItemsControl x:Name="PageSections" DockPanel.Dock="Left" Focusable="False"
+                                          KeyboardNavigation.DirectionalNavigation="Contained"
+                                          AutomationProperties.Name="{DynamicResource Loc.Settings.Search.Groups}">
+                                <ItemsControl.Style>
+                                    <Style TargetType="ItemsControl">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <Trigger Property="HasItems" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </Trigger>
+                                            <DataTrigger Binding="{Binding Items.Count, RelativeSource={RelativeSource Self}}" Value="1">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ItemsControl.Style>
+                                <ItemsControl.Template>
+                                    <ControlTemplate TargetType="ItemsControl">
+                                        <ScrollViewer Width="172" Margin="0,0,4,0" Style="{StaticResource AfSettingsRailScrollStyle}"
+                                                      HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                            <Grid Margin="0,0,16,0">
+                                                <components:SettingsSelectionLens x:Name="SectionLens" />
+                                                <ItemsPresenter />
+                                            </Grid>
+                                        </ScrollViewer>
+                                    </ControlTemplate>
+                                </ItemsControl.Template>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Command="{Binding JumpCommand}" CommandParameter="{Binding}" Content="{Binding Name}"
+                                                Margin="0,0,4,4" Padding="12,7" MinHeight="38" FontSize="13" Cursor="Hand"
+                                                HorizontalAlignment="Stretch" FocusVisualStyle="{DynamicResource AfSettingsCardFocusVisualStyle}">
                                             <Button.Template>
                                                 <ControlTemplate TargetType="Button">
-                                                    <Border x:Name="Surface" Padding="10,6" Background="Transparent" CornerRadius="8">
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock x:Name="RecoveryLabel" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" TextWrapping="Wrap"
-                                                                       VerticalAlignment="Center" Foreground="{DynamicResource AfSettingsPopupTextBrush}" />
-                                                            <TextBlock x:Name="RecoveryHint" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" Text="Alt + ↓"
-                                                                       FontSize="12" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
-                                                        </Grid>
-                                                    </Border>
+                                                    <Grid Background="Transparent">
+                                                        <Border x:Name="SectionFace" CornerRadius="15" Background="Transparent"
+                                                                BorderBrush="Transparent" BorderThickness="1" RenderTransformOrigin="0.5,0.5" />
+                                                        <Border Padding="1">
+                                                            <TextBlock x:Name="SectionText" Text="{TemplateBinding Content}"
+                                                                       Margin="{TemplateBinding Padding}" FontSize="{TemplateBinding FontSize}" LineHeight="19"
+                                                                       Foreground="{DynamicResource AfSettingsMutedTextBrush}"
+                                                                       VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                        </Border>
+                                                    </Grid>
                                                     <ControlTemplate.Triggers>
                                                         <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
-                                                            <Setter TargetName="RecoveryLabel" Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
-                                        <Setter TargetName="RecoveryHint" Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                                            <Setter TargetName="SectionFace" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
+                                                            <Setter TargetName="SectionText" Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
                                                         </Trigger>
+                                                        <DataTrigger Binding="{Binding IsActive, NotifyOnTargetUpdated=True}" Value="True">
+                                                            <Setter TargetName="SectionFace" Property="Background" Value="{DynamicResource AfSettingsNavActiveFillBrush}" />
+                                                            <Setter TargetName="SectionFace" Property="BorderBrush" Value="{DynamicResource AfSettingsNavActiveStrokeBrush}" />
+                                                            <Setter TargetName="SectionText" Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                                                            <Setter TargetName="SectionText" Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
+                                                        </DataTrigger>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding IsActive}" Value="True" />
+                                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource TemplatedParent}}" Value="True" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter TargetName="SectionFace" Property="Background" Value="{DynamicResource AfSettingsNavActiveHoverFillBrush}" />
+                                                        </MultiDataTrigger>
                                                         <Trigger Property="IsPressed" Value="True">
-                                                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedBrush}" />
+                                                            <Setter TargetName="SectionFace" Property="Background" Value="{DynamicResource AfSettingsCaptionPressedBrush}" />
+                                                            <Setter TargetName="SectionText" Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                                                            <Setter TargetName="SectionFace" Property="components:SettingsPressMotion.Pressed" Value="True" />
                                                         </Trigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </Button.Template>
                                         </Button>
-                                    </StackPanel>
-                                <ListBox Grid.Row="1" x:Name="SearchResults" BorderThickness="0" Background="Transparent" Focusable="False"
-                                         HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         ScrollViewer.ScrollChanged="OnSearchViewportChanged"
-                                         PreviewMouseLeftButtonDown="OnSearchResultPressed">
-                                    <ListBox.Template>
-                                        <ControlTemplate TargetType="ListBox">
-                                            <ScrollViewer Style="{StaticResource AfPopupScrollViewerStyle}"
-                                                          CanContentScroll="True" Focusable="False">
-                                                <ItemsPresenter />
-                                            </ScrollViewer>
-                                        </ControlTemplate>
-                                    </ListBox.Template>
-                                    <ListBox.ItemContainerStyle>
-                                        <Style TargetType="ListBoxItem">
-                                            <Setter Property="Focusable" Value="False" />
-                                            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
-                                            <Setter Property="AutomationProperties.HelpText" Value="{Binding Subtitle}" />
-                                            <Setter Property="Margin" Value="0,1.5" />
-                                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
-                                            <Setter Property="Template">
-                                                <Setter.Value>
-                                                    <ControlTemplate TargetType="ListBoxItem">
-                                                        <Border x:Name="Result" CornerRadius="8" Background="Transparent" SnapsToDevicePixels="False">
-                                                            <Grid>
-                                                                <Border x:Name="ResultSheen" Margin="1" BorderThickness="0,1,0,0"
-                                                                        BorderBrush="{DynamicResource AfSettingsSelectionSheenBrush}"
-                                                                        CornerRadius="7" Opacity="0" IsHitTestVisible="False" />
-                                                                <Border x:Name="SelectionMark" Width="3" Height="16" Margin="3,0,0,0"
-                                                                        HorizontalAlignment="Left" VerticalAlignment="Center"
-                                                                        CornerRadius="1.5" IsHitTestVisible="False" Opacity="0"
-                                                                        Background="{DynamicResource AfSettingsSearchSelectionMarkBrush}" />
-                                                                <ContentPresenter Margin="10,6" />
-                                                            </Grid>
-                                                        </Border>
-                                                        <ControlTemplate.Triggers>
-                                                            <Trigger Property="IsSelected" Value="True">
-                                                                <Setter TargetName="Result" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedBrush}" />
-                                                                <Setter TargetName="ResultSheen" Property="Opacity" Value="0.72" />
-                                                                <Setter TargetName="SelectionMark" Property="Opacity" Value="1" />
-                                                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
-                                                            </Trigger>
-                                                            <Trigger Property="IsMouseOver" Value="True">
-                                                                <Setter TargetName="Result" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
-                                                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
-                                                            </Trigger>
-                                                            <MultiTrigger>
-                                                                <MultiTrigger.Conditions>
-                                                                    <Condition Property="IsSelected" Value="True" />
-                                                                    <Condition Property="IsMouseOver" Value="True" />
-                                                                </MultiTrigger.Conditions>
-                                                                <Setter TargetName="Result" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedHoverBrush}" />
-                                                                <Setter TargetName="ResultSheen" Property="Opacity" Value="0.88" />
-                                                            </MultiTrigger>
-                                                        </ControlTemplate.Triggers>
-                                                    </ControlTemplate>
-                                                </Setter.Value>
-                                            </Setter>
-                                        </Style>
-                                    </ListBox.ItemContainerStyle>
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <StackPanel>
-                                                <TextBlock FontWeight="{DynamicResource AppTextMediumFontWeight}" Text="{Binding Title}" TextWrapping="Wrap" />
-                                                <TextBlock x:Name="ResultSubtitle" Margin="0,2,0,0" FontSize="12" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
-                                                           Text="{Binding Subtitle}" Visibility="{Binding SubtitleVisibility}" TextWrapping="Wrap" />
-                                            </StackPanel>
-                                            <DataTemplate.Triggers>
-                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                                    <Setter TargetName="ResultSubtitle" Property="Foreground" Value="{DynamicResource AfSettingsSearchEmphasisTextBrush}" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                                    <Setter TargetName="ResultSubtitle" Property="Foreground" Value="{DynamicResource AfSettingsSearchEmphasisTextBrush}" />
-                                                </DataTrigger>
-                                            </DataTemplate.Triggers>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                                </Grid>
-                            </Border>
-                            <Border Margin="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AfSettingsPopupSheenBrush}"
-                                    CornerRadius="12" IsHitTestVisible="False" />
-                        </Grid>
-                    </Popup>
-                </Grid>
-            </ui:NavigationView.PaneHeader>
-            <ui:NavigationView.Template>
-                <ControlTemplate TargetType="{x:Type ui:NavigationView}">
-                    <DockPanel>
-                        <ItemsControl x:Name="PART_FooterMenuItemsItemsControl" Visibility="Collapsed" />
-                        <Border x:Name="TabPane" DockPanel.Dock="Left" Width="{TemplateBinding OpenPaneLength}"
-                                VerticalAlignment="Top">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                                <StackPanel Margin="0,0,12,0">
-                                    <ContentPresenter Content="{TemplateBinding PaneHeader}" />
-                                    <ItemsControl x:Name="PART_MenuItemsItemsControl" AutomationProperties.AutomationId="NavigationItems"
-                                                  Focusable="False" KeyboardNavigation.DirectionalNavigation="Contained" />
-                                </StackPanel>
-                            </ScrollViewer>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Grid>
+                                <ui:NavigationViewContentPresenter x:Name="PART_NavigationViewContentPresenter"
+                                    Transition="{TemplateBinding Transition}" TransitionDuration="{TemplateBinding TransitionDuration}" />
+                                <ContentPresenter Content="{TemplateBinding ContentOverlay}" />
+                            </Grid>
+                        </DockPanel>
+                    </ControlTemplate>
+                </ui:NavigationView.Template>
+                <ui:NavigationView.ItemTemplate>
+                    <ControlTemplate TargetType="{x:Type ui:NavigationViewItem}">
+                        <Border x:Name="Tab" Height="{DynamicResource AfSettingsNavHeight}" Padding="0"
+                                Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="15"
+                                Cursor="Hand" TextElement.FontSize="13" TextElement.FontWeight="{DynamicResource AppTextFontWeight}"
+                                TextElement.Foreground="{DynamicResource AfSettingsMutedTextBrush}">
+                            <Grid>
+                                <Grid.Resources>
+                                    <Style TargetType="ui:SymbolIcon">
+                                        <Setter Property="Foreground" Value="{Binding (TextElement.Foreground), RelativeSource={RelativeSource AncestorType=ContentPresenter}}" />
+                                        <Setter Property="HorizontalAlignment" Value="Center" />
+                                        <Setter Property="VerticalAlignment" Value="Center" />
+                                    </Style>
+                                </Grid.Resources>
+                                <Border x:Name="TabSheen" Margin="1" BorderThickness="0,1,0,0"
+                                        BorderBrush="{DynamicResource AfSettingsSelectionSheenBrush}"
+                                        CornerRadius="15" Opacity="0" IsHitTestVisible="False" />
+                                <ContentPresenter x:Name="NavIcon" ContentSource="Icon"
+                                                  Width="17" Height="17" Margin="9,0,0,0"
+                                                  HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                  TextElement.Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                  IsHitTestVisible="False" />
+                                <ContentPresenter x:Name="NavContent" ContentSource="Content" Margin="34,0,8,0"
+                                                  VerticalAlignment="Center" RecognizesAccessKey="True" />
+                                <Ellipse x:Name="UpdateBadgeDot"
+                                         Width="6.5" Height="6.5"
+                                         Margin="23,4,0,0"
+                                         HorizontalAlignment="Left" VerticalAlignment="Top"
+                                         Fill="{DynamicResource AfSettingsUpdateDotBrush}"
+                                         IsHitTestVisible="False"
+                                         Visibility="Collapsed" />
+                            </Grid>
                         </Border>
-                        <Grid>
-                            <ui:NavigationViewContentPresenter x:Name="PART_NavigationViewContentPresenter"
-                                Transition="{TemplateBinding Transition}" TransitionDuration="{TemplateBinding TransitionDuration}" />
-                            <ContentPresenter Content="{TemplateBinding ContentOverlay}" />
-                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
+                                <Setter TargetName="Tab" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                                <Setter TargetName="NavIcon" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsActive" Value="True">
+                                <Setter TargetName="TabSheen" Property="Opacity" Value="0.76" />
+                                <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AfSettingsNavActiveFillBrush}" />
+                                <Setter TargetName="Tab" Property="BorderBrush" Value="{DynamicResource AfSettingsNavActiveStrokeBrush}" />
+                                <Setter TargetName="Tab" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                                <Setter TargetName="Tab" Property="TextElement.FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
+                                <Setter TargetName="NavIcon" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsNavActiveIconBrush}" />
+                                <Setter TargetName="UpdateBadgeDot" Property="Fill" Value="{DynamicResource AfSettingsNavActiveIconBrush}" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsActive" Value="True" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AfSettingsNavActiveHoverFillBrush}" />
+                            </MultiTrigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Tab" Property="BorderBrush" Value="{DynamicResource AfSettingsFocusBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AfSettingsCaptionPressedBrush}" />
+                                <Setter TargetName="Tab" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                                <Setter TargetName="NavIcon" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                                <Setter TargetName="UpdateBadgeDot" Property="Fill" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="windows:SettingsWindow.HasUpdateBadge" Value="True">
+                                <Setter TargetName="UpdateBadgeDot" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </ui:NavigationView.ItemTemplate>
+
+                <ui:NavigationView.MenuItems>
+                    <ui:NavigationViewItem x:Name="ThanksNavigationItem" Margin="0,1,0,12"
+                        Style="{StaticResource SettingsCategory}"
+                        Icon="{ui:SymbolIcon Heart20, FontSize=15}"
+                        Content="{DynamicResource Loc.Common.Page.Thanks}"
+                        TargetPageType="{x:Type pages:ThanksPage}" />
+                    <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
+                        Icon="{ui:SymbolIcon PlayCircle20, FontSize=15}"
+                        Content="{DynamicResource Loc.Common.Page.DisplayModes}"
+                        TargetPageType="{x:Type pages:DisplayModesPage}" />
+                    <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
+                        Icon="{ui:SymbolIcon MusicNote220, FontSize=15}"
+                        Content="{DynamicResource Loc.Common.Page.Lyrics}"
+                        TargetPageType="{x:Type pages:LyricsPage}" />
+                    <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
+                        Icon="{ui:SymbolIcon Color20, FontSize=15}"
+                        Content="{DynamicResource Loc.Common.Page.Appearance}"
+                        TargetPageType="{x:Type pages:AppearancePage}" />
+                    <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
+                        Icon="{ui:SymbolIcon Cursor20, FontSize=15}"
+                        Content="{DynamicResource Loc.Common.Page.Interaction}"
+                        TargetPageType="{x:Type pages:InteractionPage}" />
+                    <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
+                        Icon="{ui:SymbolIcon Speaker220, FontSize=15}"
+                        Content="{DynamicResource Loc.Common.Page.MediaAndNotifications}"
+                        TargetPageType="{x:Type pages:ExtraFeaturesPage}" />
+                    <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
+                        Icon="{ui:SymbolIcon Settings20, FontSize=15}"
+                        Content="{DynamicResource Loc.Common.Page.Application}"
+                        TargetPageType="{x:Type pages:ApplicationPage}" />
+                    <ui:NavigationViewItem x:Name="AboutNavigationItem" Margin="0,12,0,1"
+                        Style="{StaticResource SettingsCategory}"
+                        Icon="{ui:SymbolIcon Info20, FontSize=15}"
+                        Content="{DynamicResource Loc.Common.Page.About}"
+                        TargetPageType="{x:Type pages:AboutPage}" />
+                    <ui:NavigationViewItem x:Name="SponsorNavigationItem"
+                        Style="{StaticResource SettingsCategory}"
+                        Icon="{ui:SymbolIcon DrinkToGo20, FontSize=15}"
+                        Content="{DynamicResource Loc.Common.Page.Sponsor}"
+                        TargetPageType="{x:Type pages:SponsorPage}" />
+                </ui:NavigationView.MenuItems>
+
+                <ui:NavigationView.ContentOverlay>
+                    <Grid>
+                        <ui:SnackbarPresenter x:Name="SnackbarPresenter" />
+                    </Grid>
+                </ui:NavigationView.ContentOverlay>
+            </ui:NavigationView>
+
+            <Border x:Name="SaveWarning" Grid.Row="2" Margin="18,0,20,12" Visibility="Collapsed"
+                    CornerRadius="16" Background="{DynamicResource AfSettingsGlassPaneBrush}" Padding="12,8">
+                <StackPanel>
+                    <DockPanel x:Name="SaveWarningRow" Visibility="Collapsed">
+                        <StackPanel DockPanel.Dock="Right" Margin="12,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:Button x:Name="ReviewDefaults" Margin="0,0,6,0" Visibility="Collapsed"
+                                Content="{DynamicResource Loc.Settings.Save.ReviewDefaults}"
+                                Style="{StaticResource AfSettingsButtonStyle}" Click="ReviewDefaults_Click" />
+                            <ui:Button x:Name="RetrySave" Content="{DynamicResource Loc.Settings.Save.Retry}"
+                                Style="{StaticResource AfSettingsButtonStyle}" Click="RetrySave_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="SaveWarningText" TextWrapping="Wrap"
+                            AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center"
+                            Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
                     </DockPanel>
-                </ControlTemplate>
-            </ui:NavigationView.Template>
-            <ui:NavigationView.ItemTemplate>
-                <ControlTemplate TargetType="{x:Type ui:NavigationViewItem}">
-                    <Border x:Name="Tab" Height="36" Padding="0"
-                            Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="9"
-                            Cursor="Hand" TextElement.FontSize="13" TextElement.FontWeight="{DynamicResource AppTextFontWeight}"
-                            TextElement.Foreground="{DynamicResource AfSettingsMutedTextBrush}">
-                        <Grid>
-                            <Grid.Resources>
-                                <Style TargetType="ui:SymbolIcon">
-                                    <Setter Property="Foreground" Value="{Binding (TextElement.Foreground), RelativeSource={RelativeSource AncestorType=ContentPresenter}}" />
-                                    <Setter Property="HorizontalAlignment" Value="Center" />
-                                    <Setter Property="VerticalAlignment" Value="Center" />
-                                </Style>
-                            </Grid.Resources>
-                            <Border x:Name="TabSheen" Margin="1" BorderThickness="0,1,0,0"
-                                    BorderBrush="{DynamicResource AfSettingsSelectionSheenBrush}"
-                                    CornerRadius="8" Opacity="0" IsHitTestVisible="False" />
-                            <ContentPresenter x:Name="NavIcon" ContentSource="Icon"
-                                              Width="16" Height="16" Margin="9,0,0,0"
-                                              HorizontalAlignment="Left" VerticalAlignment="Center"
-                                              TextElement.Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
-                                              IsHitTestVisible="False" />
-                            <ContentPresenter x:Name="NavContent" ContentSource="Content" Margin="32,0,8,0"
-                                              VerticalAlignment="Center" RecognizesAccessKey="True" />
-                            <Ellipse x:Name="UpdateBadgeDot"
-                                     Width="6.5" Height="6.5"
-                                     Margin="23,4,0,0"
-                                     HorizontalAlignment="Left" VerticalAlignment="Top"
-                                     Fill="{DynamicResource AfSettingsUpdateDotBrush}"
-                                     IsHitTestVisible="False"
-                                     Visibility="Collapsed" />
-                        </Grid>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
-                            <Setter TargetName="Tab" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
-                            <Setter TargetName="NavIcon" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
-                        </Trigger>
-                        <Trigger Property="IsActive" Value="True">
-                            <Setter TargetName="TabSheen" Property="Opacity" Value="0.76" />
-                            <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AfSettingsNavActiveFillBrush}" />
-                            <Setter TargetName="Tab" Property="BorderBrush" Value="{DynamicResource AfSettingsNavActiveStrokeBrush}" />
-                            <Setter TargetName="Tab" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
-                            <Setter TargetName="Tab" Property="TextElement.FontWeight" Value="Medium" />
-                            <Setter TargetName="NavIcon" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsNavActiveIconBrush}" />
-                            <Setter TargetName="UpdateBadgeDot" Property="Fill" Value="{DynamicResource AfSettingsNavActiveIconBrush}" />
-                        </Trigger>
-                        <MultiTrigger>
-                            <MultiTrigger.Conditions>
-                                <Condition Property="IsActive" Value="True" />
-                                <Condition Property="IsMouseOver" Value="True" />
-                            </MultiTrigger.Conditions>
-                            <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AfSettingsNavActiveHoverFillBrush}" />
-                        </MultiTrigger>
-                        <MultiTrigger>
-                            <MultiTrigger.Conditions>
-                                <Condition Property="IsKeyboardFocused" Value="True" />
-                            </MultiTrigger.Conditions>
-                            <Setter TargetName="Tab" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
-                        </MultiTrigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Tab" Property="Opacity" Value="0.88" />
-                        </Trigger>
-                        <Trigger Property="windows:SettingsWindow.HasUpdateBadge" Value="True">
-                            <Setter TargetName="UpdateBadgeDot" Property="Visibility" Value="Visible" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </ui:NavigationView.ItemTemplate>
+                    <DockPanel x:Name="RecoveryActions" Visibility="Collapsed">
+                        <StackPanel DockPanel.Dock="Right" Margin="12,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:Button x:Name="ReviewAccounts" Content="{DynamicResource Loc.Settings.Recovery.Accounts}"
+                                       Style="{StaticResource AfSettingsButtonStyle}" Click="ReviewAccounts_Click" />
+                            <ui:Button x:Name="ReviewShortcuts" Margin="6,0,0,0" Content="{DynamicResource Loc.Settings.Recovery.Shortcuts}"
+                                       Style="{StaticResource AfSettingsButtonStyle}" Click="ReviewShortcuts_Click" />
+                            <ui:Button x:Name="DismissRecovery" Margin="6,0,0,0" Icon="{ui:SymbolIcon Dismiss16}"
+                                       AutomationProperties.Name="{DynamicResource Loc.Settings.Recovery.Dismiss}"
+                                       ToolTip="{DynamicResource Loc.Settings.Recovery.Dismiss}"
+                                       Style="{StaticResource AfSettingsIconButtonStyle}" Click="DismissRecovery_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="RecoveryNotice" TextWrapping="Wrap"
+                            AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center"
+                            Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
 
-            <ui:NavigationView.MenuItems>
-                <ui:NavigationViewItem x:Name="ThanksNavigationItem"
-                    Style="{StaticResource SettingsCategory}"
-                    Icon="{ui:SymbolIcon Heart20, FontSize=15}"
-                    Content="{DynamicResource Loc.Common.Page.Thanks}"
-                    TargetPageType="{x:Type pages:ThanksPage}" />
-                <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
-                    Icon="{ui:SymbolIcon PlayCircle20, FontSize=15}"
-                    Content="{DynamicResource Loc.Common.Page.DisplayModes}"
-                    TargetPageType="{x:Type pages:DisplayModesPage}" />
-                <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
-                    Icon="{ui:SymbolIcon MusicNote220, FontSize=15}"
-                    Content="{DynamicResource Loc.Common.Page.Lyrics}"
-                    TargetPageType="{x:Type pages:LyricsPage}" />
-                <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
-                    Icon="{ui:SymbolIcon Color20, FontSize=15}"
-                    Content="{DynamicResource Loc.Common.Page.Appearance}"
-                    TargetPageType="{x:Type pages:AppearancePage}" />
-                <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
-                    Icon="{ui:SymbolIcon Cursor20, FontSize=15}"
-                    Content="{DynamicResource Loc.Common.Page.Interaction}"
-                    TargetPageType="{x:Type pages:InteractionPage}" />
-                <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
-                    Icon="{ui:SymbolIcon Speaker220, FontSize=15}"
-                    Content="{DynamicResource Loc.Common.Page.MediaAndNotifications}"
-                    TargetPageType="{x:Type pages:ExtraFeaturesPage}" />
-                <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
-                    Icon="{ui:SymbolIcon Settings20, FontSize=15}"
-                    Content="{DynamicResource Loc.Common.Page.Application}"
-                    TargetPageType="{x:Type pages:ApplicationPage}" />
-                <ui:NavigationViewItem x:Name="AboutNavigationItem"
-                    Style="{StaticResource SettingsCategory}"
-                    Icon="{ui:SymbolIcon Info20, FontSize=15}"
-                    Content="{DynamicResource Loc.Common.Page.About}"
-                    TargetPageType="{x:Type pages:AboutPage}" />
-                <ui:NavigationViewItem x:Name="SponsorNavigationItem"
-                    Style="{StaticResource SettingsCategory}"
-                    Icon="{ui:SymbolIcon DrinkToGo20, FontSize=15}"
-                    Content="{DynamicResource Loc.Common.Page.Sponsor}"
-                    TargetPageType="{x:Type pages:SponsorPage}" />
-            </ui:NavigationView.MenuItems>
-
-            <ui:NavigationView.ContentOverlay>
-                <Grid>
-                    <ui:SnackbarPresenter x:Name="SnackbarPresenter" />
+        <!-- Sibling of the page surface. Only the material samples the underlying
+             page, keeping its own text, focus marks and switches out of the blur. -->
+        <Grid x:Name="QuickSheet" Grid.Row="1" Panel.ZIndex="1" Visibility="Collapsed"
+              HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-17,144,0" Width="250"
+              KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle"
+              PreviewKeyDown="QuickKeyDown" SizeChanged="QuickSizeChanged">
+            <Grid.Resources>
+                <Style x:Key="SheetLink" TargetType="Button">
+                    <Setter Property="Height" Value="48" />
+                    <Setter Property="Cursor" Value="Hand" />
+                    <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsSheetFocusVisualStyle}" />
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                    <Setter Property="FontSize" Value="14.5" />
+                    <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <Grid Background="Transparent">
+                                    <Border x:Name="Surface" Margin="-6,0" CornerRadius="20" RenderTransformOrigin="0.5,0.5"
+                                            IsHitTestVisible="False" />
+                                    <DockPanel Margin="4,0,0,0">
+                                        <ui:SymbolIcon x:Name="Arrow" DockPanel.Dock="Right" Symbol="ChevronRight20"
+                                                       FontSize="14" Margin="8,0,4,0" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource AfSettingsMutedTextBrush}" />
+                                        <ContentPresenter VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </Grid>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                        <Setter TargetName="Arrow" Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                    </Trigger>
+                                    <Trigger Property="IsPressed" Value="True">
+                                        <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                        <Setter TargetName="Arrow" Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                                        <Setter TargetName="Surface" Property="components:SettingsPressMotion.Pressed" Value="True" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Grid.Resources>
+            <Grid.RenderTransform><ScaleTransform x:Name="SheetScale" /></Grid.RenderTransform>
+            <!-- Keep the shadow outside the moving aperture, even at the first rebound. -->
+            <Rectangle x:Name="SheetShadow" Fill="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
+                       IsHitTestVisible="False" Opacity="0">
+                <Rectangle.Effect>
+                    <DropShadowEffect ShadowDepth="6" BlurRadius="24" Color="#080E1B" Opacity="1" Direction="270" />
+                </Rectangle.Effect>
+            </Rectangle>
+            <Grid x:Name="SheetGlass" Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" IsHitTestVisible="False">
+                <Grid x:Name="SheetPlate" Visibility="Collapsed">
+                    <Grid Background="{DynamicResource AfSettingsCanvasBrush}" ClipToBounds="True">
+                        <Border x:Name="SheetSample" Margin="-32">
+                            <Border.Effect><BlurEffect Radius="30" RenderingBias="Quality" /></Border.Effect>
+                        </Border>
+                    </Grid>
                 </Grid>
-            </ui:NavigationView.ContentOverlay>
-        </ui:NavigationView>
+                <Rectangle x:Name="SheetRim" Stroke="{DynamicResource AfSettingsSheetEdgeBrush}" StrokeThickness="1" />
+            </Grid>
+            <Border x:Name="SheetContent" Background="Transparent" Padding="12,8">
+                <StackPanel x:Name="SheetRows">
+                    <ui:ToggleSwitch x:Name="QuickDark" Style="{StaticResource AfSettingsSheetSwitchStyle}"
+                                     Content="{DynamicResource Loc.Settings.Appearance.DarkMode}" Click="SetQuickTheme"
+                                     AutomationProperties.Name="{DynamicResource Loc.Settings.Appearance.DarkMode}" />
+                    <ui:ToggleSwitch x:Name="QuickFollow" Style="{StaticResource AfSettingsSheetSwitchStyle}"
+                                     Content="{DynamicResource Loc.Settings.Appearance.SystemTheme}" Click="SetQuickTheme"
+                                     AutomationProperties.Name="{DynamicResource Loc.Settings.Appearance.SystemTheme}" />
+                    <ui:ToggleSwitch x:Name="QuickGlass" Style="{StaticResource AfSettingsSheetSwitchStyle}"
+                                     Content="{DynamicResource Loc.Settings.Appearance.GlassEffect}" Click="SetQuickGlass"
+                                     AutomationProperties.Name="{DynamicResource Loc.Settings.Appearance.GlassEffect}" />
+                    <Button x:Name="OpenTextSize" Style="{StaticResource SheetLink}" Click="GoToTextSize"
+                            Content="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}" />
+                    <Button x:Name="OpenAppearance" Style="{StaticResource SheetLink}" Click="GoToAppearance"
+                            Content="{DynamicResource Loc.Common.Page.Appearance}" />
+                </StackPanel>
+            </Border>
+        </Grid>
 
-        <Border x:Name="SaveWarning" Grid.Row="2" Margin="18,0,20,12" Visibility="Collapsed"
-                CornerRadius="8" Background="{DynamicResource AfSettingsWorkspaceSurfaceBrush}" Padding="12,8">
-            <StackPanel>
-                <DockPanel x:Name="SaveWarningRow" Visibility="Collapsed">
-                    <StackPanel DockPanel.Dock="Right" Margin="12,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:Button x:Name="ReviewDefaults" Margin="0,0,6,0" Visibility="Collapsed"
-                            Content="{DynamicResource Loc.Settings.Save.ReviewDefaults}"
-                            Style="{StaticResource AfSettingsButtonStyle}" Click="ReviewDefaults_Click" />
-                        <ui:Button x:Name="RetrySave" Content="{DynamicResource Loc.Settings.Save.Retry}"
-                            Style="{StaticResource AfSettingsButtonStyle}" Click="RetrySave_Click" />
-                    </StackPanel>
-                    <TextBlock x:Name="SaveWarningText" TextWrapping="Wrap"
-                        AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center"
-                        Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
-                </DockPanel>
-                <DockPanel x:Name="RecoveryActions" Visibility="Collapsed">
-                    <StackPanel DockPanel.Dock="Right" Margin="12,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:Button x:Name="ReviewAccounts" Content="{DynamicResource Loc.Settings.Recovery.Accounts}"
-                                   Style="{StaticResource AfSettingsButtonStyle}" Click="ReviewAccounts_Click" />
-                        <ui:Button x:Name="ReviewShortcuts" Margin="6,0,0,0" Content="{DynamicResource Loc.Settings.Recovery.Shortcuts}"
-                                   Style="{StaticResource AfSettingsButtonStyle}" Click="ReviewShortcuts_Click" />
-                        <ui:Button x:Name="DismissRecovery" Margin="6,0,0,0" Icon="{ui:SymbolIcon Dismiss16}"
-                                   AutomationProperties.Name="{DynamicResource Loc.Settings.Recovery.Dismiss}"
-                                   ToolTip="{DynamicResource Loc.Settings.Recovery.Dismiss}"
-                                   Style="{StaticResource AfSettingsIconButtonStyle}" Click="DismissRecovery_Click" />
-                    </StackPanel>
-                    <TextBlock x:Name="RecoveryNotice" TextWrapping="Wrap"
-                        AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center"
-                        Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
-                </DockPanel>
-            </StackPanel>
-        </Border>
-
-        <ui:ContentDialogHost x:Name="RootContentDialog" IsTabStop="False" Grid.RowSpan="3" Panel.ZIndex="2" />
+        <ui:ContentDialogHost x:Name="RootContentDialog" IsTabStop="False" Grid.RowSpan="2" Panel.ZIndex="2" />
     </Grid>
 </ui:FluentWindow>

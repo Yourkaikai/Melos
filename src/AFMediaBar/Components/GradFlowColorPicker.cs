@@ -225,14 +225,14 @@ public sealed class GradFlowColorPicker : Button
 
         var shadow = new Border
         {
-            CornerRadius = new(settingsOwner is null ? 12 : 14),
+            CornerRadius = new(settingsOwner is null ? 12 : 22),
             SnapsToDevicePixels = false,
             IsHitTestVisible = false,
             Effect = SystemParameters.HighContrast ? null : new DropShadowEffect
             {
                 BlurRadius = settingsOwner is null ? 20 : 24,
                 Direction = 270,
-                Opacity = settingsOwner is null ? 0.34 : 0.50,
+                Opacity = settingsOwner is null ? 0.34 : 0.28,
                 ShadowDepth = 6,
                 Color = Colors.Black
             }
@@ -244,7 +244,7 @@ public sealed class GradFlowColorPicker : Button
         {
             Padding = new(14),
             Width = 260,
-            CornerRadius = new(settingsOwner is null ? 12 : 14),
+            CornerRadius = new(settingsOwner is null ? 12 : 22),
             BorderThickness = new(1),
             SnapsToDevicePixels = false,
             Child = body
@@ -253,6 +253,7 @@ public sealed class GradFlowColorPicker : Button
         TextOptions.SetTextRenderingMode(border, TextRenderingMode.Grayscale);
         TextOptions.SetTextHintingMode(border, TextHintingMode.Animated);
         border.SetResourceReference(Border.BackgroundProperty, "AfSettingsPlayerMenuSurfaceBrush");
+        border.SetResourceReference(SettingsOverlay.MaterialProperty, "AfSettingsSheetBrush");
         border.SetResourceReference(Border.BorderBrushProperty, "AfSettingsPopupRimBrush");
         border.SetResourceReference(TextElement.ForegroundProperty, "AfSettingsPopupTextBrush");
 
@@ -286,7 +287,7 @@ public sealed class GradFlowColorPicker : Button
             StaysOpen = false,
             AllowsTransparency = true,
             Child = host,
-            VerticalOffset = 2
+            VerticalOffset = settingsOwner is null ? 2 : 4
         };
         _popup.Closed += (_, _) => _openingHex = null;
     }

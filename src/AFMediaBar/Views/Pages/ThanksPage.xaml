@@ -112,13 +112,13 @@
                 Loaded="OnPageLoaded"
                 Unloaded="OnPageUnloaded">
 
-                <Grid x:Name="Sleeve" SizeChanged="Sleeve_SizeChanged" Background="{DynamicResource ThanksHeroWashBrush}">
+                <Grid x:Name="Sleeve" SizeChanged="Sleeve_SizeChanged" Background="{DynamicResource AfSettingsGlassPaneBrush}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="56*" MinWidth="214" />
                         <ColumnDefinition Width="44*" />
                     </Grid.ColumnDefinitions>
                     <!-- The sleeve crops the grooves at the right edge. All text stays on the paper. -->
-                    <Viewbox x:Name="Record" Grid.Column="1" Margin="0,-240,-64,-240"
+                    <Viewbox x:Name="Record" Visibility="{DynamicResource AfPopupShadowVisibility}" Grid.Column="1" Margin="0,-240,-64,-240"
                              IsHitTestVisible="False" Stretch="Uniform">
                         <Grid Width="360" Height="360">
                             <Ellipse Margin="-15,-10,-7,-16">
@@ -144,42 +144,28 @@
                         </Grid>
                     </Viewbox>
                     <StackPanel Margin="26,23,14,24" VerticalAlignment="Center">
-                        <TextBlock Foreground="{DynamicResource ThanksTitleBrush}" FontSize="26" FontWeight="{DynamicResource AppTextStrongFontWeight}"
+                        <TextBlock Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" FontSize="26" FontWeight="{DynamicResource AppTextStrongFontWeight}"
                                    Text="{DynamicResource Loc.Thanks.Heading}" />
                         <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
                             <TextBlock x:Name="Dedication" FontSize="26" FontWeight="{DynamicResource AppTextStrongFontWeight}"
                                 Text="{DynamicResource Loc.Thanks.Title}"
-                                Foreground="{DynamicResource ThanksTitleBrush}" />
+                                Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
                         </Viewbox>
                         <TextBlock Margin="0,10,0,19" FontSize="14" LineHeight="22" LineStackingStrategy="MaxHeight"
-                            Foreground="{DynamicResource ThanksPaperInkBrush}" TextWrapping="Wrap"
+                            Foreground="{DynamicResource AfSettingsMutedTextBrush}" TextWrapping="Wrap"
                             Text="{DynamicResource Loc.Thanks.Note}" />
-                        <Button x:Name="SignRoll" HorizontalAlignment="Left" Padding="14,8" Cursor="Hand"
-                                Click="Register_Click" AutomationProperties.Name="{DynamicResource Loc.Thanks.Register}"
-                                FocusVisualStyle="{StaticResource AfSettingsFocusVisualStyle}"
-                                Background="{DynamicResource ThanksTitleBrush}" Foreground="{DynamicResource ThanksButtonInkBrush}">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border Background="{TemplateBinding Background}" CornerRadius="18"
-                                            Padding="{TemplateBinding Padding}" x:Name="ActionSurface">
-                                        <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="ActionSurface" Property="Opacity" Value="0.91" />
-                                        </Trigger>
-                                        <Trigger Property="IsPressed" Value="True">
-                                            <Setter TargetName="ActionSurface" Property="Opacity" Value="0.76" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
+                        <ui:Button x:Name="SignRoll" HorizontalAlignment="Left" Padding="14,8" CornerRadius="18"
+                            Click="Register_Click" AutomationProperties.Name="{DynamicResource Loc.Thanks.Register}"
+                            FocusVisualStyle="{StaticResource AfSettingsFocusVisualStyle}"
+                            Style="{StaticResource AfSettingsDialogButtonStyle}" Appearance="Primary">
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Edit20" FontSize="15" Margin="0,0,7,0" />
                                 <TextBlock Text="{DynamicResource Loc.Thanks.Register}" FontSize="14" FontWeight="{DynamicResource AppTextMediumFontWeight}" />
                             </StackPanel>
-                        </Button>
+                        </ui:Button>
                     </StackPanel>
+                    <Border Grid.ColumnSpan="2" CornerRadius="20" BorderBrush="{DynamicResource AfSettingsGlassEdgeBrush}"
+                            BorderThickness="1" IsHitTestVisible="False" />
                 </Grid>
 
                 <components:SettingsGroup x:Name="Registration" Header="{DynamicResource Loc.Thanks.Register}"
@@ -348,14 +334,14 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <TextBlock FontSize="20" FontWeight="{DynamicResource AppTextMediumFontWeight}" LineHeight="30" LineStackingStrategy="MaxHeight"
-                                        Foreground="{DynamicResource ThanksInkBrush}" TextWrapping="Wrap"
+                                        Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" TextWrapping="Wrap"
                                         Text="{Binding}" TextAlignment="Center" />
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                         <TextBlock x:Name="EmptyRollState" Margin="0,24,0,22"
                             Text="{DynamicResource Loc.Thanks.Empty}" TextWrapping="Wrap" TextAlignment="Center"
-                            FontSize="16" FontWeight="{DynamicResource AppTextMediumFontWeight}" Foreground="{DynamicResource ThanksInkBrush}"
+                            FontSize="16" FontWeight="{DynamicResource AppTextMediumFontWeight}" Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
                             Visibility="{Binding ViewModel.IsEmpty, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
                         <TextBlock Margin="0,26,0,26" Text="{DynamicResource Loc.Thanks.NotFound}" TextWrapping="Wrap"
                             AutomationProperties.LiveSetting="Polite" FontSize="14" TextAlignment="Center"

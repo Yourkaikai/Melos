@@ -17,7 +17,6 @@
 
     <Page.Resources>
         <!-- Neutral controls adapt to the theme. Payment brands keep their own palette. -->
-        <SolidColorBrush x:Key="SponsorHeroWashBrush" Color="#00000000" />
         <SolidColorBrush x:Key="SponsorHeroChipBgBrush" Color="#12FFFFFF" />
         <SolidColorBrush x:Key="SponsorHeroChipBorderBrush" Color="#32FFFFFF" />
         <SolidColorBrush x:Key="SponsorHeroChipFgBrush" Color="#EEEEEE" />
@@ -34,11 +33,6 @@
         <SolidColorBrush x:Key="SponsorAlipayBorderBrush" Color="#481677FF" />
         <SolidColorBrush x:Key="SponsorAlipayHoverBorderBrush" Color="#9E1677FF" />
         <SolidColorBrush x:Key="SponsorAlipayInkBrush" Color="#69A7FF" />
-        <LinearGradientBrush x:Key="SponsorSheenBrush" StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Offset="0.0" Color="#00FFFFFF" />
-            <GradientStop Offset="0.5" Color="#24FFFFFF" />
-            <GradientStop Offset="1.0" Color="#00FFFFFF" />
-        </LinearGradientBrush>
 
         <Style x:Key="SponsorTreatDetailStyle" TargetType="FrameworkElement">
             <Style.Triggers>
@@ -69,20 +63,19 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type Button}">
-                        <Grid x:Name="PillRoot" RenderTransformOrigin="0.5,0.5">
+                        <Grid Background="Transparent">
                             <Border
                                 x:Name="PillSurface"
-                                Padding="{TemplateBinding Padding}"
+                                RenderTransformOrigin="0.5,0.5"
                                 Background="{DynamicResource AfSettingsWellBrush}"
                                 BorderBrush="{DynamicResource AfSettingsDividerBrush}"
                                 BorderThickness="1"
-                                CornerRadius="12"
-                                SnapsToDevicePixels="False">
-                                <ContentPresenter
-                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                    TextElement.Foreground="{TemplateBinding Foreground}" />
-                            </Border>
+                                CornerRadius="16"
+                                SnapsToDevicePixels="False" />
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -102,11 +95,7 @@
                                 <Setter TargetName="PillSurface" Property="Background" Value="{DynamicResource AfSettingsSelectionHoverBrush}" />
                             </MultiTrigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="PillRoot" Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="0.965" ScaleY="0.965" />
-                                    </Setter.Value>
-                                </Setter>
+                                <Setter TargetName="PillSurface" Property="components:SettingsPressMotion.Pressed" Value="True" />
                                 <Setter TargetName="PillSurface" Property="Opacity" Value="0.92" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -181,13 +170,6 @@
                         Padding="20,18"
                         Style="{StaticResource AfSettingsSurfaceCardStyle}">
                         <Grid>
-                            <!-- Subtle neutral wash, disabled in High Contrast. -->
-                            <Border
-                                Margin="-20,-18"
-                                Background="{DynamicResource SponsorHeroWashBrush}"
-                                CornerRadius="15"
-                                IsHitTestVisible="False" />
-
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -459,7 +441,7 @@
                         Margin="1"
                         BorderBrush="{DynamicResource AfSettingsCardSheenBrush}"
                         BorderThickness="0,1,0,0"
-                        CornerRadius="15"
+                        CornerRadius="19"
                         IsHitTestVisible="False" />
                 </Grid>
 
@@ -596,27 +578,6 @@
                                         </StackPanel>
                                     </Border>
 
-                                    <!-- Specular sheen sweep clipped cleanly to card bounds -->
-                                    <Grid
-                                        x:Name="WeChatSheenClip"
-                                        ClipToBounds="True"
-                                        IsHitTestVisible="False"
-                                        SizeChanged="OnRoundedClipSizeChanged">
-                                        <Rectangle
-                                            x:Name="WeChatSheenBand"
-                                            Width="92"
-                                            HorizontalAlignment="Left"
-                                            Fill="{DynamicResource SponsorSheenBrush}"
-                                            Opacity="0">
-                                            <Rectangle.RenderTransform>
-                                                <TransformGroup>
-                                                    <SkewTransform AngleX="-20" />
-                                                    <TranslateTransform x:Name="WeChatSheenX" X="-140" />
-                                                </TransformGroup>
-                                            </Rectangle.RenderTransform>
-                                        </Rectangle>
-                                    </Grid>
-
                                     <!-- Animated emerald accent rim on hover -->
                                     <Border
                                         x:Name="WeChatAccentRim"
@@ -736,26 +697,6 @@
                                                 TextWrapping="Wrap" />
                                         </StackPanel>
                                     </Border>
-
-                                    <Grid
-                                        x:Name="AlipaySheenClip"
-                                        ClipToBounds="True"
-                                        IsHitTestVisible="False"
-                                        SizeChanged="OnRoundedClipSizeChanged">
-                                        <Rectangle
-                                            x:Name="AlipaySheenBand"
-                                            Width="92"
-                                            HorizontalAlignment="Left"
-                                            Fill="{DynamicResource SponsorSheenBrush}"
-                                            Opacity="0">
-                                            <Rectangle.RenderTransform>
-                                                <TransformGroup>
-                                                    <SkewTransform AngleX="-20" />
-                                                    <TranslateTransform x:Name="AlipaySheenX" X="-140" />
-                                                </TransformGroup>
-                                            </Rectangle.RenderTransform>
-                                        </Rectangle>
-                                    </Grid>
 
                                     <!-- Animated azure accent rim on hover -->
                                     <Border

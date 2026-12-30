@@ -5,25 +5,41 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Services;
 
 namespace AFMediaBar.Components;
 
-/// <summary>Low-light silk reflections for the Melos settings workspace.</summary>
+/// <summary>设置窗口的柔焦丝绸底色。 / Soft-focus silk behind the settings workspace.</summary>
 public sealed class SettingsScene : Decorator
 {
-    private const double PhaseRate = 0.24;
-    private const double BlurSigma = 16;
+    internal const double OpeningPhase = 7.55;
+    private const double PhaseRate = 0.135;
+    private const double BlurSigma = 18;
     private const double Overscan = BlurSigma * 3;
-    private const int StillWidth = 320;
-    private const int StillHeight = 200;
-    private const int StillBlurSigma = 4;
-    private static readonly object StillGate = new();
-    private static readonly Brush InstantFallbackBackdrop = CreateInstantFallbackBackdrop();
-    private static BitmapSource? s_cachedStill;
-    private static Task<BitmapSource>? s_stillTask;
+    // One sample per three DIPs at the normal window size, including the blur margin.
+    private const int StillWidth = 350;
+    private const int StillHeight = 270;
+    private const int StillBlurSigma = 6;
+    // Set the same three sRGB colours on the shader and on the still renderer.
+    // Every pixel is a convex mix, so the brightest and darkest inputs also
+    // bound the text contrast on a window with a native desktop backdrop.
+    internal readonly record struct SilkTones(Vector3 Shade, Vector3 Blue, Vector3 Pearl, bool Light)
+    {
+        internal Vector3 Horizon => Light ? Pearl : Shade;
+    }
+
+    internal static SilkTones Tones(bool light) => light
+        ? new(new(167, 194, 227), new(84, 133, 209), new(255, 255, 248), true)
+        : new(new(9, 13, 22), new(36, 56, 116), new(132, 154, 188), false);
+
+    private static readonly Lazy<Task<BitmapSource>> Night = new(() => Task.Run(() => RenderStill(false)));
+    private static readonly Lazy<Task<BitmapSource>> Day = new(() => Task.Run(() => RenderStill(true)));
+    private static readonly DependencyProperty GroundProperty = DependencyProperty.Register(
+        "Ground", typeof(SolidColorBrush), typeof(SettingsScene),
+        new PropertyMetadata(Brushes.Transparent, (d, _) => ((SettingsScene)d).RefreshPlayback()));
 
     // Keep an input surface for hardware rasterization. A software compositor
     // that skips the effect sees only this nearly transparent fill over the still.
@@ -31,14 +47,16 @@ public sealed class SettingsScene : Decorator
     {
         Fill = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
     };
-    private readonly Grid _layers = new() { Background = InstantFallbackBackdrop };
+    private readonly Grid _layers = new();
     private readonly Border _blurLayer;
     private readonly Image _still = new() { Stretch = Stretch.Fill, Margin = new Thickness(-Overscan) };
     private MemoryPruneCoordinator? _power;
     private readonly DispatcherTimer _clock;
     private Window? _window;
     private long _lastFrame;
-    private bool _stillBindQueued;
+    private Task<BitmapSource>? _pendingStill;
+    private bool _light;
+    private double _phase = OpeningPhase;
 
     public SettingsScene()
     {
@@ -58,6 +76,7 @@ public sealed class SettingsScene : Decorator
             Interval = TimeSpan.FromSeconds(1d / 30),
         };
         _clock.Tick += AdvanceScene;
+        SetResourceReference(GroundProperty, "AfSettingsSceneBaseBrush");
         Loaded += Attach;
         Unloaded += Detach;
         IsVisibleChanged += (_, _) => RefreshPlayback();
@@ -65,11 +84,6 @@ public sealed class SettingsScene : Decorator
 
     protected override Size MeasureOverride(Size constraint)
     {
-        // 绝不在布局 Measure 阶段同步在 UI 线程渲染静态丝绸位图，避免打开设置窗首帧卡顿。
-        // Never synchronously render the static silk bitmap on the UI thread during MeasureOverride.
-        if (!SystemParameters.HighContrast && s_cachedStill is { } cached && _still.Source is null)
-            _still.Source = cached;
-
         _layers.Measure(new Size(double.IsFinite(constraint.Width) ? constraint.Width : 0,
             double.IsFinite(constraint.Height) ? constraint.Height : 0));
         return default;
@@ -87,7 +101,11 @@ public sealed class SettingsScene : Decorator
         if (_power is not null) _power.LevelChanged += OnPlaybackConditionChanged;
         _window = Window.GetWindow(this);
         if (_window is not null)
+        {
             _window.StateChanged += OnPlaybackConditionChanged;
+            _window.Activated += OnPlaybackConditionChanged;
+            _window.Deactivated += OnPlaybackConditionChanged;
+        }
         RenderCapability.TierChanged += OnPlaybackConditionChanged;
         SystemParameters.StaticPropertyChanged += OnSystemParameterChanged;
         HardwarePerformanceTierPolicy.TierChanged += OnPerformanceTierChanged;
@@ -97,30 +115,34 @@ public sealed class SettingsScene : Decorator
     private void Detach(object sender, RoutedEventArgs args)
     {
         if (_window is not null)
+        {
             _window.StateChanged -= OnPlaybackConditionChanged;
+            _window.Activated -= OnPlaybackConditionChanged;
+            _window.Deactivated -= OnPlaybackConditionChanged;
+        }
         if (_power is not null) _power.LevelChanged -= OnPlaybackConditionChanged;
         _power = null;
         _window = null;
         RenderCapability.TierChanged -= OnPlaybackConditionChanged;
         SystemParameters.StaticPropertyChanged -= OnSystemParameterChanged;
         HardwarePerformanceTierPolicy.TierChanged -= OnPerformanceTierChanged;
-        _clock.Stop();
+        _pendingStill = null;
+        StopLive();
     }
 
-    private void OnPlaybackConditionChanged(object? sender, EventArgs args) => RefreshPlayback();
-
-    private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs args)
+    private void OnPlaybackConditionChanged(object? sender, EventArgs args)
     {
-        if (Dispatcher.CheckAccess())
-            RefreshPlayback();
-        else if (!Dispatcher.HasShutdownStarted)
-            Dispatcher.BeginInvoke(RefreshPlayback, DispatcherPriority.Background);
+        if (Dispatcher.CheckAccess()) RefreshPlayback();
+        else if (!Dispatcher.HasShutdownStarted) Dispatcher.InvokeAsync(RefreshPlayback, DispatcherPriority.Background);
     }
+
+    private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs args) =>
+        OnPlaybackConditionChanged(sender, args);
 
     private void OnSystemParameterChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (args.PropertyName is nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast))
-            RefreshPlayback();
+            OnPlaybackConditionChanged(sender, args);
     }
 
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
@@ -129,41 +151,69 @@ public sealed class SettingsScene : Decorator
         if (e.Property == OpacityProperty && IsLoaded) RefreshPlayback();
     }
 
+    private void StopLive()
+    {
+        _clock.Stop();
+        _blurLayer.Visibility = Visibility.Collapsed;
+        _canvas.Effect = null;
+        _blurLayer.Effect = null;
+    }
+
     private void RefreshPlayback()
     {
+        if (!IsLoaded) return;
+        if (SystemParameters.HighContrast || GetValue(GroundProperty) is not SolidColorBrush { Color.A: > 0 } ground)
+        {
+            StopLive();
+            _layers.Visibility = Visibility.Hidden;
+            _pendingStill = null;
+            _still.Source = null;
+            return;
+        }
+
+        _layers.Background = ground;
+        _layers.Visibility = Visibility.Visible;
+        bool light = ground.Color.R > 127;
+        if (_light != light)
+        {
+            _light = light;
+            _still.Source = null;
+            _pendingStill = null;
+        }
+
         if (_power?.CurrentLevel >= AFMediaBar.Classes.Abstractions.MemoryPruneLevel.DisplayOff ||
-            !IsLoaded || !IsVisible || Opacity <= .001 || _window?.WindowState == WindowState.Minimized)
+            !IsVisible || Opacity <= .001 || _window?.WindowState == WindowState.Minimized)
         {
-            _clock.Stop();
-            _canvas.Effect = null;
-            _blurLayer.Effect = null;
+            StopLive();
             return;
         }
 
-        bool highContrast = SystemParameters.HighContrast;
-        _layers.Visibility = highContrast ? Visibility.Hidden : Visibility.Visible;
-        if (highContrast)
+        // A frozen image is also the fallback for printing and software render targets.
+        if (_still.Source == null && _pendingStill == null)
         {
-            _clock.Stop();
-            _blurLayer.Visibility = Visibility.Collapsed;
+            var image = (light ? Day : Night).Value;
+            if (image.IsCompletedSuccessfully) _still.Source = image.Result;
+            else _ = ApplyRenderedStillAsync(_pendingStill = image);
+        }
+
+        if (!HardwarePerformanceTierPolicy.CurrentBudget.AllowLiveSettingsScene ||
+            !MotionPolicy.ResolveCurrent().UseContinuousMotion || !MotionPolicy.SupportsPixelShader3(this))
+        {
+            StopLive();
             return;
         }
 
-        bool allowLive = HardwarePerformanceTierPolicy.CurrentBudget.AllowLiveSettingsScene;
-        bool animate = allowLive && SystemParameters.ClientAreaAnimation && MotionPolicy.SupportsPixelShader3(this);
-
-        if (!animate)
+        // Freeze the last visible phase on loss of focus. No hidden timer, no time jump on return.
+        if (_window?.IsActive != true)
         {
             _clock.Stop();
-            _blurLayer.Visibility = Visibility.Collapsed;
-            EnsureStillAsync();
+            if (_canvas.Effect is SilkEffect paused) paused.SetTones(Tones(light));
             return;
         }
 
-        if (s_cachedStill is { } cached && _still.Source is null)
-            _still.Source = cached;
-
-        _canvas.Effect ??= new SilkEffect();
+        var effect = (SilkEffect)(_canvas.Effect ??= new SilkEffect());
+        effect.Phase = _phase;
+        effect.SetTones(Tones(light));
         _blurLayer.Effect ??= new BlurEffect
         {
             Radius = Overscan,
@@ -178,81 +228,23 @@ public sealed class SettingsScene : Decorator
         }
     }
 
-    private void EnsureStillAsync()
-    {
-        if (_still.Source is not null)
-            return;
-
-        if (s_cachedStill is { } cached)
-        {
-            _still.Source = cached;
-            return;
-        }
-
-        if (_stillBindQueued)
-            return;
-
-        _stillBindQueued = true;
-        Task<BitmapSource> renderTask;
-        lock (StillGate)
-        {
-            if (s_cachedStill is { } ready)
-            {
-                _stillBindQueued = false;
-                _still.Source = ready;
-                return;
-            }
-
-            s_stillTask ??= Task.Run(() =>
-            {
-                var bitmap = RenderStill();
-                lock (StillGate)
-                {
-                    s_cachedStill = bitmap;
-                }
-
-                return bitmap;
-            });
-            renderTask = s_stillTask;
-        }
-
-        _ = ApplyRenderedStillAsync(renderTask);
-    }
-
-    private async Task ApplyRenderedStillAsync(Task<BitmapSource> renderTask)
+    private async Task ApplyRenderedStillAsync(Task<BitmapSource> image)
     {
         try
         {
-            var bitmap = await renderTask.ConfigureAwait(false);
-            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
-                return;
-
+            var bitmap = await image.ConfigureAwait(false);
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
             await Dispatcher.InvokeAsync(() =>
             {
-                _stillBindQueued = false;
-                if (IsLoaded && !SystemParameters.HighContrast)
-                    _still.Source = bitmap;
+                if (!IsLoaded || _pendingStill != image) return;
+                _pendingStill = null;
+                _still.Source = bitmap;
             }, DispatcherPriority.Background);
         }
-        catch
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or OutOfMemoryException)
         {
-            _stillBindQueued = false;
+            // The window already has the matching plain ground during shutdown or resource pressure.
         }
-    }
-
-    private static Brush CreateInstantFallbackBackdrop()
-    {
-        var brush = new LinearGradientBrush(
-            new GradientStopCollection
-            {
-                new GradientStop(Color.FromRgb(12, 19, 34), 0.0),
-                new GradientStop(Color.FromRgb(25, 42, 62), 0.55),
-                new GradientStop(Color.FromRgb(16, 26, 43), 1.0),
-            },
-            new Point(0.0, 0.0),
-            new Point(1.0, 1.0));
-        brush.Freeze();
-        return brush;
     }
 
     private void AdvanceScene(object? sender, EventArgs args)
@@ -263,7 +255,7 @@ public sealed class SettingsScene : Decorator
         long now = Stopwatch.GetTimestamp();
         double elapsed = Math.Min(Stopwatch.GetElapsedTime(_lastFrame, now).TotalSeconds, 0.1);
         _lastFrame = now;
-        effect.Phase += elapsed * PhaseRate;
+        effect.Phase = _phase = (_phase + elapsed * PhaseRate) % (Math.PI * 4);
     }
 
     private sealed class SilkEffect : ShaderEffect
@@ -271,6 +263,24 @@ public sealed class SettingsScene : Decorator
         private static readonly DependencyProperty PhaseProperty = DependencyProperty.Register(
             nameof(Phase), typeof(double), typeof(SilkEffect),
             new UIPropertyMetadata(0d, PixelShaderConstantCallback(0)));
+
+        private static readonly DependencyProperty ShadeProperty = Channel("Shade", 1);
+        private static readonly DependencyProperty BlueProperty = Channel("Blue", 2);
+        private static readonly DependencyProperty PearlProperty = Channel("Pearl", 3);
+        private static readonly DependencyProperty HorizonProperty = Channel("Horizon", 4);
+
+        private static DependencyProperty Channel(string name, int index) =>
+            DependencyProperty.Register(name, typeof(Point3D), typeof(SilkEffect),
+                new UIPropertyMetadata(default(Point3D), PixelShaderConstantCallback(index)));
+
+        internal void SetTones(SilkTones tones)
+        {
+            static Point3D ChannelValue(Vector3 v) => new(v.X / 255d, v.Y / 255d, v.Z / 255d);
+            SetValue(ShadeProperty, ChannelValue(tones.Shade));
+            SetValue(BlueProperty, ChannelValue(tones.Blue));
+            SetValue(PearlProperty, ChannelValue(tones.Pearl));
+            SetValue(HorizonProperty, ChannelValue(tones.Horizon));
+        }
 
         public SilkEffect()
         {
@@ -298,17 +308,18 @@ public sealed class SettingsScene : Decorator
         }
     }
 
-    // Sample the same silk material at phase zero off the UI thread for Balanced/Efficiency tiers,
+    // Sample the opening phase off the UI thread for Balanced/Efficiency tiers,
     // software rendering, and reduced motion. The pre-blurred bitmap stays frozen after first use.
-    private static BitmapSource RenderStill()
+    internal static BitmapSource RenderStill(bool light, double phase = OpeningPhase)
     {
         const int width = StillWidth;
         const int height = StillHeight;
         var source = new Vector3[width * height];
+        var tones = Tones(light);
         for (int y = 0; y < height; y++)
         {
             for (int x = 0; x < width; x++)
-                source[y * width + x] = SampleSilk((x + 0.5f) / width, 1 - (y + 0.5f) / height);
+                source[y * width + x] = SampleSilk((x + 0.5f) / width, 1 - (y + 0.5f) / height, tones, (float)phase);
         }
 
         Vector3[] horizontal = Blur(source, width, height, 1, horizontal: true);
@@ -326,49 +337,45 @@ public sealed class SettingsScene : Decorator
         return bitmap;
     }
 
-    private static Vector3 SampleSilk(float u, float v)
+    // GradFlow 0.4.0 silk, adapted for a low-luminance workspace. Keep the
+    // palette, fold weights and lighting in sync with SettingsScene.hlsl.
+    private static Vector3 SampleSilk(float u, float v, in SilkTones tones, float phase)
     {
-        const float scale = 1.4f;
-        float x = (2 * u - 1) * scale;
-        float y = (2 * v - 1) * scale;
+        const float scale = 2f;
+        float dx = 2 * u - 1, dy = 2 * v - 1;
+        // A wide diagonal fold passes behind the header and the controls.
+        float x = (0.94f * dx - 0.36f * dy) * 0.80f + 0.11f;
+        float y = (0.94f * dy + 0.36f * dx) * 0.69f - 0.06f;
         const float dampening = 1f / (1 + scale * 0.1f);
         float a = 0;
-        float d = 0;
+        float d = -phase * 0.5f;
         for (int i = 0; i < 8; i++)
         {
             a += MathF.Cos(i - d - a * x) * dampening;
             d += MathF.Sin(y * i + a) * dampening;
         }
 
-        var charcoal = new Vector3(12, 19, 34);
-        var slate = new Vector3(41, 70, 94);
-        var steel = new Vector3(116, 146, 166);
+        d += phase * 0.5f;
         float px = MathF.Cos(x * d + a) * 0.5f + 0.5f;
         float py = MathF.Cos(y * a + d) * 0.5f + 0.5f;
         float pz = MathF.Cos((x + y) * (d + a) * 0.5f) * 0.5f + 0.5f;
-        Vector3 color = Vector3.Lerp(Vector3.Lerp(slate, charcoal, px), Vector3.Lerp(charcoal, steel, py * py * py), pz);
-        color = Vector3.Lerp(color, Vector3.Lerp(steel, slate, pz), px * 0.26f);
+        var color = Vector3.Lerp(Vector3.Lerp(tones.Blue, tones.Shade, px), Vector3.Lerp(tones.Shade, tones.Pearl, py * py), pz);
+        color = Vector3.Lerp(color, Vector3.Lerp(tones.Pearl, tones.Blue, pz), px * 0.21f);
 
-        static float Texture(float value, float phase) => MathF.Cos(value * MathF.Cos(phase) * 0.5f + 0.5f);
-        var silk = new Vector3(Texture(MathF.Cos(x * d) * 0.6f + 0.4f, d),
-            Texture(MathF.Cos(y * a) * 0.6f + 0.4f, a), Texture(MathF.Cos(a + d) * 0.5f + 0.5f, 2.5f));
-        color = Vector3.Lerp(color, silk * color, 0.15f);
-
-        static float SmoothStep(float start, float end, float coordinate)
+        static float Smooth(float t)
         {
-            float t = Math.Clamp((coordinate - start) / (end - start), 0, 1);
+            t = Math.Clamp(t, 0, 1);
             return t * t * (3 - 2 * t);
         }
 
-        // Keep the navigation rail and lower reading area in shadow at every phase.
-        float horizontalLight = 0.60f + 0.4f * SmoothStep(0.10f, 0.34f, u);
-        float verticalLight = 0.55f + 0.45f * SmoothStep(0.16f, 0.92f, v);
-        return Vector3.Lerp(charcoal, color, horizontalLight * verticalLight);
+        float falloff = (0.33f + 0.67f * Smooth((v - 0.12f) / 0.68f))
+            * (0.95f + 0.05f * Smooth(u / 0.64f));
+        return Vector3.Lerp(tones.Horizon, color, falloff);
     }
 
     private static Vector3[] Blur(Vector3[] source, int width, int height, int stride, bool horizontal)
     {
-        // Proportional sigma for the 320x200 off-thread still keeps the same velvet blur at ~1/10th CPU cost.
+        // At the default window size one sample spans three DIPs, including overscan.
         const int sigma = StillBlurSigma;
         const int radius = sigma * 3;
         var weights = new float[radius * 2 + 1];

@@ -373,21 +373,6 @@
             <Setter Property="Background" Value="{DynamicResource AfPanelRecessedBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
             <EventSetter Event="Loaded" Handler="Select_Loaded" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource AfSettingsControlHoverBrush}" />
-                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
-                </Trigger>
-                <Trigger Property="IsDropDownOpen" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource AfSettingsControlHoverBrush}" />
-                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
-                    <Setter Property="Background" Value="{DynamicResource AfSettingsWellBrush}" />
-                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
-                </Trigger>
-            </Style.Triggers>
         </Style>
 
         <Style x:Key="ActionButton" TargetType="Button">
@@ -404,15 +389,17 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonSurface"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8"
-                                SnapsToDevicePixels="False">
-                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
-                        </Border>
+                        <Grid Background="Transparent">
+                            <Border x:Name="ButtonSurface" RenderTransformOrigin="0.5,0.5"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="13" SnapsToDevicePixels="False" />
+                            <Border Padding="{TemplateBinding BorderThickness}">
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
+                            </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsPopupButtonHoverBrush}" />
@@ -420,13 +407,14 @@
                                 <Setter Property="Foreground" Value="{DynamicResource AfPanelActivePillInkBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="components:SettingsPressMotion.Pressed" Value="True" />
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource AfPanelActivePillInkBrush}" />
                                 <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
-                                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.52" />
+                                <Setter Property="Opacity" Value="0.52" />
                                 <Setter Property="Cursor" Value="Arrow" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -443,21 +431,29 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}" CornerRadius="8" SnapsToDevicePixels="False">
-                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
-                        </Border>
+                        <Grid Background="Transparent">
+                            <Border x:Name="ButtonSurface" RenderTransformOrigin="0.5,0.5"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="13" SnapsToDevicePixels="False" />
+                            <Border Padding="{TemplateBinding BorderThickness}">
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
+                            </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelPrimaryButtonHoverBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource AfPanelChipCheckInkBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="components:SettingsPressMotion.Pressed" Value="True" />
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelPrimaryButtonPressedBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource AfPanelChipCheckInkBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.42" />
+                                <Setter Property="Opacity" Value="0.42" />
                                 <Setter Property="Cursor" Value="Arrow" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -485,15 +481,17 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonSurface"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8"
-                                SnapsToDevicePixels="False">
-                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
-                        </Border>
+                        <Grid Background="Transparent">
+                            <Border x:Name="ButtonSurface" RenderTransformOrigin="0.5,0.5"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="13" SnapsToDevicePixels="False" />
+                            <Border Padding="{TemplateBinding BorderThickness}">
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
+                            </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelGhostHoverBrush}" />
@@ -501,13 +499,14 @@
                                 <Setter Property="Foreground" Value="{DynamicResource AfPanelActivePillInkBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="components:SettingsPressMotion.Pressed" Value="True" />
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource AfPanelActivePillInkBrush}" />
                                 <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
-                                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.74" />
+                                <Setter Property="Opacity" Value="0.74" />
                                 <Setter Property="Cursor" Value="Arrow" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -546,15 +545,15 @@
                         <Grid Background="Transparent">
                             <Border x:Name="RowSurface" CornerRadius="9" Background="Transparent" SnapsToDevicePixels="False" />
                             <DockPanel Margin="{TemplateBinding Padding}">
-                                <Grid DockPanel.Dock="Right" Width="32" Height="18" Margin="6,0,0,0" VerticalAlignment="Center">
-                                    <Border x:Name="SwitchTrack" CornerRadius="9" BorderThickness="1"
+                                <Grid DockPanel.Dock="Right" Width="40" Height="22" Margin="6,0,0,0" VerticalAlignment="Center">
+                                    <Border x:Name="SwitchTrack" CornerRadius="11" BorderThickness="1"
                                             Background="{DynamicResource AfSettingsSwitchOffFillBrush}" BorderBrush="{DynamicResource AfSettingsSwitchOutlineBrush}" />
-                                    <Border x:Name="SwitchOnTrack" CornerRadius="9" BorderThickness="0" Opacity="0"
+                                    <Border x:Name="SwitchOnTrack" CornerRadius="11" BorderThickness="0" Opacity="0"
                                             Background="{DynamicResource AfSettingsSwitchFillBrush}" BorderBrush="{DynamicResource AfSettingsSwitchOnStrokeBrush}" />
-                                    <Grid x:Name="SwitchKnob" Loaded="SwitchKnob_Loaded" Width="12" Height="12" Margin="3,0"
+                                    <Grid x:Name="SwitchKnob" Loaded="SwitchKnob_Loaded" Width="20" Height="16" Margin="3,0"
                                           HorizontalAlignment="Left" VerticalAlignment="Center">
-                                        <Border CornerRadius="7" Background="{DynamicResource AfSettingsSwitchKnobOffBrush}" />
-                                        <Border x:Name="SwitchKnobOn" CornerRadius="7" Opacity="0" Background="{DynamicResource AfSettingsSwitchKnobOnBrush}" />
+                                        <Border CornerRadius="8" Background="{DynamicResource AfSettingsSwitchKnobOffBrush}" />
+                                        <Border x:Name="SwitchKnobOn" CornerRadius="8" Opacity="0" Background="{DynamicResource AfSettingsSwitchKnobOnBrush}" />
                                     </Grid>
                                 </Grid>
                                 <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" />
@@ -602,7 +601,8 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
                         <Grid Background="Transparent">
-                            <Grid x:Name="RailSurface" Margin="8,0" VerticalAlignment="Center" Height="6">
+                            <Grid x:Name="RailSurface" Margin="8,0" VerticalAlignment="Center" Height="6"
+                                  RenderTransformOrigin="0.5,0.5">
                                 <Border CornerRadius="5"
                                         Background="{DynamicResource AfSettingsSliderTrackBrush}" />
                                 <Border x:Name="PART_SelectionRange" CornerRadius="5" HorizontalAlignment="Left"
@@ -637,10 +637,13 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="RailSurface" Property="Height" Value="8" />
+                                <Setter TargetName="RailSurface" Property="components:SettingsPressMotion.RailHeight" Value="8" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                <Setter TargetName="RailSurface" Property="Height" Value="8" />
+                                <Setter TargetName="RailSurface" Property="components:SettingsPressMotion.RailHeight" Value="8" />
+                            </Trigger>
+                            <Trigger Property="IsMouseCaptureWithin" Value="True">
+                                <Setter TargetName="RailSurface" Property="components:SettingsPressMotion.RailHeight" Value="9" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.58" />
@@ -713,12 +716,13 @@
     </Window.Resources>
 
     <Grid x:Name="SheetMotionRoot">
-        <Border x:Name="SheetShadow" CornerRadius="17" Background="{DynamicResource AfSettingsMenuSurfaceBrush}" IsHitTestVisible="False" SnapsToDevicePixels="False">
+        <Border x:Name="SheetShadow" CornerRadius="24" Background="{DynamicResource AfSettingsMenuSurfaceBrush}" IsHitTestVisible="False" SnapsToDevicePixels="False">
             <Border.Effect>
                 <DropShadowEffect BlurRadius="22" Direction="270" Opacity="0.46" ShadowDepth="6" Color="#000000" />
             </Border.Effect>
         </Border>
-        <Border x:Name="SheetSurface" CornerRadius="17" Background="{DynamicResource AfSettingsMenuSurfaceBrush}"
+        <Border x:Name="SheetSurface" CornerRadius="24" Background="{DynamicResource AfSettingsMenuSurfaceBrush}"
+                components:SettingsOverlay.Material="{DynamicResource AfSettingsSheetBrush}"
                 BorderThickness="1" BorderBrush="{DynamicResource AfPanelSheetRimBrush}"
                 SnapsToDevicePixels="False">
             <Grid>

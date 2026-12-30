@@ -52,7 +52,6 @@ namespace AFMediaBar.Views.Pages
         private static readonly KeySpline FallbackEaseOut = new(0.23d, 1d, 0.32d, 1d);
         private static readonly TimeSpan HoverDuration = TimeSpan.FromMilliseconds(180);
         private static readonly TimeSpan PressDuration = TimeSpan.FromMilliseconds(95);
-        private static readonly TimeSpan SheenDuration = TimeSpan.FromMilliseconds(540);
         private static readonly TimeSpan WhisperDuration = TimeSpan.FromMilliseconds(220);
         private const int MaxActiveCelebrationParticles = 18;
 
@@ -133,7 +132,6 @@ namespace AFMediaBar.Views.Pages
 
             if (highContrast)
             {
-                Resources["SponsorHeroWashBrush"] = Brushes.Transparent;
                 Resources["SponsorHeroChipBgBrush"] = SystemColors.ControlBrush;
                 Resources["SponsorHeroChipBorderBrush"] = SystemColors.WindowTextBrush;
                 Resources["SponsorHeroChipFgBrush"] = SystemColors.WindowTextBrush;
@@ -150,19 +148,11 @@ namespace AFMediaBar.Views.Pages
                 Resources["SponsorAlipayBorderBrush"] = SystemColors.WindowTextBrush;
                 Resources["SponsorAlipayHoverBorderBrush"] = SystemColors.HighlightBrush;
                 Resources["SponsorAlipayInkBrush"] = SystemColors.WindowTextBrush;
-                Resources["SponsorSheenBrush"] = Brushes.Transparent;
                 return;
             }
 
             if (dark)
             {
-                Resources["SponsorHeroWashBrush"] = CreateRadialWash(
-                    new Point(0.90, 0.08),
-                    0.78,
-                    0.96,
-                    new GradientStop(Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF), 0.0),
-                    new GradientStop(Color.FromArgb(0x07, 0xFF, 0xFF, 0xFF), 0.48),
-                    new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
                 Resources["SponsorHeroChipBgBrush"] = FrozenBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
                 Resources["SponsorHeroChipBorderBrush"] = FrozenBrush(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
                 Resources["SponsorHeroChipFgBrush"] = FrozenBrush(Color.FromRgb(0xEE, 0xEE, 0xEE));
@@ -185,23 +175,9 @@ namespace AFMediaBar.Views.Pages
                 Resources["SponsorAlipayBorderBrush"] = FrozenBrush(Color.FromArgb(0x46, 0x16, 0x77, 0xFF));
                 Resources["SponsorAlipayHoverBorderBrush"] = FrozenBrush(Color.FromArgb(0xA4, 0x16, 0x77, 0xFF));
                 Resources["SponsorAlipayInkBrush"] = FrozenBrush(Color.FromRgb(0x72, 0xB0, 0xFF));
-
-                Resources["SponsorSheenBrush"] = CreateLinearBrush(
-                    new Point(0, 0),
-                    new Point(1, 0),
-                    new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.0),
-                    new GradientStop(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF), 0.5),
-                    new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
             }
             else
             {
-                Resources["SponsorHeroWashBrush"] = CreateRadialWash(
-                    new Point(0.90, 0.08),
-                    0.78,
-                    0.96,
-                    new GradientStop(Color.FromArgb(0x09, 0x00, 0x00, 0x00), 0.0),
-                    new GradientStop(Color.FromArgb(0x04, 0x00, 0x00, 0x00), 0.48),
-                    new GradientStop(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 1.0));
                 Resources["SponsorHeroChipBgBrush"] = FrozenBrush(Color.FromArgb(0x12, 0x00, 0x00, 0x00));
                 Resources["SponsorHeroChipBorderBrush"] = FrozenBrush(Color.FromArgb(0x32, 0x00, 0x00, 0x00));
                 Resources["SponsorHeroChipFgBrush"] = FrozenBrush(Color.FromRgb(0x2C, 0x2C, 0x2C));
@@ -224,13 +200,6 @@ namespace AFMediaBar.Views.Pages
                 Resources["SponsorAlipayBorderBrush"] = FrozenBrush(Color.FromArgb(0x3C, 0x16, 0x77, 0xFF));
                 Resources["SponsorAlipayHoverBorderBrush"] = FrozenBrush(Color.FromArgb(0x90, 0x16, 0x77, 0xFF));
                 Resources["SponsorAlipayInkBrush"] = FrozenBrush(Color.FromRgb(0x0D, 0x59, 0xC8));
-
-                Resources["SponsorSheenBrush"] = CreateLinearBrush(
-                    new Point(0, 0),
-                    new Point(1, 0),
-                    new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.0),
-                    new GradientStop(Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF), 0.5),
-                    new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
             }
         }
 
@@ -474,11 +443,6 @@ namespace AFMediaBar.Views.Pages
             AnimateScalar(parts.Lift, TranslateTransform.YProperty, motion.UseTransitions ? -3.5d : 0d, duration, spline);
             AnimateOpacity(parts.Shadow, motion.UseDecorativeEffects ? 1.0d : 0d, duration);
             AnimateOpacity(parts.AccentRim, 1.0d, duration);
-
-            if (motion.UseDecorativeEffects)
-            {
-                PlayCardSheen(parts.SheenClip, parts.SheenBand, parts.SheenX);
-            }
         }
 
         private void OnQrCardMouseLeave(object sender, MouseEventArgs e)
@@ -518,29 +482,6 @@ namespace AFMediaBar.Views.Pages
             var spline = ResolveEaseOut();
             AnimateScalar(parts.Scale, ScaleTransform.ScaleXProperty, 1.0d, PressDuration, spline);
             AnimateScalar(parts.Scale, ScaleTransform.ScaleYProperty, 1.0d, PressDuration, spline);
-        }
-
-        private void PlayCardSheen(FrameworkElement clipHost, Rectangle sheenBand, TranslateTransform sheenX)
-        {
-            double width = clipHost.ActualWidth;
-            if (width <= 0)
-                return;
-
-            var sweep = new DoubleAnimation(-140d, width + 140d, SheenDuration)
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            };
-            var opacity = new DoubleAnimationUsingKeyFrames
-            {
-                BeginTime = TimeSpan.Zero,
-                Duration = new Duration(SheenDuration),
-            };
-            opacity.KeyFrames.Add(new LinearDoubleKeyFrame(0d, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-            opacity.KeyFrames.Add(new LinearDoubleKeyFrame(1d, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(140))));
-            opacity.KeyFrames.Add(new LinearDoubleKeyFrame(0d, KeyTime.FromTimeSpan(SheenDuration)));
-
-            sheenX.BeginAnimation(TranslateTransform.XProperty, sweep, HandoffBehavior.SnapshotAndReplace);
-            sheenBand.BeginAnimation(OpacityProperty, opacity, HandoffBehavior.SnapshotAndReplace);
         }
 
         private async void OnWeChatQrClick(object sender, RoutedEventArgs e) =>
@@ -634,20 +575,10 @@ namespace AFMediaBar.Views.Pages
             }
         }
 
-        private void OnRoundedClipSizeChanged(object sender, SizeChangedEventArgs e)
-        {
-            if (sender is FrameworkElement element && e.NewSize.Width > 0 && e.NewSize.Height > 0)
-            {
-                var clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 15, 15);
-                clip.Freeze();
-                element.Clip = clip;
-            }
-        }
-
         private QrCardParts ResolveQrCardParts(Button button) =>
             ReferenceEquals(button, WeChatQrButton)
-                ? new QrCardParts(WeChatCardLift, WeChatCardScale, WeChatCardShadow, WeChatAccentRim, WeChatSheenClip, WeChatSheenBand, WeChatSheenX)
-                : new QrCardParts(AlipayCardLift, AlipayCardScale, AlipayCardShadow, AlipayAccentRim, AlipaySheenClip, AlipaySheenBand, AlipaySheenX);
+                ? new QrCardParts(WeChatCardLift, WeChatCardScale, WeChatCardShadow, WeChatAccentRim)
+                : new QrCardParts(AlipayCardLift, AlipayCardScale, AlipayCardShadow, AlipayAccentRim);
 
         private static void AnimateScalar(Animatable target, DependencyProperty property, double to, TimeSpan duration, KeySpline spline)
         {
@@ -718,27 +649,10 @@ namespace AFMediaBar.Views.Pages
             return brush;
         }
 
-        private static RadialGradientBrush CreateRadialWash(Point center, double radiusX, double radiusY, params GradientStop[] stops)
-        {
-            var brush = new RadialGradientBrush
-            {
-                Center = center,
-                GradientOrigin = center,
-                RadiusX = radiusX,
-                RadiusY = radiusY,
-                GradientStops = new GradientStopCollection(stops),
-            };
-            brush.Freeze();
-            return brush;
-        }
-
         private readonly record struct QrCardParts(
             TranslateTransform Lift,
             ScaleTransform Scale,
             Border Shadow,
-            Border AccentRim,
-            Grid SheenClip,
-            Rectangle SheenBand,
-            TranslateTransform SheenX);
+            Border AccentRim);
     }
 }

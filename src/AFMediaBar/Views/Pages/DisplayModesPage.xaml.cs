@@ -69,6 +69,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         Preview = preview;
         DataContext = this;
         InitializeComponent();
+        EditorLens.SetHeader(EditorHeader, TogglePreview, UndoEdit);
         PreviewLight.Background = PreviewBrush(CapsuleContrastPolicy.ReferenceTaskbar(false));
         PreviewDark.Background = PreviewBrush(CapsuleContrastPolicy.ReferenceTaskbar(true));
         WindowsThemeDetector.GetWindowsTheme(out _, out var systemTheme);
@@ -329,6 +330,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         CardPreview.Visibility = ViewModel.IsDesktopCardMode || ViewModel.IsFullPanelMode ? visibility : Visibility.Collapsed;
         Grid.SetRow(PageScroll, _previewState.Visible ? 2 : 1);
         Grid.SetRowSpan(PageScroll, _previewState.Visible ? 1 : 2);
+        EditorLens.SetScrollSource(_previewState.Visible ? null : PageScroll);
         string action = _previewState.Visible ? "Loc.Settings.Preview.Collapse" : "Loc.Settings.Preview.Expand";
         TogglePreview.SetResourceReference(ToolTipProperty, action);
         TogglePreview.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, action);

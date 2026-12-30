@@ -144,6 +144,7 @@ internal static partial class SettingsGlassPalette
         Put("PrimaryText", Tone("#F3F6FC", "#181A1F"), SystemColors.WindowTextBrush);
         Put("MutedText", Tone("#C4CEDF", "#464B55"), SystemColors.WindowTextBrush);
         Put("SubtleText", Tone("#9DA8BA", "#5B616C"), SystemColors.WindowTextBrush);
+        Put("DisabledText", Tone("#9DA8BA", "#5B616C"), SystemColors.GrayTextBrush);
         Put("Selection", selected, SystemColors.HighlightBrush);
         Put("SelectionHover", selectedHover, SystemColors.HighlightBrush);
         Put("SelectionStroke", activeBevel, SystemColors.HighlightBrush);
@@ -176,6 +177,7 @@ internal static partial class SettingsGlassPalette
         Put("SwitchFill", Layer(Tone("#7AAFBCD0", "#B86D7685"),
             Linear(155, new(Neutral("#1FFFFFFF", "#38FFFFFF"), 0), new(Neutral("#00FFFFFF", "#00FFFFFF"), 0.70))), SystemColors.HighlightBrush);
         Put("SwitchOnStroke", Tone("#85FFFFFF", "#777E89"), SystemColors.HighlightBrush);
+        Put("SwitchLit", Brushes.Transparent, Brushes.Transparent);
         Put("SwitchKnobOn", switchKnob, SystemColors.HighlightTextBrush);
         Put("SwitchKnobOff", switchKnob, SystemColors.WindowTextBrush);
         Put("SwitchOutline", Tone("#3CFFFFFF", "#5C5D6672"), SystemColors.WindowTextBrush);
@@ -188,7 +190,8 @@ internal static partial class SettingsGlassPalette
         palette["AfSettingsTrackHoverColor"] = highContrast ? SystemColors.HighlightColor : Neutral("#52FFFFFF", "#72464646");
         Put("ScrollThumb", Tone("#2AFFFFFF", "#3B464646"), SystemColors.WindowTextBrush);
         Put("ScrollThumbHover", Tone("#52FFFFFF", "#72464646"), SystemColors.HighlightBrush);
-        palette["AfSettingsSceneOpacity"] = highContrast ? 0d : (dark ? 0.22d : 0.045d);
+        palette["AfSettingsSceneBaseBrush"] = Brushes.Transparent;
+        palette["AfSettingsSliderGripBrush"] = Brushes.Transparent;
     }
 
     internal static void ApplyWorkspace(ResourceDictionary palette, Color surface, Color accent, bool highContrast) =>
@@ -205,6 +208,8 @@ internal static partial class SettingsGlassPalette
         Apply(palette, dark, accent, highContrast);
         ApplyPopup(palette, surface, accent, dark, highContrast);
         ApplyPopupControls(palette, surface, accent, dark, highContrast);
+
+        palette["AfSettingsGlassShadowBrush"] = highContrast ? Brushes.Transparent : palette["AfSettingsSelectionBrush"];
 
         // 高对比主题下悬停和选中共用高亮底色。副标题、键盘标记和当前页图标使用配套前景。
         // Hover and selection share the system highlight. Use its paired foreground on both.
@@ -224,15 +229,15 @@ internal static partial class SettingsGlassPalette
 
         if (highContrast)
         {
+            palette["AfSettingsGlassPaneBrush"] = SystemColors.WindowBrush;
+            palette["AfSettingsSheetEdgeBrush"] = palette["AfSettingsGlassEdgeBrush"] = SystemColors.WindowTextBrush;
             palette["AfSettingsWorkspaceSurfaceBrush"] = SystemColors.WindowBrush;
             palette["AfSettingsCalloutFillBrush"] = SystemColors.ControlBrush;
-            palette["AfSettingsSceneOpacity"] = 0d;
             return;
         }
 
         var dye = OklchColor.FromColor(surface);
         var tint = CurateWorkspaceTint(dye, dark);
-        palette["AfSettingsSceneOpacity"] = 0d;
         palette["AfSettingsWorkspaceSurfaceBrush"] = Brushes.Transparent;
 
         if (dark)
@@ -262,6 +267,9 @@ internal static partial class SettingsGlassPalette
             palette["AfSettingsPreviewBrush"] = SolidOklch(0.918, tint.C * 0.85, tint.H);
             palette["AfSettingsCapsuleBrush"] = CreateLightCapsulePreviewSurface(dye);
         }
+        // Neutral fallback for group controls hosted outside the main settings window.
+        palette["AfSettingsGlassPaneBrush"] = palette["AfSettingsCardFillBrush"];
+        palette["AfSettingsSheetEdgeBrush"] = palette["AfSettingsGlassEdgeBrush"] = palette["AfSettingsStrokeBrush"];
     }
 
     private static LinearGradientBrush Linear(double angle, params GradientStop[] stops)

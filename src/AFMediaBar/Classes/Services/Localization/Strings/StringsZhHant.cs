@@ -238,7 +238,7 @@ internal static class StringsZhHant
         table.Add("About.Row.ResetAll.Button", "恢復…");
         table.Add("About.Row.ResetAll.Description", "保留登入、歌詞校準、常用軟體、開機啟動和更新記錄。膠囊和桌面卡片的開關狀態不變。");
         table.Add("About.Row.ResetAll.Title", "恢復全部偏好");
-        table.Add("About.Row.SaveDefaults.NotSaved", "日常變更由 Melos 自動儲存。這裡另存一份偏好，供日後還原。");
+        table.Add("About.Row.SaveDefaults.NotSaved", "Melos 自動儲存日常變更。可另存一份，供日後還原。");
         table.Add("About.Row.SaveDefaults.Saved", "還原時使用上次儲存的偏好。日常變更不會覆蓋它。");
         table.Add("About.Row.SaveDefaults.SavedAt", "上次儲存於 {0:G}。日常變更會另行儲存。");
         table.Add("About.Row.SaveDefaults.Title", "儲存為我的預設設定");
@@ -343,10 +343,10 @@ internal static class StringsZhHant
         table.Add("Appearance.Row.CustomPlayerFont.Description", "優先使用電腦上已安裝的字型，缺字時沿用預設。");
         table.Add("Appearance.PlayerFont.Unavailable", "未安裝");
         table.Add("Appearance.PlayerFont.Presets", "沿用預設");
-        table.Add("Appearance.Row.MediaFontSize.Description", "膠囊內的歌名、歌手與歌詞可調至 80%–300%，空間不足時自動調整。");
+        table.Add("Appearance.Row.MediaFontSize.Description", "歌名、歌手和歌詞可縮放至 80%–300%，空間不足時自動調整。");
         table.Add("Appearance.Row.MediaFontSize.Title", "媒體文字大小");
         table.Add("Appearance.Row.Motion.Title", "互動動效");
-        table.Add("Appearance.Row.TextColor.Description", "自動依文字背後的實際顏色選擇深淺");
+        table.Add("Appearance.Row.TextColor.Description", "依背景自動選擇文字深淺");
         table.Add("Appearance.Row.TextColor.Title", "文字顏色");
         table.Add("Appearance.Row.Theme.Description", "選擇播放器的淺色或深色外觀。");
         table.Add("Appearance.Row.Theme.Title", "應用程式佈景主題");
@@ -1493,6 +1493,8 @@ internal static class StringsZhHant
         table.Add("Settings.Capsule.OtherModes", "其他顯示模式");
         table.Add("Settings.Lyrics.MoreDisplay", "更多歌詞選項");
         table.Add("Settings.Appearance.SystemTheme", "跟隨系統");
+        table.Add("Settings.Appearance.DarkMode", "深色模式");
+        table.Add("Settings.Appearance.GlassEffect", "玻璃效果");
         table.Add("Settings.Appearance.WindowDetails", "色彩、材質與動效");
         table.Add("Settings.Search.Lyrics.MoreDisplay", "未唱文字的不透明度與署名行過濾");
         table.Add("Settings.Search.Appearance.Theme", "跟隨系統、淺色或深色");
@@ -1950,7 +1952,7 @@ internal static class StringsZhHant
         // ---- Performance Mode & Community Diagnostics ----
         table.Add("About.PerformanceMode.Title", "效能模式");
         table.Add("About.SoftwareRendering.Title", "軟體繪製");
-        table.Add("About.SoftwareRendering.Description", "膠囊或卡片顯示異常時可試用。重新啟動 Melos 後生效，可能增加 CPU 使用率。");
+        table.Add("About.SoftwareRendering.Description", "顯示異常時可試用。重新啟動後生效，可能增加 CPU 使用率。");
         table.Add("About.SoftwareRendering.EnablePending", "重新啟動 Melos 後，膠囊和卡片將改用軟體繪製，CPU 使用率可能增加。");
         table.Add("About.SoftwareRendering.DisablePending", "目前仍使用軟體繪製。重新啟動 Melos 後恢復預設繪製方式。");
         table.Add("About.SoftwareRendering.Active", "膠囊和卡片正使用軟體繪製。關閉後需重新啟動 Melos。");

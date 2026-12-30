@@ -360,13 +360,16 @@ public sealed class WindowAppearanceService : IDisposable
         }
         var appearance = SettingsManager.Current.Appearance.Normalize();
         var host = window as ISettingsBackdropHost;
+        // Keep the configured player backdrop intact when settings opt out.
+        var requested = host != null && !appearance.SettingsGlassEnabled
+            ? ApplicationBackdropMode.FluentSolid : appearance.BackdropMode;
         bool allowEffects = MotionPolicy.ResolveCurrent().UseDecorativeEffects &&
             HardwarePerformanceTierPolicy.CurrentBudget.AllowTranslucentBackdrop;
         var backdrop = WindowBackdropPolicy.ResolveSettings(
-            appearance.BackdropMode, Environment.OSVersion.Version.Build, SystemParameters.HighContrast,
+            requested, Environment.OSVersion.Version.Build, SystemParameters.HighContrast,
             host != null && (_power?.IsBatterySaverActive ?? HardwarePerformanceTierPolicy.CurrentPowerProfile.IsBatterySaverActive),
             SystemParameters.ClientAreaAnimation, allowEffects,
-            host == null || !allowEffects || appearance.BackdropMode == ApplicationBackdropMode.FluentSolid || TransparencyEnabled());
+            host == null || !allowEffects || requested == ApplicationBackdropMode.FluentSolid || TransparencyEnabled());
         var mode = backdrop.Mode;
         if (mode != ApplicationBackdropMode.FluentSolid)
         {

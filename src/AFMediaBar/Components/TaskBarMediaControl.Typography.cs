@@ -45,7 +45,9 @@ public partial class TaskBarMediaControl
             return;
         }
 
-        var height = ResolveHorizontalTaskbarContentHeight();
+        // The record can shrink below the reading height. Measure hidden
+        // lines at their normal size so restoring the title needs no new song.
+        var height = Math.Max(0, NormalTaskbarHeight - MainBorder.BorderThickness.Top - MainBorder.BorderThickness.Bottom);
         SongTitle.FontSize = FitMediaLine(_requestedTitleSize, height, family.LineSpacing, HasLyricRail);
         if (_trackNotice) SongArtist.FontSize = Math.Min(_requestedArtistSize, Math.Round(SongTitle.FontSize * .85));
         SongLyrics.FontSize = HasTwoTaskbarRows

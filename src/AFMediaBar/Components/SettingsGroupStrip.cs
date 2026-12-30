@@ -117,6 +117,7 @@ public class SettingsGroupStrip : Control
     private TranslateTransform? _indicatorTranslate;
     private ScaleTransform? _progressScale;
     private bool _isJumping;
+    private int _requestedGroup = -1;
     private double _dividerOpacity = -1d;
 
     /// <summary>创建分组标签条并初始化跳转命令。/ Creates the group strip and its jump command.</summary>
@@ -490,6 +491,7 @@ public class SettingsGroupStrip : Control
         }
 
         // The previous adorner belongs to a different editing surface, even if it never took keyboard focus.
+        StopJump();
         ClearHighlight();
         _groups.Clear();
         for (var index = 0; index < groups.Count; index++)
@@ -577,7 +579,13 @@ public class SettingsGroupStrip : Control
         }
     }
 
-    private void OnUserScrollInput(object sender, InputEventArgs e) => StopJump();
+    private void OnUserScrollInput(object sender, InputEventArgs e)
+    {
+        // A click on a setting need not change the highlighted group if several
+        // short sections share the same scroll position. UpdateState releases it
+        // once the user actually scrolls away from that position.
+        if (_isJumping) StopJump();
+    }
 
     private void OnScrollChanged(object sender, ScrollChangedEventArgs e)
     {
@@ -586,6 +594,7 @@ public class SettingsGroupStrip : Control
 
     private void StopJump()
     {
+        _requestedGroup = -1;
         if (!_isJumping)
         {
             return;
@@ -643,7 +652,18 @@ public class SettingsGroupStrip : Control
             target.VerticalOffset,
             target.ViewportHeight,
             target.ExtentHeight);
-        var active = SettingsGroupScrollPolicy.ResolveActiveIndex(tops, target.VerticalOffset, atBottom);
+        // Several short groups can share the same clamped destination. Keep
+        // the chosen one active until the user scrolls away from that offset.
+        var active = SettingsGroupScrollPolicy.ResolveActiveIndex(tops, target.VerticalOffset,
+            atBottom && target.ScrollableHeight > 0);
+        if ((uint)_requestedGroup < (uint)tops.Count)
+        {
+            var requestedOffset = SettingsGroupScrollPolicy.ResolveJumpOffset(tops[_requestedGroup],
+                JumpTopInsetDip, target.ViewportHeight, target.ExtentHeight);
+            if (_isJumping || Math.Abs(requestedOffset - target.VerticalOffset) <= 1)
+                active = _requestedGroup;
+            else _requestedGroup = -1;
+        }
         if (active < 0 || active >= _groups.Count)
         {
             return;
@@ -756,6 +776,9 @@ public class SettingsGroupStrip : Control
             return;
         }
 
+        StopJump();
+        groups[groupIndex].Expand();
+        target.UpdateLayout();
         var anchor = target.Content as UIElement ?? target;
         var groupTop = groups[groupIndex].TranslatePoint(new Point(0d, 0d), anchor).Y;
         var destination = SettingsGroupScrollPolicy.ResolveJumpOffset(
@@ -764,20 +787,22 @@ public class SettingsGroupStrip : Control
             target.ViewportHeight,
             target.ExtentHeight);
 
+        _requestedGroup = groupIndex;
         if (Math.Abs(destination - target.VerticalOffset) < 0.5d)
         {
+            UpdateState(forceRebuild: false);
             return;
         }
 
-        if (!animate || !SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast)
+        if (!animate || !SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast ||
+            !MotionPolicy.ResolveCurrent().UseDecorativeEffects)
         {
-            StopJump();
             target.ScrollToVerticalOffset(destination);
             return;
         }
 
-        StopJump();
         _isJumping = true;
+        UpdateState(forceRebuild: false);
         var jump = DisplayRefreshRatePolicy.AtCurrentRate(new DoubleAnimation(target.VerticalOffset, destination, JumpDuration)
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }

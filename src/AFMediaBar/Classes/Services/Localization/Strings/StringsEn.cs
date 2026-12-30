@@ -346,7 +346,7 @@ internal static class StringsEn
         table.Add("Appearance.Row.MediaFontSize.Description", "Scale titles, artists and lyrics in the taskbar capsule from 80% to 300%. Text adapts to the available space.");
         table.Add("Appearance.Row.MediaFontSize.Title", "Media text size");
         table.Add("Appearance.Row.Motion.Title", "Interaction motion");
-        table.Add("Appearance.Row.TextColor.Description", "The automatic mode picks light or dark from the color actually behind the text");
+        table.Add("Appearance.Row.TextColor.Description", "Match text to the background.");
         table.Add("Appearance.Row.TextColor.Title", "Text color");
         table.Add("Appearance.Row.Theme.Description", "Choose a light or dark appearance for the player.");
         table.Add("Appearance.Row.Theme.Title", "Application theme");
@@ -1493,6 +1493,8 @@ internal static class StringsEn
         table.Add("Settings.Capsule.OtherModes", "Other display modes");
         table.Add("Settings.Lyrics.MoreDisplay", "More lyric options");
         table.Add("Settings.Appearance.SystemTheme", "Follow system");
+        table.Add("Settings.Appearance.DarkMode", "Dark mode");
+        table.Add("Settings.Appearance.GlassEffect", "Glass effects");
         table.Add("Settings.Appearance.WindowDetails", "Colors, backdrop, and motion");
         table.Add("Settings.Search.Lyrics.MoreDisplay", "Unsung text opacity and lyric credit filters");
         table.Add("Settings.Search.Appearance.Theme", "Follow the system, or choose light or dark");

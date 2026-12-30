@@ -69,7 +69,7 @@
         <Setter Property="LineHeight" Value="19" />
         <Setter Property="LineStackingStrategy" Value="MaxHeight" />
         <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
         <Setter Property="Margin" Value="0,3,0,0" />
     </Style>
 
@@ -514,15 +514,44 @@
         </Setter>
     </Style>
 
-    <!-- Keep a finger-sized drag target. Only the rail represents the value. -->
+    <!-- Only the settings palette supplies a visible grip. The input box never changes size. -->
     <Style x:Key="AfSettingsRowSliderThumbStyle" TargetType="{x:Type Thumb}">
         <Setter Property="OverridesDefaultStyle" Value="True" />
         <Setter Property="Width" Value="16" />
         <Setter Property="Height" Value="24" />
+        <Setter Property="Background" Value="{DynamicResource AfSettingsSliderGripBrush}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Thumb}">
-                    <Border Background="Transparent" />
+                    <Grid Background="Transparent">
+                        <Border x:Name="Grip" Width="12" Height="12" CornerRadius="6"
+                                IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5" SnapsToDevicePixels="False">
+                            <Border.RenderTransform><ScaleTransform ScaleX="0" ScaleY="0" /></Border.RenderTransform>
+                            <Ellipse Fill="{TemplateBinding Background}"
+                                     Stroke="{DynamicResource AfSettingsSliderThumbStrokeBrush}"
+                                     StrokeThickness="0.8" />
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                            <Setter TargetName="Grip" Property="components:SettingsPressMotion.GripSize" Value="12" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                            <Setter TargetName="Grip" Property="components:SettingsPressMotion.GripSize" Value="12" />
+                        </DataTrigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="Grip" Property="components:SettingsPressMotion.GripSize" Value="14" />
+                        </Trigger>
+                        <Trigger Property="Background" Value="{x:Null}">
+                            <Setter TargetName="Grip" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="Background" Value="{x:Static Brushes.Transparent}">
+                            <Setter TargetName="Grip" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Grip" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -543,7 +572,7 @@
                 <ControlTemplate TargetType="{x:Type Slider}">
                     <Grid Background="Transparent" SnapsToDevicePixels="False">
                         <!-- The rail starts and ends at the center of the 16-DIP thumb hit box. -->
-                        <Grid x:Name="ValueRail" Margin="8,0" VerticalAlignment="Center" Height="6">
+                        <Grid x:Name="ValueRail" Margin="8,0" VerticalAlignment="Center" Height="6" RenderTransformOrigin="0.5,0.5">
                             <Border CornerRadius="5" Background="{DynamicResource AfSettingsSliderTrackBrush}" SnapsToDevicePixels="False" />
                             <Border
                                 x:Name="PART_SelectionRange"
@@ -578,10 +607,13 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="ValueRail" Property="Height" Value="8" />
+                            <Setter TargetName="ValueRail" Property="components:SettingsPressMotion.RailHeight" Value="8" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                            <Setter TargetName="ValueRail" Property="Height" Value="8" />
+                            <Setter TargetName="ValueRail" Property="components:SettingsPressMotion.RailHeight" Value="8" />
+                        </Trigger>
+                        <Trigger Property="IsMouseCaptureWithin" Value="True">
+                            <Setter TargetName="ValueRail" Property="components:SettingsPressMotion.RailHeight" Value="9" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.65" />
@@ -640,8 +672,8 @@
 
     <Style x:Key="AfSettingsSegmentFocusVisualStyle" TargetType="Control">
         <Style.Resources>
-            <CornerRadius x:Key="OptionFocusRadius">7</CornerRadius>
-            <CornerRadius x:Key="OptionFocusInsetRadius">5</CornerRadius>
+            <CornerRadius x:Key="OptionFocusRadius">12</CornerRadius>
+            <CornerRadius x:Key="OptionFocusInsetRadius">10</CornerRadius>
         </Style.Resources>
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="Template">
@@ -676,6 +708,17 @@
         </Style.Resources>
     </Style>
 
+    <Style x:Key="AfSettingsCircleFocusVisualStyle" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Ellipse IsHitTestVisible="False" StrokeThickness="1.5"
+                             Stroke="{DynamicResource AfSettingsFocusBrush}" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="AfSettingsCardFocusVisualStyle" TargetType="Control">
         <Setter Property="Template">
             <Setter.Value>
@@ -699,7 +742,7 @@
                         Margin="-2"
                         BorderBrush="{DynamicResource AfSettingsFocusBrush}"
                         BorderThickness="1"
-                        CornerRadius="11"
+                        CornerRadius="14"
                         IsHitTestVisible="False" />
                 </ControlTemplate>
             </Setter.Value>
@@ -723,8 +766,8 @@
     </Style>
 
     <Style x:Key="AfSettingsSectionTitleStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
@@ -1162,6 +1205,9 @@
         </Setter>
     </Style>
 
+    <CornerRadius x:Key="AfSelectFaceRadius">10</CornerRadius>
+    <sys:Double x:Key="AfSelectOffsetX">-14</sys:Double>
+    <sys:Double x:Key="AfSelectOffsetY">-6</sys:Double>
     <Style x:Key="AfSettingsSelectItemStyle" TargetType="{x:Type ComboBoxItem}">
         <Setter Property="MinHeight" Value="34" />
         <Setter Property="Padding" Value="10,6" />
@@ -1185,7 +1231,7 @@
                         Background="{TemplateBinding Background}"
                         BorderBrush="{TemplateBinding BorderBrush}"
                         BorderThickness="0"
-                        CornerRadius="8"
+                        CornerRadius="{DynamicResource AfPopupItemRadius}"
                         SnapsToDevicePixels="False">
                         <Grid Margin="{TemplateBinding Padding}">
                             <Grid.ColumnDefinitions>
@@ -1250,7 +1296,7 @@
         <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
         <Setter Property="MaxDropDownHeight" Value="320" />
         <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsCardFocusVisualStyle}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ComboBox}">
@@ -1259,7 +1305,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="10"
+                            CornerRadius="{DynamicResource AfSelectFaceRadius}"
                             IsHitTestVisible="False"
                             SnapsToDevicePixels="False" />
                         <ToggleButton
@@ -1310,18 +1356,18 @@
                             x:Name="PART_Popup"
                             AllowsTransparency="True"
                             Focusable="False"
-                            HorizontalOffset="-14"
+                            HorizontalOffset="{DynamicResource AfSelectOffsetX}"
                             IsOpen="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
                             Placement="Bottom"
                             PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
                             PopupAnimation="None"
-                            VerticalOffset="-6">
+                            VerticalOffset="{DynamicResource AfSelectOffsetY}">
                             <Grid Margin="14,10,14,18"
                                   TextOptions.TextFormattingMode="Ideal"
                                   TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated">
                                 <Border Visibility="{DynamicResource AfPopupShadowVisibility}"
                                     Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
-                                    CornerRadius="12"
+                                    CornerRadius="{DynamicResource AfPopupMenuRadius}"
                                     SnapsToDevicePixels="False"
                                     IsHitTestVisible="False">
                                     <Border.Effect>
@@ -1332,10 +1378,11 @@
                                     MinWidth="{TemplateBinding ActualWidth}"
                                     MaxHeight="{TemplateBinding MaxDropDownHeight}"
                                     Padding="5"
+                                    components:SettingsOverlay.Material="{DynamicResource AfSettingsSheetBrush}"
                                     Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
                                     BorderBrush="{DynamicResource AfSettingsPopupRimBrush}"
                                     BorderThickness="1"
-                                    CornerRadius="12"
+                                    CornerRadius="{DynamicResource AfPopupMenuRadius}"
                                     SnapsToDevicePixels="False">
                                     <ScrollViewer Style="{StaticResource AfPopupScrollViewerStyle}" CanContentScroll="True" Focusable="False" VerticalScrollBarVisibility="Auto">
                                         <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
@@ -1345,9 +1392,7 @@
                         </Popup>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
 
-                        </Trigger>
                         <Trigger Property="IsDropDownOpen" Value="True">
 
                             <Setter TargetName="Chevron" Property="RenderTransform">
@@ -1366,11 +1411,13 @@
                 <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
             </Trigger>
             <Trigger Property="IsDropDownOpen" Value="True">
-                <Setter Property="Background" Value="{DynamicResource AfSettingsControlHoverBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                <Setter Property="Background" Value="{DynamicResource AfSettingsSelectionBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsSelectionStrokeBrush}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
-                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                <Setter Property="Cursor" Value="Arrow" />
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsDisabledTextBrush}" />
                 <Setter Property="Background" Value="{DynamicResource AfSettingsWellBrush}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
             </Trigger>
@@ -1451,8 +1498,8 @@
         <Setter Property="Padding" Value="12,5" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="{DynamicResource AppTextMediumFontWeight}" />
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsCardFocusVisualStyle}" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Background" Value="{DynamicResource AfSettingsButtonFillBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
@@ -1465,22 +1512,25 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ui:Button}">
-                    <Border
-                        x:Name="ButtonSurface"
-                        Background="{TemplateBinding Background}"
-                        BorderBrush="{TemplateBinding BorderBrush}"
-                        BorderThickness="{TemplateBinding BorderThickness}"
-                        CornerRadius="{TemplateBinding CornerRadius}"
-                        SnapsToDevicePixels="False">
-                        <Grid>
+                    <Grid Background="Transparent">
+                        <Border
+                            x:Name="ButtonSurface"
+                            RenderTransformOrigin="0.5,0.5"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            SnapsToDevicePixels="False">
                             <Border
                                 x:Name="ButtonSheen"
                                 Margin="1"
                                 BorderThickness="0,1,0,0"
                                 BorderBrush="{DynamicResource AfSettingsSelectionSheenBrush}"
-                                CornerRadius="9"
+                                CornerRadius="13"
                                 Opacity="0.48"
                                 IsHitTestVisible="False" />
+                        </Border>
+                        <Border Padding="{TemplateBinding BorderThickness}">
                             <DockPanel Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <ContentPresenter
                                     x:Name="ButtonIcon"
@@ -1494,8 +1544,8 @@
                                     RecognizesAccessKey="True"
                                     TextElement.Foreground="{TemplateBinding Foreground}" />
                             </DockPanel>
-                        </Grid>
-                    </Border>
+                        </Border>
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="Icon" Value="{x:Null}">
                             <Setter TargetName="ButtonIcon" Property="Visibility" Value="Collapsed" />
@@ -1516,12 +1566,14 @@
                             <Setter Property="Foreground"
                                     Value="{Binding PressedForeground, RelativeSource={RelativeSource Self}}" />
                             <Setter TargetName="ButtonSheen" Property="Opacity" Value="0.20" />
+                            <Setter TargetName="ButtonSurface" Property="components:SettingsPressMotion.Pressed" Value="True" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsWellBrush}" />
                             <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
                             <Setter TargetName="ButtonSheen" Property="Opacity" Value="0" />
-                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsDisabledTextBrush}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -1537,7 +1589,7 @@
         <Setter Property="Height" Value="32" />
         <Setter Property="MinHeight" Value="32" />
         <Setter Property="Padding" Value="0" />
-        <Setter Property="CornerRadius" Value="9" />
+        <Setter Property="CornerRadius" Value="13" />
     </Style>
 
     <!--
@@ -1554,7 +1606,7 @@
         <Setter Property="Height" Value="26" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsCircleFocusVisualStyle}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Button}">
@@ -1619,7 +1671,7 @@
                         Background="{TemplateBinding Background}"
                         BorderBrush="{TemplateBinding BorderBrush}"
                         BorderThickness="{TemplateBinding BorderThickness}"
-                        CornerRadius="10"
+                        CornerRadius="14"
                         SnapsToDevicePixels="False">
                         <ScrollViewer
                             x:Name="PART_ContentHost"
@@ -1651,7 +1703,7 @@
         <Setter Property="PressedBackground" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
         <Setter Property="MouseOverBorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
-        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="CornerRadius" Value="14" />
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
@@ -1680,9 +1732,10 @@
             <Style TargetType="ui:Button" BasedOn="{StaticResource AfSettingsDialogButtonStyle}" />
         </Style.Resources>
         <Setter Property="Background" Value="{DynamicResource AfSettingsDialogSurfaceBrush}" />
+        <Setter Property="components:SettingsOverlay.Material" Value="{DynamicResource AfSettingsSheetBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsPopupRimBrush}" />
-        <Setter Property="Border.CornerRadius" Value="18" />
+        <Setter Property="Border.CornerRadius" Value="24" />
         <Setter Property="FontFamily" Value="{DynamicResource AfSettingsTypeface}" />
         <Setter Property="Padding" Value="24,0,24,20" />
         <Setter Property="DialogMargin" Value="14" />

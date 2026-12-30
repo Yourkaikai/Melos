@@ -548,9 +548,15 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         if (!TryAddOverlayRanges(taskbarHandle, taskbarRect, orientation, primaryLength, shellOccupied))
             return false;
 
-        var gap = ResolveOccupiedGapPixels(dpiScale);
-        return TryCalculateSafeRanges(primaryLength, automationOccupied, shellOccupied, edgePaddingPixels, gap, out safeRanges);
+        // Intersect the physical free space first. A fixed visual margin here
+        // would throw away the only pixels that can keep the record visible.
+        return TryCalculateSafeRanges(primaryLength, automationOccupied, shellOccupied, edgePaddingPixels,
+            ProbeGap(orientation, dpiScale), out safeRanges);
     }
+
+    internal static int ProbeGap(LayoutOrientation orientation, double dpiScale) =>
+        orientation == LayoutOrientation.Horizontal
+            ? TaskbarFreeRangeCalculator.HardGapPixels : ResolveOccupiedGapPixels(dpiScale);
 
     /// <summary>
     /// 校验 UIA 探测完整性并计算安全空闲区间；若 UIA 没有任何命中（0 控件），拒绝发布“全空”结果，防止覆盖任务栏应用图标。

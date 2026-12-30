@@ -6,6 +6,12 @@ namespace AFMediaBar.Classes.Services;
 /// <summary>横向胶囊与设置预览共用的实际占位尺寸（DIP）。/ Physical layout metrics in DIP shared by the horizontal capsule and its preview.</summary>
 internal readonly record struct TaskbarRestMetrics(double ArtworkWidth, double SpectrumWidth, double ButtonSize, double PlayButtonWidth = 24)
 {
+    // At minimum size the square shell keeps a 16 DIP record and a one DIP rim.
+    internal const double MinimumRecordSlotDip = 18;
+
+    internal static double FittedHeight(double width, double normalHeight) =>
+        width >= MinimumRecordSlotDip && width < normalHeight ? width : normalHeight;
+
     internal const double TaskbarMediaControlsWidth = 76;
     internal const double TaskbarCompactTextWidth = 40;
     internal const double TaskbarTrailingMargin = 14;
@@ -16,7 +22,7 @@ internal readonly record struct TaskbarRestMetrics(double ArtworkWidth, double S
     internal static double ResolveTaskbarDiscSize(double barHeight)
     {
         const double ratio = TaskbarHorizontalLayout.ArtworkDiameterDip / TaskbarHorizontalLayout.HeightDip;
-        return Math.Clamp(Math.Round(barHeight * ratio / 2) * 2, 20, 32);
+        return Math.Clamp(Math.Round(barHeight * ratio / 2) * 2, Math.Clamp(barHeight - 2, 16, 20), 32);
     }
 
     // Without artwork the title needs the same end-cap clearance on both sides.

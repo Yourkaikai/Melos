@@ -6,7 +6,9 @@ namespace AFMediaBar.Classes.Services;
 internal readonly record struct SettingsBackdrop(
     ApplicationBackdropMode Mode, bool UsesLegacyTint = false, string? NoticeKey = null)
 {
-    internal double CanvasOpacity => Mode == ApplicationBackdropMode.FluentSolid ? 1 : UsesLegacyTint ? 0.90 : 0.96;
+    // Only a successfully applied native material may let the desktop through. Legacy
+    // Acrylic has its own adjustable tint, so keep more of the stable text backing.
+    internal double CanvasOpacity => Mode == ApplicationBackdropMode.FluentSolid ? 1 : UsesLegacyTint ? 0.84 : 0.76;
 
     internal static SettingsBackdrop Solid(string reason) =>
         new(ApplicationBackdropMode.FluentSolid, NoticeKey: reason);

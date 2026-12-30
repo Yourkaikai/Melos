@@ -3,11 +3,13 @@ using System.Windows.Media;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Components;
 
 namespace AFMediaBar.Views.Windows;
 
 internal partial class FloatingCapsuleSettingsWindow : Window
 {
+    private readonly ResourceDictionary _settingsPalette = new();
     private readonly Action<int, int> _preview;
     private readonly Action _dock;
     private readonly (int Width, int Opacity) _initial;
@@ -23,16 +25,19 @@ internal partial class FloatingCapsuleSettingsWindow : Window
         {
             Wpf.Ui.Appearance.ApplicationThemeManager.Changed += OnFlyoutThemeChanged;
             SystemParameters.StaticPropertyChanged += OnFlyoutSystemChanged;
+            SettingsManager.AppearanceSettingsChanged += OnFlyoutAppearanceChanged;
         };
         Unloaded += (_, _) =>
         {
             Wpf.Ui.Appearance.ApplicationThemeManager.Changed -= OnFlyoutThemeChanged;
             SystemParameters.StaticPropertyChanged -= OnFlyoutSystemChanged;
+            SettingsManager.AppearanceSettingsChanged -= OnFlyoutAppearanceChanged;
         };
         _preview = preview;
         _dock = dock;
-        SettingsGlassPalette.ApplyWorkspace(Resources, dark ? Color.FromRgb(28, 29, 32) : Color.FromRgb(248, 248, 246),
-            dark ? Colors.White : Colors.Black, dark, SystemParameters.HighContrast);
+        SettingsOverlay.Register(_settingsPalette, Sheet);
+        Resources.MergedDictionaries.Add(_settingsPalette);
+        ApplyFlyoutPalette(dark);
 
         var settings = SettingsManager.Current.TaskbarExperience;
         _initial = (settings.FloatingCapsuleWidth, settings.FloatingCapsuleOpacityPercent);
@@ -134,6 +139,9 @@ internal partial class FloatingCapsuleSettingsWindow : Window
         });
     }
 
+    private void OnFlyoutAppearanceChanged(object? sender, AppearanceSettingsChangedEventArgs e) =>
+        Dispatcher.InvokeAsync(RefreshFlyoutEffects);
+
     private void OnFlyoutThemeChanged(Wpf.Ui.Appearance.ApplicationTheme theme, System.Windows.Media.Color accent) =>
         Dispatcher.InvokeAsync(RefreshFlyoutEffects);
 
@@ -147,7 +155,18 @@ internal partial class FloatingCapsuleSettingsWindow : Window
     {
         if (!IsLoaded) return;
         bool dark = Wpf.Ui.Appearance.ApplicationThemeManager.GetAppTheme() == Wpf.Ui.Appearance.ApplicationTheme.Dark;
-        SettingsGlassPalette.ApplyWorkspace(Resources, dark ? Color.FromRgb(28, 29, 32) : Color.FromRgb(248, 248, 246),
-            dark ? Colors.White : Colors.Black, dark, SystemParameters.HighContrast);
+        ApplyFlyoutPalette(dark);
+    }
+
+    private void ApplyFlyoutPalette(bool dark)
+    {
+        bool contrast = SystemParameters.HighContrast;
+        var standard = new ResourceDictionary();
+        SettingsGlassPalette.ApplyWorkspace(standard, dark ? Color.FromRgb(28, 29, 32) : Color.FromRgb(248, 248, 246),
+            dark ? Colors.White : Colors.Black, dark, contrast);
+        var layers = _settingsPalette.MergedDictionaries;
+        layers.Clear();
+        layers.Add(standard);
+        layers.Add(SettingsGlassPalette.CreateFlyoutGlass(dark, contrast, SettingsManager.Current.Appearance.SettingsGlassEnabled));
     }
 }

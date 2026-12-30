@@ -1331,7 +1331,7 @@ public partial class TaskbarWindow : Window
     private void RestrictMovingStart(nint tray)
     {
         if (!AvoidTaskbarIcons || _isDragging || !IsVisible || HoldingShell ||
-            _fullscreenGameFocused || _fullscreenCoversTaskbar || IsTaskbarPresentationSuspended ||
+            _fullscreenCoversTaskbar || IsTaskbarPresentationSuspended ||
             _independentDock is not { } dock || dock.Tray != tray ||
             _lastStableSafeRange is not { Orientation: LayoutOrientation.Horizontal } slot ||
             slot.TaskbarHandle != tray || !TryGetConfirmedTaskbarViewport(out var viewport) ||
@@ -1342,7 +1342,7 @@ public partial class TaskbarWindow : Window
             _isSystemTaskbarCentered);
         var limited = buttons.Limit(slot.Range);
         if (limited == slot.Range) return;
-        _lastStableSafeRange = slot with { Range = limited };
+        _lastStableSafeRange = slot.Restrict(buttons);
         _expansionProbe = null;
         if (_positionUpdateInProgress || (paint.Left >= limited.Start && paint.Right <= limited.End && limited.Length > 0)) return;
         bool hadSurface = CanPresentCapsule;
@@ -1358,7 +1358,7 @@ public partial class TaskbarWindow : Window
             !AvoidTaskbarIcons)
             return false;
         if (HoldingShell) return false; // exit always remeasures this tray
-        if (_fullscreenGameFocused && _hasSafePlacement)
+        if (_fullscreenCoversTaskbar && _hasSafePlacement)
         {
             _deferredTaskbarButtonsRefresh = true;
             return false;
@@ -1768,6 +1768,10 @@ public partial class TaskbarWindow : Window
         return IntPtr.Zero;
     }
 
+    // A game on a different screen must not freeze a squeezed record forever.
+    private bool WaitingForTaskbarSpace => _expansionProbe is not null || _sizeDeferredForSafeRange ||
+        _lastDesiredSizeRequest is { } wanted && CurrentCapsuleLength < RequestedCapsuleLength(wanted, wanted.Orientation);
+
     private void PositionTimer_Tick(object? sender, EventArgs e)
     {
         if (_isClosing || _isEnvironmentSuspended || IsBackgroundPruned)
@@ -1789,6 +1793,7 @@ public partial class TaskbarWindow : Window
         // A fullscreen application on the other monitor can regain focus
         // before this taskbar returns. Keep its ordinary recovery tick alive.
         if (_fullscreenGameFocused && _hasSafePlacement && _pendingSizeRequest is null &&
+            (_fullscreenCoversTaskbar || !WaitingForTaskbarSpace) &&
             !HoldingShell && !_taskbarButtonsMoved && _nativePlacement.AwaitingOrder is null)
         {
             if (_independentDock is { } dock && IsVisible && !_isDragging)
@@ -2253,6 +2258,7 @@ public partial class TaskbarWindow : Window
             barHeight = canvas?.Height ?? barHeight;
         }
         bool isVertical = _appliedOrientation == LayoutOrientation.Vertical;
+        if (!isVertical) barHeight = TaskbarRestMetrics.FittedHeight(barWidth, barHeight);
         int physicalWidth = FitPhysicalPixels(barWidth, dpiScale, isVertical ? taskbarWidth : preferredRange.Length);
         int physicalHeight = FitPhysicalPixels(barHeight, dpiScale, isVertical ? preferredRange.Length : taskbarHeight);
         if (corner) physicalHeight = taskbarHeight;
@@ -4483,9 +4489,14 @@ public partial class TaskbarWindow : Window
             return [fallback];
         if (_lastTaskbarHandle == IntPtr.Zero) return [];
 
+        var live = orientation == LayoutOrientation.Horizontal
+            ? TaskbarOccupiedAreaProbe.ReadLiveButtons(_lastTaskbarHandle, taskbarRect, dpiScale, _isSystemTaskbarCentered)
+            : default;
         if (TryReadOccupiedArea(taskbarRect, orientation, dpiScale, edgePadding, out var ranges))
         {
-            return ranges;
+            if (orientation != LayoutOrientation.Horizontal) return ranges;
+            var margins = new TaskbarFreeRangeCalculator.DockMargins(primaryLength, edgePadding, dpiScale, live);
+            return margins.ForDisplay(live.LimitSlots(ranges));
         }
 
         if (_lastStableSafeRange is { } snapshot &&
@@ -4495,7 +4506,10 @@ public partial class TaskbarWindow : Window
             snapshot.DpiScale.Equals(dpiScale) &&
             snapshot.Range.Length > 0)
         {
-            return [snapshot.Range];
+            var clipped = live.Limit(snapshot.Range);
+            if (orientation == LayoutOrientation.Horizontal && clipped.Length / dpiScale < TaskbarRestMetrics.MinimumRecordSlotDip)
+                return [];
+            return [clipped];
         }
 
         return [];
@@ -4647,8 +4661,9 @@ public partial class TaskbarWindow : Window
             hasPrevious &= _lastStableSafeRange is not null;
             if (hasPrevious && _lastStableSafeRange is { } cached)
             {
-                previousRange = buttons.Limit(previousRange);
-                _lastStableSafeRange = cached with { Range = previousRange };
+                var restricted = cached.Restrict(buttons);
+                _lastStableSafeRange = restricted;
+                previousRange = restricted.Range;
                 // While UIA catches up, even the first animation frame must not
                 // reserve the entire old gap for a newly connected player.
                 if (_taskbarButtonsMoved && !_isDragging)
@@ -4669,26 +4684,30 @@ public partial class TaskbarWindow : Window
             requested, MediaControl.MinimumPrimaryLength, TaskBarMediaControl.PreferredConnectedCapsuleLengthDip, dpiScale);
         // Both auto anchoring and corner mode must use the same slots as selection.
         ranges = buttons.LimitSlots(ranges);
+        var margins = orientation == LayoutOrientation.Horizontal
+            ? new TaskbarFreeRangeCalculator.DockMargins(primaryLength, edgePadding, dpiScale, buttons)
+            : default;
+        var displayRanges = margins.ForDisplay(ranges);
         var effectivePosition = TaskbarAutoPositionPolicy.Resolve(
             configuredPosition,
             CurrentTaskbarEdge,
             _isSystemTaskbarCentered && !TaskbarOccupiedAreaProbe.HasClassicTaskList(_lastTaskbarHandle),
-            ranges,
+            displayRanges,
             requiredPixels,
             primaryLength,
             dpiScale);
-        if (ranges.Count > 0 && CornerMinimumWidth(viewport) is double minimum &&
-            FreeCorner(ranges[0], dpiScale, minimum))
+        if (displayRanges.Count > 0 && CornerMinimumWidth(viewport) is double minimum &&
+            FreeCorner(displayRanges[0], dpiScale, minimum))
         {
             // Fit long lyrics into the left slot even when another slot would be wider.
             effectivePosition = TaskbarBarPosition.Start;
-            requiredPixels = Math.Min(requiredPixels, ranges[0].Length);
+            requiredPixels = Math.Min(requiredPixels, displayRanges[0].Length);
         }
         // A button notification proves movement, not the extent of newly free space.
         var selected = TaskbarFreeRangeCalculator.SelectStable(ranges, effectivePosition, requiredPixels,
             hasPrevious && previousResolvedPosition == effectivePosition
-                ? buttons.Limit(previousRange) : null,
-            ref _expansionProbe, slotCenter * primaryLength);
+                ? buttons.Limit(_lastStableSafeRange?.Measured ?? previousRange) : null,
+            ref _expansionProbe, slotCenter * primaryLength, margins: margins);
         if (_expansionProbe is not null && !_expansionConfirmTimer.IsEnabled &&
             !_isDragging && !animationFrame && !IsBackgroundPruned && !IsTaskbarPresentationSuspended)
         {
@@ -4696,7 +4715,8 @@ public partial class TaskbarWindow : Window
             // second observation must wake us even when the ranges are value-equal.
             _expansionConfirmTimer.Start();
         }
-        selected = ResolveUsableRange(selected, orientation, dpiScale);
+        var measured = selected;
+        selected = ResolveUsableRange(margins.Fit(measured), orientation, dpiScale);
         _taskbarButtonsMoved = false;
         _resolvedPosition = effectivePosition;
         _lastStableSafeRange = new TaskbarSafeRangeSnapshot(
@@ -4707,7 +4727,8 @@ public partial class TaskbarWindow : Window
             configuredPosition,
             effectivePosition,
             slotCenter,
-            selected);
+            selected,
+            selected.Length > 0 ? measured : null);
         isSafePlacement = selected.Length > 0;
         return selected;
     }
@@ -5201,7 +5222,7 @@ public partial class TaskbarWindow : Window
         SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());
         if (focused && (_readingExpanded || _readingOpensAt.HasValue || _capsuleResize.IsAnimating || _capsuleResize.HasPending))
             MediaControl.RefreshDesiredSize();
-        else if (!focused && _deferredTaskbarButtonsRefresh)
+        if (!covered && _deferredTaskbarButtonsRefresh)
             RefreshTaskbarButtons(_lastTaskbarHandle);
     }
 
@@ -5314,5 +5335,16 @@ public partial class TaskbarWindow : Window
         TaskbarBarPosition ConfiguredPosition,
         TaskbarBarPosition ResolvedPosition,
         double? SlotCenter,
-        TaskbarPrimaryRange Range);
+        TaskbarPrimaryRange Range,
+        TaskbarPrimaryRange? Measured = null)
+    {
+        // Live buttons can take pixels away before the next worker result.
+        // Preserve the difference between proof of clearance and visual padding.
+        internal TaskbarSafeRangeSnapshot Restrict(TaskbarFreeRangeCalculator.LiveButtons buttons) =>
+            this with
+            {
+                Range = buttons.Limit(Range),
+                Measured = Measured is { } clear ? buttons.Limit(clear) : null
+            };
+    }
 }

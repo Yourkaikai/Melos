@@ -317,7 +317,10 @@ namespace AFMediaBar.Views.Pages
                 "当前生效：{0}（上限 {1} Hz）· {2}",
                 "目前生效：{0}（上限 {1} Hz）· {2}",
                 "Active: {0} (up to {1} Hz) · {2}");
-            return string.Format(fullFormat, tierLabel, budget.MaxAnimationFrameRateHz, hardwareSummary);
+            // Keep values and units together when the status wraps beside the selector.
+            return string.Format(fullFormat, tierLabel, budget.MaxAnimationFrameRateHz, hardwareSummary)
+                .Replace(" GB", "\u00A0GB", StringComparison.Ordinal)
+                .Replace(" Hz", "\u00A0Hz", StringComparison.Ordinal);
         }
 
         private static string LocalizeOrFallback(string key, string zhHans, string zhHant, string en)

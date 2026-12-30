@@ -1,13 +1,10 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.ViewModels.Pages;
 using Wpf.Ui.Abstractions.Controls;
-using Wpf.Ui.Appearance;
 
 namespace AFMediaBar.Views.Pages
 {
@@ -18,14 +15,13 @@ namespace AFMediaBar.Views.Pages
     public partial class ThanksPage : INavigableView<ThanksViewModel>
     {
         private CancellationTokenSource? _pageRefreshCts;
-        private bool _isSubscribed;
 
         /// <summary>感谢名单页视图模型。 / View model for the Supporters page.</summary>
         public ThanksViewModel ViewModel { get; }
 
         /// <summary>
-        /// 创建感谢名单页并绑定主题与视图模型。
-        /// Creates the Supporters page and connects its theme palette and view model.
+        /// 创建感谢名单页并绑定视图模型。
+        /// Creates the Supporters page and connects its view model.
         /// </summary>
         /// <param name="viewModel">注入的感谢名单页视图模型。 / Injected Supporters page view model.</param>
         public ThanksPage(ThanksViewModel viewModel)
@@ -41,21 +37,11 @@ namespace AFMediaBar.Views.Pages
             DataContext = this;
 
             InitializeComponent();
-            ApplyAccentPalette();
         }
 
         private void OnPageLoaded(object sender, RoutedEventArgs e)
         {
             ViewModel.Activate();
-            ApplyAccentPalette();
-
-            if (!_isSubscribed)
-            {
-                _isSubscribed = true;
-                ApplicationThemeManager.Changed += OnThemeChanged;
-                SystemParameters.StaticPropertyChanged += OnSystemParameterChanged;
-            }
-
             SettingsRevealAnimator.Play(sender as Panel);
             TriggerRefresh(force: false);
         }
@@ -67,18 +53,11 @@ namespace AFMediaBar.Views.Pages
             if (Registration.Template?.FindName("GroupExpander", Registration) is Expander expander)
                 expander.SetCurrentValue(Expander.IsExpandedProperty, false);
             PageScroll.ScrollToTop();
-
-            if (_isSubscribed)
-            {
-                _isSubscribed = false;
-                ApplicationThemeManager.Changed -= OnThemeChanged;
-                SystemParameters.StaticPropertyChanged -= OnSystemParameterChanged;
-            }
         }
 
         private void Sleeve_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            var clip = new RectangleGeometry(new Rect(e.NewSize), 16, 16);
+            var clip = new RectangleGeometry(new Rect(e.NewSize), 20, 20);
             clip.Freeze();
             Sleeve.Clip = clip;
         }
@@ -140,58 +119,6 @@ namespace AFMediaBar.Views.Pages
             _pageRefreshCts.Dispose();
             _pageRefreshCts = null;
         }
-
-        private void OnThemeChanged(ApplicationTheme theme, Color accent) =>
-            Dispatcher.InvokeAsync(ApplyAccentPalette);
-
-        private void OnSystemParameterChanged(object? sender, PropertyChangedEventArgs e)
-        {
-            if (e.PropertyName == nameof(SystemParameters.HighContrast))
-                Dispatcher.InvokeAsync(ApplyAccentPalette);
-        }
-
-        private void ApplyAccentPalette()
-        {
-            bool highContrast = SystemParameters.HighContrast;
-            bool dark = SettingsGlassPalette.ResolveAppDarkMode();
-
-            Record.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
-            Resources["ThanksInkBrush"] = highContrast ? SystemColors.WindowTextBrush
-                : FrozenBrush(dark ? Color.FromRgb(255, 222, 165) : Color.FromRgb(116, 67, 22));
-            Resources["ThanksTitleBrush"] = highContrast ? SystemColors.WindowTextBrush
-                : FrozenBrush(dark ? Color.FromRgb(255, 232, 189) : Color.FromRgb(66, 39, 23));
-            Resources["ThanksPaperInkBrush"] = highContrast ? SystemColors.WindowTextBrush
-                : FrozenBrush(dark ? Color.FromRgb(226, 210, 192) : Color.FromRgb(94, 63, 36));
-            Resources["ThanksButtonInkBrush"] = highContrast ? SystemColors.WindowBrush
-                : FrozenBrush(dark ? Color.FromRgb(53, 36, 24) : Color.FromRgb(255, 248, 228));
-            if (highContrast)
-            {
-                Resources["ThanksHeroWashBrush"] = SystemColors.WindowBrush;
-                return;
-            }
-
-            var center = new Point(0.82, 1.34);
-            var wash = new RadialGradientBrush
-            {
-                Center = center, GradientOrigin = center, RadiusX = .96, RadiusY = 1.55,
-                GradientStops =
-                {
-                    new GradientStop(dark ? Color.FromRgb(143, 92, 44) : Color.FromRgb(211, 166, 103), 0),
-                    new GradientStop(dark ? Color.FromRgb(70, 46, 29) : Color.FromRgb(246, 225, 188), .53),
-                    new GradientStop(dark ? Color.FromRgb(38, 29, 25) : Color.FromRgb(255, 246, 226), 1)
-                }
-            };
-            wash.Freeze();
-            Resources["ThanksHeroWashBrush"] = wash;
-        }
-
-        private static SolidColorBrush FrozenBrush(Color color)
-        {
-            var brush = new SolidColorBrush(color);
-            brush.Freeze();
-            return brush;
-        }
-
     }
 
     // Keep each alias intact. Centre each line independently, including the final short line.
