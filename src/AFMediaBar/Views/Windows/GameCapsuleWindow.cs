@@ -47,6 +47,9 @@ internal sealed partial class GameCapsuleWindow : Window
     internal bool Automatic => _foreground != 0;
     private bool _unlocked, _playbackOnly;
     private Button? _pressedButton;
+    private int _pressedSourceVersion;
+    private nint _pressedForeground;
+    private readonly Func<(nint Foreground, bool CursorVisible)> _readFullscreenPointer;
     private nint? _fullscreenDragOwner;
     private int _dropChecks;
     private const int TrackGapMs = 1200;
@@ -124,8 +127,10 @@ internal sealed partial class GameCapsuleWindow : Window
     }
 
     internal GameCapsuleWindow(nint foreground, MonitorUtil.MonitorInfo screen, MediaSessionService media,
-        GameTrackNotice? notice = null)
+        GameTrackNotice? notice = null, Func<(nint Foreground, bool CursorVisible)>? readFullscreenPointer = null)
     {
+        _readFullscreenPointer = readFullscreenPointer ??
+            (static () => (NativeMethods.GetForegroundWindow(), NativeMethods.TryGetVisibleCursor(out _)));
         _bar = new TaskBarMediaControl { IsHitTestVisible = false, IsAutomaticOverlay = foreground != 0 };
         _notice = notice ?? new();
         AFMediaBar.Resources.Translations.LanguageChanged += RefreshResizeTooltip;
@@ -276,6 +281,11 @@ internal sealed partial class GameCapsuleWindow : Window
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(RecoverDesktopPosition));
         if (message == NativeMethods.WM_DPICHANGED && !Automatic && hwnd == _handle &&
             (_dragGrip.HasValue || _inFlight || _returning || _animating))
+        {
+            handled = true;
+            return IntPtr.Zero;
+        }
+        if (_playbackOnly && HandleFullscreenTransport(message, wParam, lParam))
         {
             handled = true;
             return IntPtr.Zero;
@@ -800,10 +810,13 @@ internal sealed partial class GameCapsuleWindow : Window
         !_yielding && _pressedButton == null && !_bar.IsUpdateOverlayActive && IsVisible && Opacity > 0 &&
         CanShowTrack(_snapshot, SettingsManager.Current.TaskbarExperience);
 
+    private bool OwnsFullscreenInput(nint foreground) =>
+        Automatic ? foreground == _foreground : _passive && CoveredBy(foreground);
+
     internal bool TryVolumeWheel(int delta, nint foreground)
     {
         if (delta == 0 || !CanAdjustFullscreenVolume || VolumeWheelRequested is not { } adjust ||
-            (Automatic ? foreground != _foreground : !_passive || !CoveredBy(foreground)) ||
+            !OwnsFullscreenInput(foreground) ||
             _media.CurrentSnapshot is not { IsConnected: true } active ||
             !string.Equals(active.SourceId, _snapshot!.SourceId, StringComparison.OrdinalIgnoreCase)) return false;
 
@@ -861,13 +874,66 @@ internal sealed partial class GameCapsuleWindow : Window
         _atPress = null;
     }
 
+    // A game can recenter its pointer before WPF activates the mouse input stream.
+    // Use the delivered client points for this button pair only. Leave dragging,
+    // volume, the update banner and all desktop input with their usual owners.
+    private bool HandleFullscreenTransport(int message, nint wParam, nint lParam)
+    {
+        const int wmCancelMode = 0x001F, wmMouseMove = 0x0200, wmDoubleClick = 0x0203,
+            wmCaptureChanged = 0x0215, wmMouseLeave = 0x02A3;
+        bool down = message is NativeMethods.WM_LBUTTONDOWN or wmDoubleClick;
+        if (!down && _pressedButton == null) return false;
+        if (message is wmMouseLeave or wmCancelMode or wmCaptureChanged or NativeMethods.WM_RBUTTONDOWN ||
+            (message is wmMouseMove or NativeMethods.WM_MOUSEWHEEL && (wParam & 1) == 0))
+        {
+            CancelTransportPress();
+            return false;
+        }
+        if (!down && message is not (wmMouseMove or NativeMethods.WM_LBUTTONUP)) return false;
+        if (down)
+        {
+            CancelTransportPress();
+            if (_bar.IsUpdateOverlayActive) return false;
+        }
+        if (PresentationSource.FromVisual(this)?.CompositionTarget is not { } target) return false;
+        var point = target.TransformFromDevice.Transform(new Point(unchecked((short)lParam), unchecked((short)(lParam >> 16))));
+        if (down) return BeginTransportPress(point);
+        if (message == NativeMethods.WM_LBUTTONUP) return ReleaseTransportPress(point, Held(0x1B));
+        if (WithinTransportPress(point)) return true;
+        CancelTransportPress();
+        return false;
+    }
+
+    // Keep small pointer jitter inside this press. Releasing still requires an
+    // exact hit, and entering a different button or leaving the window cancels.
+    private bool WithinTransportPress(Point point)
+    {
+        if (_pressedButton is not { } pressed) return false;
+        var hit = ButtonAt(point);
+        if (!_playbackOnly || hit != null) return hit == pressed;
+        var bounds = new Rect(pressed.RenderSize);
+        bounds.Inflate(SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance);
+        return new Rect(RenderSize).Contains(point) && bounds.Contains(TranslatePoint(point, pressed));
+    }
+
+    private bool TryGetFullscreenPointer(out nint foreground)
+    {
+        var state = _readFullscreenPointer();
+        foreground = state.Foreground;
+        return state.CursorVisible && FullscreenInputAllowed && OwnsFullscreenInput(foreground);
+    }
+
     internal bool BeginTransportPress(Point point)
     {
         CancelTransportPress();
+        // Both native messages and routed WPF presses pass this check. Reject
+        // stale fullscreen windows and hidden game pointers before drag fallback.
+        if (_playbackOnly && !TryGetFullscreenPointer(out _pressedForeground)) return true;
         if (!TransportAvailable || ButtonAt(point) is not { } button) return false;
         _preferences?.Close();
         // A disabled control is still not a drag handle.
         if (!button.IsEnabled) return true;
+        if (_playbackOnly) _pressedSourceVersion = _media.TransportSourceVersion;
         _pressedButton = button;
         _atPress = _snapshot;
         return true;
@@ -878,11 +944,30 @@ internal sealed partial class GameCapsuleWindow : Window
         if (_pressedButton is not { } pressed) return false;
         var song = _atPress;
         CancelTransportPress();
-        if (!cancelled && TransportAvailable && pressed.IsEnabled && pressed == ButtonAt(point) &&
-            SameTrack(song, _snapshot) &&
-            (!_playbackOnly || FullscreenInputAllowed) &&
-            (!Automatic || _foreground == NativeMethods.GetForegroundWindow()))
+        if (cancelled || song == null || !TransportAvailable || !pressed.IsEnabled || pressed != ButtonAt(point) ||
+            !SameTrack(song, _snapshot)) return true;
+        if (!_playbackOnly)
+        {
             pressed.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            return true;
+        }
+
+        // Never run a player command in the native message hook. Consume the press
+        // before queuing so a routed mouse-up cannot send a second command.
+        var sourceVersion = _pressedSourceVersion;
+        var foreground = _pressedForeground;
+        bool CanDispatch() => _playbackOnly && TransportAvailable &&
+            !_yielding && IsVisible && Opacity > 0 && !_bar.IsUpdateOverlayActive &&
+            pressed.IsEnabled && pressed.IsVisible && SameTrack(song, _snapshot) &&
+            sourceVersion == _media.TransportSourceVersion && _media.CurrentSnapshot is { IsConnected: true } current &&
+            (pressed != _bar.TaskbarRestPlayPauseButton ||
+                song.IsPlaying == _snapshot!.IsPlaying && song.IsPlaying == current.IsPlaying && !current.IsPlaybackChanging) &&
+            PlaybackIdentity.Matches(song, current) && TryGetFullscreenPointer(out var active) && foreground == active;
+        if (CanDispatch())
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                if (CanDispatch()) pressed.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }));
         return true;
     }
 
@@ -1032,7 +1117,7 @@ internal sealed partial class GameCapsuleWindow : Window
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (_pressedButton != null && ButtonAt(e.GetPosition(this)) != _pressedButton)
+        if (_pressedButton != null && !WithinTransportPress(e.GetPosition(this)))
             CancelTransportPress();
         if (_playbackOnly)
         {

@@ -285,6 +285,12 @@ public static class RunningPlayerDiagnosticPolicy
             MediaSourceKindPolicy.MatchesSourceId(sourceId, player.SourceTokens));
     }
 
+    internal static string PlayerLinkLabel(string playerId)
+    {
+        var player = KnownPlayers.First(p => p.PlayerId == playerId);
+        return player.DisplayNameKey is { } key ? ResolveLocalizedName(key, playerId) : player.BrandName;
+    }
+
     private static string ResolveLocalizedName(string key, string fallback)
     {
         var text = Translations.Get(key);
@@ -370,7 +376,7 @@ public sealed class RunningPlayerDiagnosticService
             try
             {
                 var activeById = runningProcesses.Contains("cloudmusic") ? new Dictionary<uint, string>() : null;
-                foreach (var processName in _audioVolumes.GetActiveAudioProcessNames(activeById))
+                foreach (var processName in _audioVolumes.GetActiveAudioProcessNames(activeById) ?? [])
                 {
                     if (!string.IsNullOrWhiteSpace(processName))
                     {
@@ -401,24 +407,31 @@ public sealed class RunningPlayerDiagnosticService
         string.Equals(processName, "cloudmusic", StringComparison.OrdinalIgnoreCase) && is32BitProcess((uint)hostPid) == true;
 
     /// <summary>
-    /// 返回当前持有活动（<c>AudioSessionStateActive</c>）WASAPI 音频会话的进程名集合；无音频服务或枚举失败时返回空集合。
-    /// Returns process names currently holding an active (<c>AudioSessionStateActive</c>) WASAPI audio session, or an empty collection on failure.
+    /// 空集合表示没有符合条件的输出，暂时无法核实时返回空值。
+    /// An empty collection means no eligible output. Null means the scan was unavailable.
     /// </summary>
-    internal IReadOnlyCollection<string> GetActiveAudioProcessNames()
+    internal IReadOnlyCollection<string>? GetActiveAudioProcessNames() =>
+        ReadActiveAudio(verifyBrowserOutput: true, waitForVolumeGate: true);
+
+    internal bool? CheckPlayerAudio(string processName) =>
+        ReadActiveAudio(verifyBrowserOutput: false, waitForVolumeGate: false)?.Check(processName);
+
+    private ApplicationVolumeService.ProcessActivity? ReadActiveAudio(bool verifyBrowserOutput, bool waitForVolumeGate)
     {
         if (_audioVolumes is null)
         {
-            return Array.Empty<string>();
+            return new() { AccessDenied = true };
         }
 
         try
         {
-            return _audioVolumes.GetActiveAudioProcessNames(null, verifyBrowserOutput: true);
+            return _audioVolumes.GetActiveAudioProcessNames(null, verifyBrowserOutput, waitForVolumeGate);
         }
-        catch
+        catch (UnauthorizedAccessException)
         {
-            return Array.Empty<string>();
+            return new() { AccessDenied = true };
         }
+        catch { return null; }
     }
 
     /// <summary>

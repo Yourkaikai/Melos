@@ -32,6 +32,10 @@ public sealed record LyricsRequest(
     string? SourceAppId = null,
     IReadOnlyList<string>? ArtistSeparators = null)
 {
+    // A live subscription must release the exact same request that the SMTC cache holds.
+    internal static double DurationKey(double? seconds) =>
+        seconds is > 0 ? Math.Round(seconds.Value, MidpointRounding.AwayFromZero) : -1;
+
     // Positive only when the QQ Music session supplied a track number.
     internal long QQTrackNumber { get; init; }
     // A short preview clock is evidence for a user selection, not for online search.

@@ -44,6 +44,47 @@ public sealed class SettingsActivationGuardTests
     }
 
     [DataTestMethod]
+    [DataRow(true, true, true, 2)]
+    [DataRow(true, false, false, 2)]
+    [DataRow(false, true, false, 1)]
+    public async Task Bug1418_ExpiredReplyGetsOnlyOneFreshProbeForTheSamePanel(
+        bool stillCurrent, bool secondIsFresh, bool expected, int count)
+    {
+        int probes = 0;
+        bool ready = await SettingsActivationGuard.CanActivateAsync(
+            () => probes == 0 || stillCurrent,
+            () => ++probes > 0,
+            () => probes == 2 && secondIsFresh);
+        Assert.AreEqual(expected, ready);
+        Assert.AreEqual(count, probes);
+    }
+
+    [DataTestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Bug1448_RevalidateTheHostBeforeDecidingWhetherItsReplyHasExpired(bool freshOnRetry)
+    {
+        int attempts = 0;
+        bool fresh = false;
+        // A late layout pass can use up a reply between dispatch and the
+        // last identity check. Advance that clock without sleeping in CI.
+        bool SameHost()
+        {
+            if (attempts == 1 || attempts == 2 && !freshOnRetry) fresh = false;
+            return true;
+        }
+        bool Probe()
+        {
+            attempts++;
+            fresh = true;
+            return true;
+        }
+        var accepted = await SettingsActivationGuard.CanActivateAsync(SameHost, Probe, () => fresh);
+        Assert.AreEqual(2, attempts);
+        Assert.AreEqual(freshOnRetry, accepted);
+    }
+
+    [DataTestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task Bug321_TransientDelayCanRecoverButAPermanentHangOnlyGetsOneRetry(bool recovers)

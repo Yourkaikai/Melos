@@ -361,6 +361,13 @@ public class SettingsGroupStrip : Control
         return true;
     }
 
+    internal void RevealPicker(FrameworkElement picker, FrameworkElement selected)
+    {
+        ClearHighlight();
+        if (selected.Focus() && AdornerLayer.GetAdornerLayer(picker) is { } layer)
+            ShowSearchOutline(layer, picker, selected, restoreFocusable: false);
+    }
+
     private void ShowSearchOutline(AdornerLayer layer, FrameworkElement anchor, FrameworkElement owner, bool restoreFocusable)
     {
         var outline = new SearchOutline(anchor) { IsHitTestVisible = false, IsClipEnabled = true };

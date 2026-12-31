@@ -237,7 +237,7 @@ public sealed class CapsuleFavoriteTests
     }
 
     // 给 WPF 命中测试提供可见的视觉树，不挂接任务栏或打开窗口。 / Exercise WPF hit testing without a desktop window.
-    private sealed class OffscreenSource : PresentationSource, IDisposable
+    internal sealed class OffscreenSource : PresentationSource, IDisposable
     {
         private readonly VisualTarget _target = new(new HostVisual());
         private bool _disposed;

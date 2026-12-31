@@ -42,12 +42,23 @@ public static class LyricsSecondaryLinePolicy
         LyricsSecondaryLineSettings settings,
         string? nextLine,
         string? translation,
-        string? romanization)
+        string? romanization) =>
+        Resolve(settings, nextLine, translation, romanization, out _);
+
+    // Track the selected source, since translation and preview can have identical text.
+    internal static string Resolve(
+        LyricsSecondaryLineSettings settings,
+        string? nextLine,
+        string? translation,
+        string? romanization,
+        out LyricsSecondaryLineMode? source)
     {
+        source = null;
         foreach (var mode in ResolveOrder(settings))
         {
             if (Pick(mode, nextLine, translation, romanization) is { Length: > 0 } value)
             {
+                source = mode;
                 return value;
             }
         }

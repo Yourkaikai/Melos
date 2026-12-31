@@ -14,14 +14,17 @@ internal static class CapsuleAlbumPreview
         int opacityPercent)
     {
         var presentation = SettingsManager.Current.FullPanelPresentation;
-        var mode = SettingsManager.Current.Appearance.PlayerForegroundMode;
+        var experience = SettingsManager.Current.TaskbarExperience;
+        var mode = experience.ResolveInkMode(SettingsManager.Current.Appearance.PlayerForegroundMode);
+        if (!experience.FollowAlbumInk && mode == PlayerForegroundMode.Automatic)
+            mode = appIsDark ? PlayerForegroundMode.LightText : PlayerForegroundMode.DarkText;
         var material = presentation.GetMaterial();
         bool useAlbumLights = !presentation.HasShaderMaterial;
         bool followArtwork = useAlbumLights || material.FollowArtwork;
         // The onboarding page and the small material chip keep a sample when
         // no artwork is available. The taskbar itself stays transparent then.
-        var accent = !followArtwork ? GradFlowMaterialSettings.ParseColor(material.Color1) :
-            artwork is null ? CapsuleContrastPolicy.CoverlessAccent : PanelArtworkPalettePolicy.Resolve(artwork).Accent;
+        var accent = artwork is not null ? PanelArtworkPalettePolicy.Resolve(artwork).Accent :
+            followArtwork ? CapsuleContrastPolicy.CoverlessAccent : GradFlowMaterialSettings.ParseColor(material.Color1);
         var secondary = CapsuleGlowPolicy.ExtractArtworkProgressColors(artwork)?.Secondary ?? accent;
         var source = artwork is null
             ? PanelColorFieldPolicy.BuildFromColor(accent, secondary, !appIsDark, isChromatic: !followArtwork)

@@ -237,7 +237,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
         return PlainText(plain, request);
     }
 
-    private static LyricsResult? PlainText(string? plain, LyricsRequest request)
+    internal static LyricsResult? PlainText(string? plain, LyricsRequest request)
     {
         // Plain local words take precedence over a different online recording. Spread the text for
         // reading, explicitly marking it as unsynced so it is not used as vocal or seek evidence.

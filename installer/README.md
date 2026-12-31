@@ -1,5 +1,28 @@
 # Melos 安装包
 
+## 维护者发布正式版
+
+在 Windows 的主仓根目录使用 Node 24、PowerShell 7、Git、已登录的 GitHub CLI、.NET 10、Inno Setup 和 pnpm。脚本适用于 `main` 上的非强制更新。发布前先按项目约定确认版本范围、人工验收和提交内容。
+
+将两种语言的更新条目按相同顺序放在仓库外的一份 JSON 文件中。例如
+
+```json
+{
+  "version": "2.0.30",
+  "changelog": ["改善了关闭开始菜单后胶囊迟迟不出现的问题。"],
+  "englishChangelog": ["Improved capsule recovery after closing Start."]
+}
+```
+
+1. 运行 `node tools/release-melos.mjs prepare ..\notes.json`，检查项目版本、双语日志、发布说明和应用内更新条目。将这些文件及本轮已审阅的代码逐项暂存，用 `git diff --cached` 核对。不要暂存 `docs/latest.json`、站点版本快照、README、本机记录或其他工作。
+2. 可单独执行 `node tools/release-melos.mjs check V2.0.30`。脚本将暂存内容导出到临时目录，重新构建和测试，检查架构，生成安装包。检查结束清除临时副本，不发布。
+3. 获得发布授权后运行 `node tools/release-melos.mjs publish V2.0.30 --push`。它包含第 2 步，通过后提交并推送主分支和标签。GitHub Actions 制作正式包并发布清单。脚本等候正式发布，校验并保存附件到 `artifacts/V2.0.30/`，回填中英文 README 和官网资料，构建并推送这三份文件，等双站发布并回读公开下载和清单。
+4. 标签已经推送时，不重打标签。若 Actions 失败，先核对失败步骤并重跑对应任务。运行 `node tools/release-melos.mjs finish V2.0.30 --push` 从该标签接续，只核验可运行 `node tools/release-melos.mjs verify V2.0.30`。同名附件若校验失败会保留现场并停止，先核对来源。
+
+命令中的版本均须换成本次目标。脚本不修改日用安装、独立备用清单、网盘或商店。发布后回填双表和交接文档，原机反馈单独跟进。
+
+## 构建安装包
+
 当前源码中，手动安装向导仅在缺少 VC++ x64 或 WebView2 时提供联网补装选项。可以取消勾选离线安装。安装系统组件可能触发单独的权限提示，静默升级不会下载或安装这两项。两项分别下载，一项失败仍可继续处理另一项。文件未完成下载、本机信任检查失败或证书主体不匹配 Microsoft Corporation 都会跳过该项。离线证书链信息不全也可能导致跳过。联网后重新运行向导即可再次尝试。
 
 该检查使用 Inno Setup 6 的 32 位安装进程调用 Windows 信任验证接口。切换到其他安装器架构前须核对结构大小，并在目标架构上重做微软原包、其他发布者、签名缺失及中断文件的测试。这里检查的是微软组件。Melos 安装包的签名与校验说明见项目主页。

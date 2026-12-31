@@ -875,8 +875,10 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         Turntable.SetSleeve(true, false, CanMove);
         Turntable.SetProgress(_displayedProgress / 100, false, true, IsReducedMotion);
 
-        CeremonyPhaseText.Text = UpdateCardWindowPolicy.ResolveFailureHeadline(state);
-        CeremonyDetailText.Text = UpdatePresentationPolicy.ResolveStatusText(
+        bool checking = state.Phase == UpdatePhase.Checking;
+        CeremonyPhaseText.Text = checking ? ResolveText("Update.Status.Checking", "正在检查更新") :
+            UpdateCardWindowPolicy.ResolveFailureHeadline(state);
+        CeremonyDetailText.Text = checking ? string.Empty : UpdatePresentationPolicy.ResolveStatusText(
             state,
             SettingsManager.Current.Update.LastCheckUtc,
             DateTimeOffset.UtcNow);
@@ -885,7 +887,8 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         CeremonyPrimaryActionButton.IsEnabled = true;
         CeremonySecondaryActionButton.IsEnabled = true;
         var primaryAction = UpdatePresentationPolicy.ResolvePrimaryAction(state);
-        if (primaryAction is UpdatePrimaryAction.Download or UpdatePrimaryAction.InstallAndRestart or UpdatePrimaryAction.OpenInstallWizard)
+        if (primaryAction is UpdatePrimaryAction.Check or UpdatePrimaryAction.Download or
+            UpdatePrimaryAction.InstallAndRestart or UpdatePrimaryAction.OpenInstallWizard)
         {
             CeremonyPrimaryActionIcon.Symbol = primaryAction == UpdatePrimaryAction.OpenInstallWizard
                 ? SymbolRegular.Open24
@@ -903,7 +906,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         }
 
         CeremonyManualDownloadLabel.Text = ResolveText("Update.Card.Action.OpenDownloadPage", "前往下载页");
-        CeremonyManualDownloadButton.Visibility = Visibility.Visible;
+        CeremonyManualDownloadButton.Visibility = checking ? Visibility.Collapsed : Visibility.Visible;
 
         CeremonySecondaryActionLabel.Text = ResolveText("Common.Close", "关闭");
         CeremonySecondaryActionButton.Visibility = Visibility.Visible;
@@ -1078,10 +1081,12 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
                     EnterReadyStage();
                 break;
 
+            case UpdatePhase.Checking:
             case UpdatePhase.Failed:
                 EnterFailedOrBlockedStage(state);
                 break;
 
+            case UpdatePhase.ManualOnly:
             case UpdatePhase.Available:
                 ReturnToInvitationStage();
                 break;
@@ -1625,7 +1630,11 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         if (!_isPreviewMode && _stage == CardStage.FailedOrBlocked && _updateService is not null)
         {
             var action = UpdatePresentationPolicy.ResolvePrimaryAction(_currentState);
-            if (action == UpdatePrimaryAction.Download)
+            if (action == UpdatePrimaryAction.Check)
+            {
+                _ = _updateService.CheckAsync(manual: true);
+            }
+            else if (action == UpdatePrimaryAction.Download)
             {
                 EnterProgressStage(animateTransition: true);
                 _updateService.StartDownload();
@@ -1875,7 +1884,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             EnterFailedOrBlockedStage(_currentState with
             {
                 Phase = UpdatePhase.Failed,
-                FailureReason = "连接超时，请检查网络后重试"
+                FailureReason = Translations.Get("Update.Reason.DownloadTimeout")
             });
         }
     }

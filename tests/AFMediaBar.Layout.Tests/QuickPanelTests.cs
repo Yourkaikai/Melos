@@ -72,6 +72,64 @@ public sealed class QuickPanelTests
         Assert.AreEqual(0, source);
     }
 
+    [STATestMethod]
+    public void Bug1416_AppliedCornerExplainsHiddenFinishesAndOnlyAnExplicitExitMovesIt()
+    {
+        var original = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings
+            {
+                TaskbarExperience = TaskbarExperienceSettings.Default with
+                {
+                    TaskbarCornerEnabled = true, CapsuleSolidOpacityPercent = 72,
+                    CapsuleRimLightEnabled = true
+                }
+            };
+            var window = (TaskbarWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(TaskbarWindow));
+            var bar = window.MediaControl = new TaskBarMediaControl();
+            window.PlayerMenu = new ContextMenu();
+            window.GameModeMenuItem = new();
+            window.CapsuleSpectrumMenuItem = new();
+            window.CapsuleFavoriteMenuItem = new();
+            window.CapsuleStageMenuItem = new();
+            window.LeaveCornerMenuItem = new();
+            window.CornerBackgroundMenuItem = new();
+            var choice = new Wpf.Ui.Controls.MenuItem();
+            window.PlayerMenu.Items.Add(choice);
+            void Call(string name, params object[] args) => typeof(TaskbarWindow).GetMethod(name,
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, args);
+            Call("RefreshCapsuleChoices");
+            Assert.AreEqual(Visibility.Collapsed, window.LeaveCornerMenuItem.Visibility,
+                "There is no override when the corner is occupied.");
+            Call("LeaveCornerMenuItem_Click", window.LeaveCornerMenuItem, new RoutedEventArgs());
+            Assert.IsTrue(SettingsManager.Current.TaskbarExperience.TaskbarCornerEnabled);
+            bar.SetTaskbarCorner(true);
+            foreach (var material in Enum.GetValues<CapsuleBackgroundMode>())
+            {
+                choice.Tag = material.ToString();
+                Call("CapsuleMaterial_Click", choice, new RoutedEventArgs());
+                Assert.IsTrue(SettingsManager.Current.TaskbarExperience.TaskbarCornerEnabled);
+                Assert.AreEqual(material, SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode);
+                Assert.IsTrue(choice.IsChecked);
+                Assert.AreEqual(Visibility.Visible, window.LeaveCornerMenuItem.Visibility);
+            }
+            var hidden = SettingsManager.Current.TaskbarExperience;
+            Assert.IsFalse(window.CornerBackgroundMenuItem.IsChecked);
+            window.CornerBackgroundMenuItem.IsChecked = true;
+            Call("CornerBackgroundMenuItem_Click", window.CornerBackgroundMenuItem, new RoutedEventArgs());
+            Assert.AreEqual(hidden with { ShowCornerBackground = true }, SettingsManager.Current.TaskbarExperience);
+            Assert.IsFalse(bar.CornerHidesBackground);
+            var saved = SettingsManager.Current.TaskbarExperience;
+            Call("LeaveCornerMenuItem_Click", window.LeaveCornerMenuItem, new RoutedEventArgs());
+            Assert.AreEqual(saved with { TaskbarCornerEnabled = false }, SettingsManager.Current.TaskbarExperience);
+            Call("RefreshCapsuleChoices");
+            Assert.AreEqual(Visibility.Collapsed, window.LeaveCornerMenuItem.Visibility);
+            Assert.AreEqual(Visibility.Collapsed, window.CornerBackgroundMenuItem.Visibility);
+        }
+        finally { SettingsManager.Current = original; }
+    }
+
     [TestMethod]
     public void Bug595_OnlyShiftAndPointerBypassTheCapsuleMenu()
     {

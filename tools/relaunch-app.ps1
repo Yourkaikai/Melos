@@ -29,6 +29,10 @@ if (-not $SkipPublish) {
 function Test-MelosPayload([string]$Directory) {
     $image = Get-Item -LiteralPath (Join-Path $Directory 'AFMediaBar.exe')
     if ($image.PSIsContainer -or $image.Length -eq 0) { throw 'The published executable is missing or empty.' }
+    $listener = Join-Path $Directory 'Melos.PlayerLink.exe'
+    if ([IO.File]::Exists($listener)) {
+        if ((Get-Item -LiteralPath $listener).Length -eq 0) { throw 'The player listener is empty.' }
+    } elseif (!$RollbackManifest) { throw 'The player listener is missing.' }
     & (Join-Path $repoRoot 'installer\verify-native-runtime.ps1') -PublishDir $Directory
     if ($RollbackManifest) {
         if (!$SkipPublish) { throw 'Rollback requires a prebuilt payload.' }
@@ -87,6 +91,8 @@ try {
         $desktopMark = Join-Path $PublishPath 'Assets\Melos-Shortcut.ico'
         if ([IO.File]::Exists($desktopMark)) { Get-Item -LiteralPath $desktopMark }
         Get-ChildItem -LiteralPath $PublishPath -Filter '*.dll' -File
+        $listener = Join-Path $PublishPath 'Melos.PlayerLink.exe'
+        if ([IO.File]::Exists($listener)) { Get-Item -LiteralPath $listener }
         Get-Item -LiteralPath (Join-Path $PublishPath 'AFMediaBar.exe')
     )
     $plan = foreach ($file in $inputs) {
@@ -104,6 +110,17 @@ try {
         }
     }
     Test-MelosPayload $staging
+    $waiting = @(Get-Process -Name 'Melos.PlayerLink' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq (Join-Path $targetDir 'Melos.PlayerLink.exe') -and $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId })
+    if ($waiting.Count) {
+        $stop = $null
+        if ([Threading.EventWaitHandle]::TryOpenExisting('Local\Melos.PlayerLink.Stop', [ref]$stop)) {
+            try { [void]$stop.Set() } finally { $stop.Dispose() }
+        }
+        foreach ($process in $waiting) {
+            if (!$process.WaitForExit(3000)) { throw 'The player listener is still in use.' }
+        }
+    }
     Write-Host "Closing the installed AFMediaBar..." -ForegroundColor Yellow
     $running = @(Get-Process AFMediaBar -ErrorAction SilentlyContinue)
     foreach ($candidate in $running) {

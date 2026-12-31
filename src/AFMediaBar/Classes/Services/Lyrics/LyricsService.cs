@@ -82,9 +82,10 @@ public sealed class LyricsService
         var settings = SettingsManager.Current;
         request = Prepare(request, settings);
         var providers = Sources(request, settings, out _).DistinctBy(p => p.SourceName).ToArray();
-        var folder = _folder.FindAsync(settings.LyricsFolder, request, cancellationToken, refresh: true);
-        var recordings = settings.PreferEmbeddedLyrics && settings.LyricsFolder is { } path
-            ? _recordings.FindAsync(path, request, cancellationToken, refresh: true) : null;
+        var paths = settings.LyricsFolders;
+        var folder = _folder.FindManyAsync(paths, request, cancellationToken, refresh: true);
+        var recordings = settings.PreferEmbeddedLyrics && paths.Count > 0
+            ? _recordings.FindManyAsync(paths, request, cancellationToken, refresh: true) : null;
         var attempts = Array.ConvertAll(providers, _ => new LyricsLookupDiagnostics());
         var results = await Task.WhenAll(providers.Select((p, i) =>
             TryProviderAsync(p, request, ProviderBudget(p, _totalBudget), cancellationToken, attempts[i]))).ConfigureAwait(false);
@@ -292,20 +293,20 @@ public sealed class LyricsService
     private async Task<LyricsResult?> FindLocalAsync(LyricsRequest request, AppSettings settings,
         SongLyricsChoice? choice, CancellationToken token)
     {
-        var path = settings.LyricsFolder;
-        bool preferEmbedded = path is not null && settings.PreferEmbeddedLyrics;
+        var paths = settings.LyricsFolders;
+        bool preferEmbedded = paths.Count > 0 && settings.PreferEmbeddedLyrics;
         bool player = MusicPlayer2LocalLyrics.Supports(request.SourceAppId) || MyPlayerGoAudio.IsSource(request.SourceAppId);
-        if (path is null && !player) return null;
+        if (paths.Count == 0 && !player) return null;
 
         IReadOnlyList<LyricsAlternative>? sidecars = null, recordings = null;
-        if (path is not null && choice?.Provider == LocalLyricsFolder.Provider)
+        if (paths.Count > 0 && choice?.Provider == LocalLyricsFolder.Provider)
         {
-            sidecars = await _folder.FindAsync(path, request, token, refresh: false);
+            sidecars = await _folder.FindManyAsync(paths, request, token, refresh: false);
             if (sidecars.FirstOrDefault(x => x.Lyrics.TimingKey == choice.Entry) is { } saved) return saved.Lyrics;
         }
         if (preferEmbedded && choice?.Provider == LocalLyricsFolder.Embedded)
         {
-            recordings = await _recordings.FindAsync(path, request, token, refresh: false);
+            recordings = await _recordings.FindManyAsync(paths, request, token, refresh: false);
             if (recordings.FirstOrDefault(x => x.Lyrics.TimingKey == choice.Entry) is { } saved) return saved.Lyrics;
         }
 
@@ -316,12 +317,12 @@ public sealed class LyricsService
         {
             if (player) current = await CurrentFile();
             if (current is { Source: "LocalEmbedded" or "LocalText" }) return current;
-            recordings ??= await _recordings.FindAsync(path, request, token, refresh: false);
+            recordings ??= await _recordings.FindManyAsync(paths, request, token, refresh: false);
             if (recordings.Count == 1 && recordings[0].ArtistConfirmed) return recordings[0].Lyrics;
         }
-        if (path is not null)
+        if (paths.Count > 0)
         {
-            sidecars ??= await _folder.FindAsync(path, request, token, refresh: false);
+            sidecars ??= await _folder.FindManyAsync(paths, request, token, refresh: false);
             if (sidecars.Count == 1 || (sidecars.Count > 1 && sidecars[0].ArtistConfirmed && !sidecars[1].ArtistConfirmed))
                 return sidecars[0].Lyrics;
         }

@@ -84,6 +84,11 @@ internal static class SettingsSearchLocator
         }
 
         var target = Resolve(group, hit.TargetKey);
+        if (target is null && (hit.TargetKey is "Interaction.Row.CapsuleClick.Title" or "Interaction.Row.GapClick.Title"
+                or "Interaction.Row.SpectrumClick.Title" or "Interaction.Row.ArtworkClick.Title" or "Interaction.Row.TextClick.Title") &&
+            Resolve(group, "Interaction.Row.WholeCapsule.Title") is { } modeRow)
+            return new(modeRow, FirstControl(modeRow), Translations.Get("Interaction.Row.WholeCapsule.Description"),
+                FollowAfterActivation: true);
         // A track notice has no persistent controls. Point back to timing without changing it.
         if (target is null && (hit.TargetKey is "DisplayModes.GameCapsule.Style.Title" or
                 "DisplayModes.GameCapsule.Click.Title" or "DisplayModes.GameCapsule.Motion.Title") &&
@@ -256,6 +261,10 @@ internal static class SettingsSearchLocator
 
     private static string? Prerequisite(SettingsSearchHit hit) => hit.TargetKey switch
     {
+        "DisplayModes.Bar.Radius.Title" or "DisplayModes.Bar.AutoShapeEdges.Title" => "DisplayModes.Bar.Shape.Title",
+        "DisplayModes.Bar.InkHex.Title" or "DisplayModes.Bar.FollowAlbumInk.Title" => "DisplayModes.Bar.InkMode.Title",
+        "DisplayModes.Bar.FillCornerHeight.Title" or "DisplayModes.Bar.ShowCornerBackground.Title" => "DisplayModes.Corner.Title",
+        "DisplayModes.Rest.Row.StaticCover.Title" => "DisplayModes.Rest.Row.RoundedArtwork.Title",
         "Media.IdleBrowser.Title" => "Media.AllowOtherSources.Title",
         "FloatingCapsule.OnDesktop" => "DisplayModes.Host.Title",
         "DisplayModes.Rest.Row.Favorite.Title" => "Media.QQMusicFavorite.Enabled.Title",

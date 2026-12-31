@@ -13,6 +13,83 @@ namespace AFMediaBar.Layout.Tests;
 public sealed partial class SettingsPersistenceServiceTests
 {
     [TestMethod]
+    [DataRow(CapsuleBackgroundMode.AlbumColor)]
+    [DataRow(CapsuleBackgroundMode.FrostedGlass)]
+    [DataRow(CapsuleBackgroundMode.SolidColor)]
+    public void Bug1427_OnlyExplicitActionShowsTheMaterialAndPreservesTheActiveCorner(CapsuleBackgroundMode mode)
+    {
+        SettingsManager.Replace(new AppSettings
+        {
+            TaskbarExperience = TaskbarExperienceSettings.Default with
+            {
+                TaskbarCornerEnabled = true, CapsuleBackgroundMode = CapsuleBackgroundMode.Transparent
+            }
+        });
+        var host = new object();
+        var limits = new TaskbarLengthConstraintsService();
+        var vm = new DisplayModesViewModel(new FakeDisplayMonitorService(), limits, new LocalizationService());
+        limits.ReportLayout(host, "display1", TaskbarEdge.Bottom, null, corner: true);
+        Assert.IsTrue(vm.TaskbarCornerActive);
+        Assert.IsFalse(vm.CanShowCornerMaterial);
+        vm.ShowSelectedCapsuleMaterial();
+        Assert.IsTrue(vm.TaskbarCornerEnabled);
+        vm.CapsuleBackgroundMode = mode;
+        Assert.IsTrue(vm.CanShowCornerMaterial);
+        limits.ReportLayout(host, "display1", TaskbarEdge.Bottom, null, corner: false);
+        vm.ShowSelectedCapsuleMaterial();
+        Assert.IsTrue(vm.TaskbarCornerEnabled);
+        limits.ReportLayout(host, "display1", TaskbarEdge.Bottom, null, corner: true);
+        var chosen = SettingsManager.Current.TaskbarExperience;
+        vm.ShowSelectedCapsuleMaterial();
+        Assert.IsFalse(vm.CanShowCornerMaterial);
+        Assert.IsTrue(vm.TaskbarCornerActive);
+        Assert.IsFalse(vm.CornerHidesBackground);
+        Assert.AreEqual(chosen with { ShowCornerBackground = true }, SettingsManager.Current.TaskbarExperience);
+        Assert.AreEqual(mode, vm.CapsuleBackgroundMode);
+        vm.CapsuleBackgroundMode = CapsuleBackgroundMode.Transparent;
+        vm.ShowCornerBackground = false;
+        vm.UseSystemCapsuleStyle = true;
+        Assert.IsTrue(vm.CanShowCornerMaterial);
+        vm.ShowSelectedCapsuleMaterial();
+        Assert.IsTrue(vm.TaskbarCornerActive && vm.ShowCornerBackground && vm.UseSystemCapsuleStyle);
+    }
+
+    [TestMethod]
+    public void Bug1416_OnlyAnActuallyDockedCornerOnTheSelectedMonitorSuppressesThePreviewMaterial()
+    {
+        var settings = new AppSettings
+        {
+            TaskbarExperience = TaskbarExperienceSettings.Default with
+            {
+                TaskbarCornerEnabled = true, CapsuleBackgroundMode = CapsuleBackgroundMode.SolidColor
+            }
+        };
+        SettingsManager.Replace(settings);
+        var host = new object();
+        var limits = new TaskbarLengthConstraintsService();
+        var vm = new DisplayModesViewModel(new FakeDisplayMonitorService(), limits, new LocalizationService());
+        int changed = 0;
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.PreviewDirection)) changed++; };
+        CapsuleBackgroundMode Preview() => CapsulePreviewLayout.ResolveBackground(vm.CapsuleBackgroundMode,
+            false, false, true, true, vm.TaskbarCornerEnabled && vm.PreviewDirection.Corner);
+        limits.ReportLayout(new object(), "display2", TaskbarEdge.Bottom, null, corner: true);
+        limits.ReportLayout(host, "display1", TaskbarEdge.Bottom, null);
+        Assert.AreEqual(CapsuleBackgroundMode.SolidColor, Preview());
+        int before = changed;
+        limits.ReportLayout(host, "display1", TaskbarEdge.Bottom, null, corner: true);
+        Assert.AreEqual(CapsuleBackgroundMode.Transparent, Preview());
+        Assert.AreEqual(before + 1, changed);
+        limits.ReportLayout(host, "display1", TaskbarEdge.Bottom, null, corner: true);
+        Assert.AreEqual(before + 1, changed);
+        limits.ReportLayout(host, "display1", TaskbarEdge.Bottom, null);
+        Assert.AreEqual(CapsuleBackgroundMode.SolidColor, Preview());
+        limits.ReportLayout(host, "display1", TaskbarEdge.Top, null, corner: true);
+        Assert.AreEqual(CapsuleBackgroundMode.SolidColor, Preview());
+        Assert.IsTrue(SettingsManager.Current.TaskbarExperience.TaskbarCornerEnabled);
+        Assert.AreEqual(CapsuleBackgroundMode.SolidColor, SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode);
+    }
+
+    [TestMethod]
     [DataRow(TaskbarEdge.Left, true)]
     [DataRow(TaskbarEdge.Right, true)]
     [DataRow(TaskbarEdge.Top, false)]

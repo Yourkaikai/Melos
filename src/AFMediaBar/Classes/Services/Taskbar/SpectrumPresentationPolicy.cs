@@ -8,9 +8,8 @@ namespace AFMediaBar.Classes.Services;
 public readonly record struct SpectrumPoint(double X, double Y);
 
 /// <summary>
-/// 任务栏频谱的几何与样式换算。柱宽、柱距固定，高度由设置给出，因此组件宽度完全由柱数决定——这正是柱数与尺寸相关的那条关系。
-/// Geometry and style math for the taskbar spectrum. Bar width and gap are fixed while the height comes from the settings, so the component
-/// width follows the bar count alone; that is exactly the size relationship the bar count is supposed to express.
+/// 任务栏频谱的几何与样式换算。柱宽固定，柱数和柱间距共同决定组件宽度。
+/// Geometry and style math for the taskbar spectrum. Bar count and spacing determine the width.
 /// </summary>
 public static class SpectrumPresentationPolicy
 {
@@ -45,11 +44,12 @@ public static class SpectrumPresentationPolicy
 
     // The taskbar reserves space for the lyrics and playback button. These compact sizes must
     // not be normalized back to the full spectrum's minimum of nine bands.
-    internal static int ResolveTaskbarBandCount(int bandCount, bool kineticStage) =>
-        Math.Min(kineticStage ? 5 : 4, bandCount);
+    internal static int ResolveTaskbarBandCount(int bandCount, bool kineticStage, bool custom = false) =>
+        custom ? bandCount : Math.Min(kineticStage ? 5 : 4, bandCount);
 
     internal static double ResolveTaskbarHeightDip(SpectrumComponentSettings settings, bool kineticStage) =>
-        Math.Min(kineticStage ? 16 : 14, ResolveContentHeightDip(settings));
+        settings.CustomTaskbarSize ? ResolveContentHeightDip(settings) :
+            Math.Min(kineticStage ? 16 : 14, ResolveContentHeightDip(settings));
 
     /// <summary>波形在垂直中线上下各自允许的最大振幅（DIP）。 / Maximum amplitude of the waveform above and below its vertical centre, in DIP.</summary>
     /// <param name="contentHeightDip">内容区高度（DIP）。/ Content height in DIP.</param>
@@ -76,20 +76,20 @@ public static class SpectrumPresentationPolicy
     /// count (4) back to 9, inflating the reserved width to 36 DIP while only 14 DIP of bars are drawn.
     /// </summary>
     /// <param name="bandCount">已消毒的柱数。/ Sanitized bar count.</param>
-    public static double CalculateContentWidthDip(int bandCount)
+    public static double CalculateContentWidthDip(int bandCount, double gap = BarGapDip)
     {
         var count = Math.Max(0, bandCount);
-        return count * BarWidthDip + Math.Max(0, count - 1) * BarGapDip;
+        return count * BarWidthDip + Math.Max(0, count - 1) * gap;
     }
 
     /// <summary>频谱悬停表面的宽度（DIP），等于内容宽度加两侧留白。 / Width of the spectrum hover surface in DIP: content width plus the padding on both sides.</summary>
     /// <param name="bandCount">已消毒的柱数。/ Sanitized bar count.</param>
-    public static double CalculateSurfaceWidthDip(int bandCount) =>
-        CalculateContentWidthDip(bandCount) + SurfacePaddingDip * 2;
+    public static double CalculateSurfaceWidthDip(int bandCount, double gap = BarGapDip) =>
+        CalculateContentWidthDip(bandCount, gap) + SurfacePaddingDip * 2;
 
     /// <summary>第 index 根柱子相对内容区左边界的偏移（DIP）。 / Offset of the bar at the given index from the content's left edge, in DIP.</summary>
     /// <param name="index">从零开始的柱序号。/ Zero-based bar index.</param>
-    public static double ResolveBarLeftDip(int index) => Math.Max(0, index) * BarPitchDip;
+    public static double ResolveBarLeftDip(int index, double gap = BarGapDip) => Math.Max(0, index) * (BarWidthDip + gap);
 
     /// <summary>
     /// 把归一化音量换算成柱子的纵向缩放比例。静音时返回最小柱高对应的比例而不是零，暂停时才会留下固定的一小段。
@@ -143,22 +143,22 @@ public static class SpectrumPresentationPolicy
     /// <param name="sensitivityPercent">灵敏度百分比。/ Sensitivity in percent.</param>
     /// <param name="contentHeightDip">内容区高度（DIP）。/ Content height in DIP.</param>
     /// <returns>轮廓点；频段少于两个时返回空数组，调用方应隐藏该样式。/ Outline points, or an empty array when fewer than two bands are available; callers hide the style in that case.</returns>
-    public static SpectrumPoint[] CreateWaveformOutline(ReadOnlySpan<float> bands, int sensitivityPercent, double contentHeightDip)
+    public static SpectrumPoint[] CreateWaveformOutline(ReadOnlySpan<float> bands, int sensitivityPercent, double contentHeightDip, double gap = BarGapDip)
     {
         if (bands.Length < 2)
             return [];
 
         var outline = new SpectrumPoint[2 * (WaveformSegmentsPerGap * (bands.Length - 1) + 1)];
-        FillWaveformOutline(bands, sensitivityPercent, contentHeightDip, outline);
+        FillWaveformOutline(bands, sensitivityPercent, contentHeightDip, outline, gap);
         return outline;
     }
 
     // The presenter allocates its exact-size outline when the band count or style changes.
     internal static void FillWaveformOutline(ReadOnlySpan<float> bands, int sensitivityPercent, double contentHeightDip,
-        SpectrumPoint[] outline)
+        SpectrumPoint[] outline, double gap = BarGapDip)
     {
         var count = bands.Length;
-        var contentWidth = CalculateContentWidthDip(count);
+        var contentWidth = CalculateContentWidthDip(count, gap);
         var step = contentWidth / (count - 1);
         var maximumHalfHeight = ResolveWaveformHalfHeightDip(contentHeightDip);
         Span<double> halfHeights = count <= SpectrumComponentSettings.MaximumBandCount ? stackalloc double[count] : new double[count];

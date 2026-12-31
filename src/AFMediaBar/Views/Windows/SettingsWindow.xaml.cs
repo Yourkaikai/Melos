@@ -152,6 +152,7 @@ namespace AFMediaBar.Views.Windows
             DataContext = this;
 
             InitializeComponent();
+            TitleBar.WndProcInvoked += OnCaptionHitTest;
             BrandZone.Width = GlassRail.Width = RootNavigation.OpenPaneLength;
             RootNavigation.SizeChanged += NavigationSizeChanged;
             Resources.MergedDictionaries.Add(_windowGlass);
@@ -297,8 +298,6 @@ namespace AFMediaBar.Views.Windows
         /// </summary>
         private void OnApplicationIconChanged()
         {
-            if (TitleBarIconSource is { } icon)
-                Application.Current.Resources["AfSettingsBrandIcon"] = icon;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TitleBarIconSource)));
         }
 
@@ -336,16 +335,23 @@ namespace AFMediaBar.Views.Windows
         private int _searchRequest;
         private FrameworkElement? _focusBeforeSearch;
 
-        private IReadOnlyList<SettingsSearchHit> VisibleSections()
-        {
-            if (RootNavigation?.SelectedItem?.TargetPageType is not { } pageType ||
-                FindDescendant<SettingsGroupStrip>(RootNavigation) is not { } strip) return [];
-            var surface = FindDescendant<DisplayModesPage>(RootNavigation)?.ViewModel.SelectedMode switch
+        internal void RefreshTaskbarStylePreview() =>
+            FindDescendant<DisplayModesPage>(RootNavigation)?.RefreshSystemStylePreview();
+
+        private SettingsSearchMode CurrentSearchMode() =>
+            RootNavigation.SelectedItem?.TargetPageType != typeof(DisplayModesPage) ? SettingsSearchMode.Taskbar :
+            FindDescendant<DisplayModesPage>(RootNavigation)?.ViewModel.SelectedMode switch
             {
                 DisplayModeSelection.DesktopCard => SettingsSearchMode.DesktopCard,
                 DisplayModeSelection.FullPanel => SettingsSearchMode.FullPanel,
                 _ => SettingsSearchMode.Taskbar
             };
+
+        private IReadOnlyList<SettingsSearchHit> VisibleSections()
+        {
+            if (RootNavigation?.SelectedItem?.TargetPageType is not { } pageType ||
+                FindDescendant<SettingsGroupStrip>(RootNavigation) is not { } strip) return [];
+            var surface = CurrentSearchMode();
             strip.Rebuild();
             foreach (var pair in SearchPageTypes)
                 if (pair.Value == pageType)
@@ -392,7 +398,7 @@ namespace AFMediaBar.Views.Windows
             var last = retainSelection ? (SearchResults.SelectedItem as SettingsSearchSuggestion)?.Hit : null;
             bool browsing = string.IsNullOrWhiteSpace(SearchInput.Text);
             var hits = browsing ? VisibleSections()
-                : SettingsSearchPolicy.Search(SearchInput.Text, SettingsSearchIndex.Entries, _updates.IsPortable);
+                : SettingsSearchPolicy.Search(SearchInput.Text, SettingsSearchIndex.Entries, CurrentSearchMode(), _updates.IsPortable);
             GroupListTitle.Visibility = browsing && hits.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (GroupListTitle.Visibility == Visibility.Visible)
                 GroupListTitle.Text = Translations.Format("Settings.Search.SectionsTitle", hits[0].PageTitle);
@@ -563,6 +569,11 @@ namespace AFMediaBar.Views.Windows
                     if (!IsCurrent() || RootContentDialog.Content != null) return;
                     if (pageType == typeof(DisplayModesPage) && FindDescendant<DisplayModesPage>(RootNavigation) is { } editor)
                     {
+                        if (hit.TargetKey == SettingsSearchIndex.EditorPickerKey)
+                        {
+                            editor.RevealSurfacePicker();
+                            return;
+                        }
                         editor.SelectMode(hit.Mode);
                         editor.ShowSampleFor(hit.GroupKey);
                     }
@@ -812,6 +823,22 @@ namespace AFMediaBar.Views.Windows
             source.AddHook(ObserveCaptionPress);
         }
 
+        private void OnCaptionHitTest(object? sender, HwndProcEventArgs e) => RouteAppearanceButton(QuickAppearance, e);
+
+        // WPF UI treats the entire title rectangle as draggable, including this
+        // sibling button. Only claim its actual on-screen hit box, never the
+        // adjacent native caption buttons or the margins used to resize.
+        internal static void RouteAppearanceButton(FrameworkElement button, HwndProcEventArgs e)
+        {
+            const int wmNcHitTest = 0x0084, htClient = 1;
+            if (e.Message != wmNcHitTest || e.Handled || !button.IsVisible || !button.IsHitTestVisible ||
+                PresentationSource.FromVisual(button) is not HwndSource source || source.Handle != e.HWND) return;
+            var point = button.PointFromScreen(new Point(unchecked((short)e.LParam), unchecked((short)(e.LParam >> 16))));
+            if (point.X < 0 || point.Y < 0 || point.X >= button.ActualWidth || point.Y >= button.ActualHeight) return;
+            e.ReturnValue = htClient;
+            e.Handled = true;
+        }
+
         // Caption input is non-client input. Observe its press state and leave all actions and Snap hit tests to TitleBar.
         private IntPtr ObserveCaptionPress(IntPtr hwnd, int message, IntPtr hit, IntPtr position, ref bool handled)
         {
@@ -971,6 +998,7 @@ namespace AFMediaBar.Views.Windows
             if (RootContentDialog.Content is ContentDialog dialog) dialog.Hide();
             _captionSource?.RemoveHook(ObserveCaptionPress);
             _captionSource = null;
+            TitleBar.WndProcInvoked -= OnCaptionHitTest;
             _media.SnapshotChanged -= OnPreviewChanged;
             SettingsManager.SettingsChanged -= OnSettingsChanged;
             _store.SaveStatusChanged -= SaveStatusChanged;

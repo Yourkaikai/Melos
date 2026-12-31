@@ -30,7 +30,8 @@ public partial class TaskbarWindow
 
     private bool IsCapsuleInteractionActive => MediaControl.IsMouseCaptureWithin || PlayerMenu.IsOpen ||
         _compactFlyout?.IsVisible == true || MediaControl.IsMouseOver &&
-        MediaControl.IsTaskbarResizeTarget(Mouse.GetPosition(MediaControl));
+        (MediaControl.HasSurfacePress && Mouse.LeftButton == MouseButtonState.Pressed ||
+         MediaControl.IsTaskbarResizeTarget(Mouse.GetPosition(MediaControl)));
 
     private double CurrentCapsuleLength => MediaControl.CurrentLayout is { } layout
         ? _appliedOrientation == LayoutOrientation.Vertical ? layout.Canvas.Height : layout.Canvas.Width
@@ -42,6 +43,8 @@ public partial class TaskbarWindow
         MediaControl.MouseEnter += CapsulePointerStateChanged;
         MediaControl.MouseLeave += CapsulePointerStateChanged;
         MediaControl.PreviewMouseMove += CapsulePointerStateChanged;
+        MediaControl.PreviewMouseLeftButtonDown += CapsulePointerStateChanged;
+        MediaControl.AddHandler(PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(CapsulePointerStateChanged), true);
         MediaControl.IsMouseCaptureWithinChanged += CapsuleInteractionPropertyChanged;
         PlayerMenu.Opened += CapsuleMenuStateChanged;
         PlayerMenu.Closed += CapsuleMenuStateChanged;
@@ -54,6 +57,8 @@ public partial class TaskbarWindow
         MediaControl.MouseEnter -= CapsulePointerStateChanged;
         MediaControl.MouseLeave -= CapsulePointerStateChanged;
         MediaControl.PreviewMouseMove -= CapsulePointerStateChanged;
+        MediaControl.PreviewMouseLeftButtonDown -= CapsulePointerStateChanged;
+        MediaControl.RemoveHandler(PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(CapsulePointerStateChanged));
         MediaControl.IsMouseCaptureWithinChanged -= CapsuleInteractionPropertyChanged;
         PlayerMenu.Opened -= CapsuleMenuStateChanged;
         PlayerMenu.Closed -= CapsuleMenuStateChanged;
@@ -314,6 +319,7 @@ public partial class TaskbarWindow
     {
         if (handle != _windowHandle || handle == IntPtr.Zero)
             return;
+        _lostPaintLimit = null;
         bool canPresent = rect.Right > rect.Left && rect.Bottom > rect.Top && CanPresentCapsule;
         rect = ResolveCapsulePaintBounds(rect, canPresent, canPresent && MediaControl.NeedsExteriorRimLightRegion, dpiScale);
         if (!canPresent)
@@ -329,7 +335,8 @@ public partial class TaskbarWindow
         }
         var regionKey = (handle, true, rect.Left, rect.Top, rect.Right, rect.Bottom);
         if (CanReuseCapsuleRegion(_lastAppliedPaintRegion, regionKey,
-            _sizeAnimationFrameCallbackActive && !_capsuleResize.IsAnimating))
+            (_sizeAnimationFrameCallbackActive && !_capsuleResize.IsAnimating) ||
+            (_nativePlacement.AwaitingRegion is not null && !_sizeAnimationFrameCallbackActive)))
             return;
         // Cache only a confirmed region. A failure may have installed the empty fallback.
         _lastAppliedPaintRegion = _taskBarService.ApplyInputRegion(handle, [rect])

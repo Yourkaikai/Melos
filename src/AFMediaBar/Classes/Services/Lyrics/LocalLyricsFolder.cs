@@ -6,7 +6,7 @@ using Microsoft.International.Converters.TraditionalChineseToSimplifiedConverter
 
 namespace AFMediaBar.Classes.Services.Lyrics;
 
-/// <summary>按用户指定的文件夹检索本地歌词。/ Searches one opt-in directory without following links or opening remote files.</summary>
+/// <summary>按用户指定的文件夹检索本地歌词。/ Searches opt-in directories without following links or opening remote files.</summary>
 internal sealed partial class LocalLyricsFolder(bool recordings = false)
 {
     internal const string Provider = "LocalSidecar";
@@ -14,15 +14,19 @@ internal sealed partial class LocalLyricsFolder(bool recordings = false)
     private const int Limit = 30000;
     private sealed record Item(string Path, string Stem, string? Left, string? Right, string? OriginalStem);
     private sealed record Index(string Directory, long Created, List<Item> Items);
-    private Index? _index;
+    private List<Index> _indexes = [];
     private readonly SemaphoreSlim _scanning = new(1, 1);
 
     // Scan file names off the dispatcher. A slow disk cannot hold a player switch or queue more scans.
-    internal async Task<IReadOnlyList<LyricsAlternative>> FindAsync(string? directory, LyricsRequest request,
+    internal Task<IReadOnlyList<LyricsAlternative>> FindAsync(string? directory, LyricsRequest request,
+        CancellationToken token, bool refresh) =>
+        FindManyAsync(directory is null ? [] : [directory], request, token, refresh);
+
+    internal async Task<IReadOnlyList<LyricsAlternative>> FindManyAsync(IReadOnlyList<string> directories, LyricsRequest request,
         CancellationToken token, bool refresh)
     {
         token.ThrowIfCancellationRequested();
-        if (directory is null || string.IsNullOrWhiteSpace(request.Title)) return [];
+        if (directories.Count == 0 || string.IsNullOrWhiteSpace(request.Title)) return [];
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
         var stop = deadline.Token;
@@ -32,12 +36,45 @@ internal sealed partial class LocalLyricsFolder(bool recordings = false)
         {
             try
             {
-                if (!CanRead(directory)) return [];
-                var index = _index;
-                if (refresh || index is null || index.Directory != directory ||
-                    Environment.TickCount64 - index.Created >= 30000)
-                    _index = index = BuildIndex(directory, stop);
-                return Match(index, request, stop);
+                // One shared deadline, scan gate and library limit, regardless of
+                // how many roots the user chose. Don't count nested folders twice.
+                var roots = directories.Where(directory =>
+                {
+                    stop.ThrowIfCancellationRequested();
+                    return CanRead(directory);
+                }).ToArray();
+                if (refresh || !_indexes.Select(i => i.Directory).SequenceEqual(roots, StringComparer.OrdinalIgnoreCase) ||
+                    _indexes.Any(i => Environment.TickCount64 - i.Created >= 30000))
+                {
+                    var next = new List<Index>();
+                    var seen = roots.Length > 1 ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
+                    foreach (var directory in roots)
+                    {
+                        stop.ThrowIfCancellationRequested();
+                        try { next.Add(BuildIndex(directory, stop, seen)); }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+                        if (seen?.Count > Limit)
+                        {
+                            _indexes = roots.Select(root => new Index(root, Environment.TickCount64, [])).ToList();
+                            return [];
+                        }
+                    }
+                    _indexes = next;
+                }
+                var found = new List<LyricsAlternative>();
+                int inspected = 0;
+                for (int i = 0; i < _indexes.Count; i++)
+                {
+                    var index = _indexes[i];
+                    var matches = Match(index, request, stop, ref inspected, 16 - found.Count);
+                    if (inspected > 16) return [];
+                    if (_indexes.Count == 1) return matches;
+                    if (matches.Count == 0) continue;
+                    var prefix = $"{Path.GetFileName(index.Directory)} ({i + 1})";
+                    found.AddRange(matches.Select(m => m with { LocalName = Path.Combine(prefix, m.LocalName!) }));
+                    if (!recordings && found.Count == 16) break;
+                }
+                return found.OrderByDescending(m => m.ArtistConfirmed).ToArray();
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return []; }
             catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException
@@ -60,7 +97,7 @@ internal sealed partial class LocalLyricsFolder(bool recordings = false)
                                     or NotSupportedException or System.Security.SecurityException) { return false; }
     }
 
-    private Index BuildIndex(string directory, CancellationToken token)
+    private Index BuildIndex(string directory, CancellationToken token, HashSet<string>? seen)
     {
         var matches = new List<Item>();
         var options = new EnumerationOptions
@@ -74,7 +111,8 @@ internal sealed partial class LocalLyricsFolder(bool recordings = false)
             token.ThrowIfCancellationRequested();
             if (recordings && (!MusicPlayer2ClientControls.IsAudioPath(path) ||
                 Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))) continue;
-            if (matches.Count >= Limit) return new(directory, Environment.TickCount64, []); // Never guess from a partial library.
+            if (seen?.Add(path) == false) continue;
+            if (matches.Count >= Limit || seen?.Count > Limit) return new(directory, Environment.TickCount64, []); // Never guess from a partial library.
             var original = Path.GetFileNameWithoutExtension(path);
             // "01 - Track" may have a track number. "50 Cent" is a name. Retain both interpretations.
             var raw = recordings ? TrackNumber().Replace(original, "") : original;
@@ -117,7 +155,8 @@ internal sealed partial class LocalLyricsFolder(bool recordings = false)
     [GeneratedRegex(@"^\s*\[(ti|ar):([^\]\r\n]{1,512})\]", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Tag();
 
-    private IReadOnlyList<LyricsAlternative> Match(Index index, LyricsRequest request, CancellationToken token)
+    private IReadOnlyList<LyricsAlternative> Match(Index index, LyricsRequest request, CancellationToken token,
+        ref int inspected, int remaining)
     {
         string title = Key(request.Title), artist = Key(request.Artist ?? "");
         if (title.Length == 0) return [];
@@ -135,7 +174,6 @@ internal sealed partial class LocalLyricsFolder(bool recordings = false)
                 combined.Add(song + "-" + performer);
             }
         var found = new List<LyricsAlternative>();
-        int inspected = 0;
         foreach (var item in index.Items)
         {
             token.ThrowIfCancellationRequested();
@@ -177,7 +215,7 @@ internal sealed partial class LocalLyricsFolder(bool recordings = false)
             var result = MusicPlayer2LocalLyrics.ReadFolderEntry(item.Path, raw, request);
             if (!LyricsAlternative.CanDisplay(result)) continue;
             found.Add(new(Provider, result!) { ArtistConfirmed = artistConfirmed, LocalName = Path.GetRelativePath(index.Directory, item.Path) });
-            if (found.Count == 16) break;
+            if (found.Count == remaining) break;
         }
         return found.OrderByDescending(a => a.ArtistConfirmed).ThenBy(a => a.LocalName, StringComparer.OrdinalIgnoreCase).ToArray();
     }

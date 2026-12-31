@@ -76,12 +76,15 @@ internal sealed class SurfaceResetPlan
             FullscreenCapsuleCompact = b.FullscreenCapsuleCompact,
             FullscreenPosition = b.FullscreenPosition,
             TaskbarCornerEnabled = b.TaskbarCornerEnabled,
+            FillCornerHeight = b.FillCornerHeight, ShowCornerBackground = b.ShowCornerBackground,
+            Shape = b.Shape, ShapeRadius = b.ShapeRadius, AutoShapeEdges = b.AutoShapeEdges,
             FloatingCapsuleEnabled = b.FloatingCapsuleEnabled,
             FloatingCapsuleLocked = b.FloatingCapsuleLocked,
             FloatingCapsulePosition = b.FloatingCapsulePosition,
             FloatingCapsuleWidth = b.FloatingCapsuleWidth,
             FloatingCapsuleOpacityPercent = b.FloatingCapsuleOpacityPercent,
             LengthMode = b.LengthMode, FixedLengthDip = b.FixedLengthDip, CapsuleBackgroundMode = b.CapsuleBackgroundMode,
+            UseSystemCapsuleStyle = b.UseSystemCapsuleStyle,
             CapsuleFrostedIntensityPercent = b.CapsuleFrostedIntensityPercent, CapsuleAlbumOpacityPercent = b.CapsuleAlbumOpacityPercent,
             CapsuleSolidColor = b.CapsuleSolidColor, CapsuleSolidOpacityPercent = b.CapsuleSolidOpacityPercent
         });
@@ -93,6 +96,10 @@ internal sealed class SurfaceResetPlan
         Capsule("Settings.Capsule.Content", (a, b) => a with
         {
             HideCapsuleArtwork = b.HideCapsuleArtwork, MediaTextAlignment = b.MediaTextAlignment,
+            CapsuleArtworkScalePercent = b.CapsuleArtworkScalePercent, CapsuleArtworkStatic = b.CapsuleArtworkStatic,
+            CapsuleLyricsItalic = b.CapsuleLyricsItalic, RoundedCapsuleArtwork = b.RoundedCapsuleArtwork,
+            ScrollLongTitles = b.ScrollLongTitles,
+            InkMode = b.InkMode, InkHex = b.InkHex, FollowAlbumInk = b.FollowAlbumInk,
             MediaControlsVisible = b.MediaControlsVisible, OutputDeviceVisible = b.OutputDeviceVisible,
             VolumeVisible = b.VolumeVisible, FavoriteVisible = b.FavoriteVisible
         });

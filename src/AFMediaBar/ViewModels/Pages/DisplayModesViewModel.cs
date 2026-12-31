@@ -326,11 +326,25 @@ public partial class DisplayModesViewModel : ObservableObject
     public CapsuleBackgroundMode CapsuleBackgroundMode
     {
         get => SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
-        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleBackgroundMode = value });
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleBackgroundMode = value, UseSystemCapsuleStyle = false });
+    }
+
+    /// <summary>仅让停靠胶囊跟随 Windows 外观。 / Follow the Windows style on the docked capsule only.</summary>
+    public bool UseSystemCapsuleStyle
+    {
+        get => SettingsManager.Current.TaskbarExperience.UseSystemCapsuleStyle;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { UseSystemCapsuleStyle = value });
+    }
+
+    /// <summary>跟随系统时不选中手动材质，点选任何材质即可退出跟随。 / No manual swatch is selected while following Windows. Choosing one returns to manual mode.</summary>
+    public CapsuleBackgroundMode? SelectedCapsuleMaterial
+    {
+        get => UseSystemCapsuleStyle ? null : CapsuleBackgroundMode;
+        set { if (value is { } selected) CapsuleBackgroundMode = selected; }
     }
 
     /// <summary>当前是否选中哑光磨砂背景模式。 / Whether the matte frosted capsule background mode is selected.</summary>
-    public bool IsFrostedCapsuleBackground => CapsuleBackgroundMode == CapsuleBackgroundMode.FrostedGlass;
+    public bool IsFrostedCapsuleBackground => SelectedCapsuleMaterial == CapsuleBackgroundMode.FrostedGlass;
 
     /// <summary>哑光磨砂胶囊背景的浓度百分比（15–90%）。 / Frost density percentage (15–90%) for the matte frosted capsule background.</summary>
     public int CapsuleFrostedIntensityPercent
@@ -350,7 +364,7 @@ public partial class DisplayModesViewModel : ObservableObject
     public string CapsuleFrostedIntensityText => $"{CapsuleFrostedIntensityPercent}%";
 
     /// <summary>当前是否选中封面取色背景模式。 / Whether the album-color capsule background mode is selected.</summary>
-    public bool IsAlbumCapsuleBackground => CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor;
+    public bool IsAlbumCapsuleBackground => SelectedCapsuleMaterial == CapsuleBackgroundMode.AlbumColor;
 
     /// <summary>封面取色胶囊背景的不透明度百分比（25–100%）。 / Opacity percentage (25–100%) for the album-color capsule background.</summary>
     public int CapsuleAlbumOpacityPercent
@@ -370,7 +384,7 @@ public partial class DisplayModesViewModel : ObservableObject
     public string CapsuleAlbumOpacityText => $"{CapsuleAlbumOpacityPercent}%";
 
     /// <summary>当前是否选中自定义纯色背景模式。 / Whether the custom solid-color capsule background mode is selected.</summary>
-    public bool IsSolidCapsuleBackground => CapsuleBackgroundMode == CapsuleBackgroundMode.SolidColor;
+    public bool IsSolidCapsuleBackground => SelectedCapsuleMaterial == CapsuleBackgroundMode.SolidColor;
 
     /// <summary>自定义纯色背景的十六进制颜色输入（#RRGGBB）；仅在合法时写回设置。 / Custom solid capsule hex input (#RRGGBB); persisted only when valid.</summary>
     public string CapsuleSolidColorHex
@@ -487,6 +501,15 @@ public partial class DisplayModesViewModel : ObservableObject
     {
         get => SettingsManager.Current.TaskbarExperience.TaskbarCornerEnabled;
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { TaskbarCornerEnabled = value });
+    }
+
+    public bool TaskbarCornerActive => TaskbarCornerEnabled && PreviewDirection.Corner;
+    public bool CanShowCornerMaterial => CornerHidesBackground &&
+        (UseSystemCapsuleStyle || CapsuleBackgroundMode != CapsuleBackgroundMode.Transparent);
+
+    public void ShowSelectedCapsuleMaterial()
+    {
+        if (CanShowCornerMaterial) ShowCornerBackground = true;
     }
 
     public bool FloatingCapsuleEnabled
@@ -724,6 +747,27 @@ public partial class DisplayModesViewModel : ObservableObject
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { MediaControlsVisible = value });
     }
 
+    /// <summary>横向任务栏封面相对直径。/ Relative cover diameter on the horizontal taskbar.</summary>
+    public int CapsuleArtworkScalePercent
+    {
+        get => SettingsManager.Current.TaskbarExperience.CapsuleArtworkScalePercent;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleArtworkScalePercent = value });
+    }
+
+    /// <summary>播放时保持封面静止。/ Keep the cover still during playback.</summary>
+    public bool CapsuleArtworkStatic
+    {
+        get => SettingsManager.Current.TaskbarExperience.CapsuleArtworkStatic;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleArtworkStatic = value });
+    }
+
+    /// <summary>只对胶囊歌词使用斜体。/ Use italics for capsule lyrics only.</summary>
+    public bool CapsuleLyricsItalic
+    {
+        get => SettingsManager.Current.TaskbarExperience.CapsuleLyricsItalic;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleLyricsItalic = value });
+    }
+
     /// <summary>横向任务栏胶囊已连接媒体时是否隐藏专辑封面，仅保留歌词/标题与其余组件。 / Whether to hide album artwork on horizontal taskbar capsules while connected.</summary>
     public bool HideCapsuleArtwork
     {
@@ -753,14 +797,8 @@ public partial class DisplayModesViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 静置层顺序列表：前两行是固定在最前面的封面与媒体文字（不提供上下移），其后是可排序的频谱、性能、输出设备、音量。
-    ///
-    /// 封面与媒体文字不参与排序是刻意的：它们是这条媒体栏的主干，此前允许移动时界面会错乱，因此现在固定在开头。
-    /// The rest-layer order list: the first two rows are the artwork and the media text pinned to the front (with no move buttons), followed by the
-    /// reorderable spectrum, performance, output device, and volume.
-    ///
-    /// The artwork and the media text deliberately take no part in ordering: they are the backbone of the bar, and allowing them to move broke the
-    /// layout, so they are pinned to the front.
+    /// 横向胶囊的全部可排序组件，包括封面与文字。
+    /// All reorderable components in the horizontal capsule, including artwork and text.
     /// </summary>
     public ObservableCollection<TaskbarRestComponentSettingItem> RestOrderEntries { get; } = [];
 
@@ -830,7 +868,7 @@ public partial class DisplayModesViewModel : ObservableObject
                 continue;
             RestOrderEntries.Add(new TaskbarRestComponentSettingItem(
                 component,
-                canMove: !TaskbarRestLayoutPolicy.FixedOrder.Contains(component),
+                canMove: true,
                 isVisible: true));
         }
 
@@ -930,10 +968,7 @@ public partial class DisplayModesViewModel : ObservableObject
     private void MoveRestComponentDown(TaskbarRestComponentSettingItem? entry) => MoveRestComponent(entry, 1);
 
     /// <summary>
-    /// 在顺序列表里移动一行。只有可排序组件会被写入设置：封面与媒体文字虽然在列表里（用户要看得见自己在排序什么），
-    /// 但它们的位置不参与排序，也不会被写进设置文件。
-    /// Moves one row inside the order list. Only reorderable components reach the settings file: the artwork and the media text are listed (the user
-    /// has to see what they are ordering around) but their position takes no part in ordering and is never stored.
+    /// 移动一个完整的交互组件。 / Move a whole interactive component.
     /// </summary>
     private void MoveRestComponent(TaskbarRestComponentSettingItem? entry, int offset)
     {
@@ -944,9 +979,7 @@ public partial class DisplayModesViewModel : ObservableObject
 
         var index = RestOrderEntries.IndexOf(entry);
         var target = index + offset;
-        // 固定头占着列表最前面几行，可排序组件的目标位置不能越过它们。
-        // The pinned head occupies the first rows, and a reorderable component must not move past them.
-        if (index < 0 || target < TaskbarRestLayoutPolicy.FixedOrder.Count || target >= RestOrderEntries.Count)
+        if (index < 0 || target < 0 || target >= RestOrderEntries.Count)
         {
             return;
         }
@@ -964,7 +997,7 @@ public partial class DisplayModesViewModel : ObservableObject
             .Select(entry => entry.Component)
             .ToArray();
         var isDefault = ordered.SequenceEqual(
-            TaskbarRestLayoutPolicy.DefaultTailOrder.Where(component => component != TaskbarRestComponent.Performance));
+            TaskbarRestLayoutPolicy.DefaultOrder.Where(component => component != TaskbarRestComponent.Performance));
         UpdateExperience(SettingsManager.Current.TaskbarExperience with
         {
             RestComponentOrder = isDefault ? null : ordered
@@ -976,7 +1009,7 @@ public partial class DisplayModesViewModel : ObservableObject
         for (int index = 0; index < RestOrderEntries.Count; index++)
         {
             var entry = RestOrderEntries[index];
-            entry.CanMoveUp = entry.CanMove && index > TaskbarRestLayoutPolicy.FixedOrder.Count;
+            entry.CanMoveUp = entry.CanMove && index > 0;
             entry.CanMoveDown = entry.CanMove && index < RestOrderEntries.Count - 1;
         }
     }
@@ -984,10 +1017,8 @@ public partial class DisplayModesViewModel : ObservableObject
     [RelayCommand]
     private void ResetRestComponentOrder()
     {
-        var ordered = RestOrderEntries
-            .OrderBy(entry => entry.CanMove
-                ? TaskbarRestLayoutPolicy.DefaultTailOrder.ToList().IndexOf(entry.Component) + TaskbarRestLayoutPolicy.FixedOrder.Count
-                : TaskbarRestLayoutPolicy.FixedOrder.ToList().IndexOf(entry.Component))
+        var defaults = TaskbarRestLayoutPolicy.DefaultOrder.ToList();
+        var ordered = RestOrderEntries.OrderBy(entry => defaults.IndexOf(entry.Component))
             .ToArray();
         for (var i = 0; i < ordered.Length; i++)
         {
@@ -1205,9 +1236,14 @@ public partial class DisplayModesViewModel : ObservableObject
         set
         {
             if (_isRefreshing || !IsTaskbarMode ||
-                SettingsManager.Current.MonitorDocks.Count == 0 && SettingsManager.Current.TaskbarDock == (value, 0, null))
+                !TaskbarCornerEnabled && SettingsManager.Current.MonitorDocks.Count == 0 && SettingsManager.Current.TaskbarDock == (value, 0, null))
                 return;
-            EditCapsule(() => SettingsManager.Current.TaskbarDock = (value, 0, null));
+            EditCapsule(() =>
+            {
+                if (TaskbarCornerEnabled)
+                    SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with { TaskbarCornerEnabled = false };
+                SettingsManager.Current.TaskbarDock = (value, 0, null);
+            });
         }
     }
 
@@ -1357,6 +1393,7 @@ public partial class DisplayModesViewModel : ObservableObject
         UpdateExperience(SettingsManager.Current.TaskbarExperience with
         {
             CapsuleBackgroundMode = CapsuleBackgroundMode.SolidColor,
+            UseSystemCapsuleStyle = false,
             CapsuleSolidColor = formatted
         });
     }
@@ -1366,10 +1403,12 @@ public partial class DisplayModesViewModel : ObservableObject
     {
         EditCapsule(() =>
         {
+            SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with { TaskbarCornerEnabled = false };
             SettingsManager.Current.TaskbarDock = (TaskbarBarPosition.Auto, 0, null);
             SettingsManager.Current.TaskbarBarCrossAxisOffsetDip = 0;
         });
         OnPropertyChanged(nameof(TaskbarCrossAxisOffsetDip));
+        OnPropertyChanged(nameof(CenterCapsule));
         OnPropertyChanged(nameof(TaskbarPosition));
         SettingsManager.RaiseLayoutSettingsChanged(CurrentWindowMode, Orientation);
     }
@@ -1394,7 +1433,7 @@ public partial class DisplayModesViewModel : ObservableObject
         _isUpdatingExperience = true;
         try
         {
-            bool changedMode = value.CapsuleBackgroundMode != SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
+            bool changedMode = value.CapsuleBackgroundMode != CapsuleBackgroundMode || value.UseSystemCapsuleStyle != UseSystemCapsuleStyle;
             EditCapsule(() => SettingsManager.SetTaskbarExperienceSettings(value.Normalize()));
             if (changedMode) DiscardSolidDraft();
         }
@@ -1465,7 +1504,12 @@ public partial class DisplayModesViewModel : ObservableObject
         if (e.ResetScope is SettingsResetScope.DisplayModes or SettingsResetScope.DesktopCard or SettingsResetScope.FullPanel or SettingsResetScope.Layout or SettingsResetScope.All)
             RaiseAll();
         else if (e.ResetScope == SettingsResetScope.Appearance)
+        {
+            OnPropertyChanged(nameof(CapsuleHeightPercent));
+            OnPropertyChanged(nameof(CapsuleFontPercent));
+            OnPropertyChanged(nameof(AutomaticInk));
             OnPropertyChanged(nameof(PreviewTitleSize));
+        }
         else if (e.PropertyName == nameof(AppSettings.CapsulePlacement))
             RaiseCapsulePlacement();
         else if (e.PropertyName == nameof(AppSettings.TaskbarBarEnabled))
@@ -1479,6 +1523,8 @@ public partial class DisplayModesViewModel : ObservableObject
             OnPropertyChanged(nameof(IsTaskbarAvoidingIcons));
         else if (e.PropertyName == nameof(AppSettings.TaskbarBarCrossAxisOffsetDip))
             OnPropertyChanged(nameof(TaskbarCrossAxisOffsetDip));
+        else if (e.PropertyName == nameof(AppSettings.Appearance))
+            OnPropertyChanged(nameof(AutomaticInk));
         else if (e.PropertyName == nameof(AppSettings.FullPanelPresentation))
             RaiseFullPanel();
         else if (e.PropertyName == nameof(AppSettings.LayoutOrientationMode))
@@ -1489,6 +1535,7 @@ public partial class DisplayModesViewModel : ObservableObject
         else if (e.ResetScope == SettingsResetScope.ExtraFeatures ||
                  e.PropertyName is nameof(AppSettings.SpectrumComponent) or nameof(AppSettings.LayoutThicknessScalePercent) or nameof(AppSettings.QQMusicFavorite))
         {
+            OnPropertyChanged(nameof(CapsuleHeightPercent));
             RaiseWidthPreviewProperties();
             RefreshOrderVisibility();
         }
@@ -1504,6 +1551,7 @@ public partial class DisplayModesViewModel : ObservableObject
                  or nameof(AppSettings.TaskbarBarSlotCenter) or nameof(AppSettings.MonitorDocks))
         {
             OnPropertyChanged(nameof(TaskbarPosition));
+            OnPropertyChanged(nameof(CenterCapsule));
             OnPropertyChanged(nameof(TaskbarDockHint));
         }
         else if (!_isRefreshing && e.PropertyName is nameof(AppSettings.TaskbarTargetMonitorDeviceIds) or nameof(AppSettings.TaskbarTargetMonitorDeviceId))
@@ -1545,6 +1593,11 @@ public partial class DisplayModesViewModel : ObservableObject
             SettingsManager.Current, monitors ?? _displayMonitorService.GetMonitors());
         if (PreviewDirection == next) return;
         PreviewDirection = next;
+        OnPropertyChanged(nameof(PreviewDirection));
+        OnPropertyChanged(nameof(TaskbarCornerActive));
+        OnPropertyChanged(nameof(CornerHidesBackground));
+        OnPropertyChanged(nameof(CanShowCornerMaterial));
+        OnPropertyChanged(nameof(CanSpinCapsuleArtwork));
         OnPropertyChanged(nameof(EffectiveOrientation));
         OnPropertyChanged(nameof(IsWideVertical));
         OnPropertyChanged(nameof(CanHideCapsuleArtwork));
@@ -1788,6 +1841,8 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(RestProgressVisible));
         OnPropertyChanged(nameof(RhythmModeEnabled));
         OnPropertyChanged(nameof(CapsuleBackgroundMode));
+        OnPropertyChanged(nameof(UseSystemCapsuleStyle));
+        OnPropertyChanged(nameof(SelectedCapsuleMaterial));
         OnPropertyChanged(nameof(IsFrostedCapsuleBackground));
         OnPropertyChanged(nameof(CapsuleFrostedIntensityPercent));
         OnPropertyChanged(nameof(CapsuleFrostedIntensityText));
@@ -1802,6 +1857,9 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(CapsuleRimLightEnabled));
         OnPropertyChanged(nameof(CapsuleRimLightInEfficiency));
         OnPropertyChanged(nameof(TaskbarCornerEnabled));
+        OnPropertyChanged(nameof(TaskbarCornerActive));
+        OnPropertyChanged(nameof(CanShowCornerMaterial));
+        RaiseCapsuleAppearance();
         OnPropertyChanged(nameof(FullscreenCapsuleClickable));
         OnPropertyChanged(nameof(GameModeEnabled));
         OnPropertyChanged(nameof(FullscreenStyleIndex));
@@ -1827,6 +1885,9 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(MediaControlsVisible));
         OnPropertyChanged(nameof(FavoriteVisible));
         OnPropertyChanged(nameof(HideCapsuleArtwork));
+        OnPropertyChanged(nameof(CapsuleArtworkScalePercent));
+        OnPropertyChanged(nameof(CapsuleArtworkStatic));
+        OnPropertyChanged(nameof(CapsuleLyricsItalic));
         OnPropertyChanged(nameof(PerformanceVisible));
         OnPropertyChanged(nameof(HoverPlayPauseVisible)); OnPropertyChanged(nameof(HoverPreviousNextVisible));
         OnPropertyChanged(nameof(HoverOutputDeviceVisible)); OnPropertyChanged(nameof(HoverAudioControlVisible));

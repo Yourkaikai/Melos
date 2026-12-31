@@ -20,7 +20,7 @@ namespace AFMediaBar.Layout.Tests;
 /// Regression tests for horizontal taskbar lyric viewport width, marquee layout, and edge-fade masks under fixed width and clamped follow-content sizing.
 /// </summary>
 [TestClass]
-public sealed class FixedWidthLyricLayoutTests
+public sealed partial class FixedWidthLyricLayoutTests
 {
     private AppSettings? _previousSettings;
 
@@ -997,6 +997,51 @@ public sealed class FixedWidthLyricLayoutTests
             Assert.AreEqual(continuous, bar.NeedsVoiceprintSamples);
             bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Vertical);
             Assert.IsFalse(bar.NeedsVoiceprintSamples);
+        });
+    }
+
+    [STATestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Bug1432_SpotifyFastSkipsCommitLatestTextOnceAndNeverHoldAnotherPlayer(bool timeout)
+    {
+        ConfigureSettings(TaskbarLengthMode.Fixed, 420, LyricsTextAlignment.Left,
+            TaskbarMediaTextAlignment.Left, spectrumVisible: false, mediaControlsVisible: true);
+        WithHostedControl(420, (bar, _) =>
+        {
+            var cover = new DrawingImage(new GeometryDrawing(Brushes.Indigo, null,
+                new RectangleGeometry(new Rect(0, 0, 24, 24))));
+            cover.Freeze();
+            var song = CreateSnapshot("First", "Artist", null, 24, 100, true, DateTimeOffset.UtcNow)
+                with { SourceId = "Spotify.exe", Artwork = cover };
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            object? Field(string name) => bar.GetType().GetField(name, flags)!.GetValue(bar);
+            bar.UpdateSongInfo(song);
+            var next = song with { Title = "Next", Artwork = null, Position = 0 };
+            bar.UpdateSongInfo(next);
+            var timer = (System.Windows.Threading.DispatcherTimer)Field("_spotifyCoverWait")!;
+            Assert.AreEqual(TimeSpan.FromMilliseconds(150), timer.Interval);
+            Assert.IsTrue(timer.IsEnabled);
+            var latest = next with { Title = "Latest" };
+            bar.UpdateSongInfo(latest);
+            Assert.AreSame(timer, Field("_spotifyCoverWait"));
+            Assert.AreEqual("First", Field("_actualTitle"));
+            if (timeout)
+                bar.GetType().GetMethod("OnSpotifyCoverTimeout", flags)!.Invoke(bar, [null, EventArgs.Empty]);
+            else
+                bar.UpdateSongInfo(latest with { Artwork = cover });
+            Assert.AreEqual("Latest", Field("_actualTitle"));
+            Assert.AreEqual(1d, GetElement<FrameworkElement>(bar, "SongInfoStackPanel").Opacity, .001);
+            Assert.IsFalse(timer.IsEnabled);
+            Assert.IsNull(Field("_pendingSpotifySnapshot"));
+            bar.UpdateSongInfo(latest with { Artwork = cover });
+            Assert.AreEqual(Visibility.Collapsed, GetElement<FrameworkElement>(bar, "SongImagePlaceholder").Visibility);
+            bar.UpdateSongInfo(next);
+            Assert.IsTrue(timer.IsEnabled);
+            bar.UpdateSongInfo(next with { Title = "Other", SourceId = "cloudmusic.exe" });
+            Assert.IsFalse(timer.IsEnabled);
+            bar.GetType().GetMethod("OnSpotifyCoverTimeout", flags)!.Invoke(bar, [null, EventArgs.Empty]);
+            Assert.AreEqual("Other", Field("_actualTitle"));
         });
     }
 

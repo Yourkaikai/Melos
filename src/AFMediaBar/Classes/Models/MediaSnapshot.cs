@@ -4,6 +4,14 @@ namespace AFMediaBar.Classes.Models;
 
 internal readonly record struct AppleMusicDisplayClock(double Position, double Limit);
 
+// The plugin only owns lyric time. It cannot grant seek permission or change transport state.
+internal readonly record struct SpwLyricClock(double Position, long SampledAtMs, double Rate, double Duration)
+{
+    internal double At(DateTimeOffset now) => Math.Clamp(
+        Position + Math.Max(0, now.ToUnixTimeMilliseconds() - SampledAtMs) / 1000d * Rate,
+        0, Duration > 0 ? Duration : double.MaxValue);
+}
+
 /// <summary>媒体来源报告的循环状态。 / Repeat state reported by the media source.</summary>
 public enum MediaRepeatMode
 {
@@ -68,6 +76,7 @@ public sealed record MediaSnapshot(
 
     // Keep the original SMTC position and publication time for transport acknowledgements.
     internal AppleMusicDisplayClock? AppleMusicClock { get; init; }
+    internal SpwLyricClock? SpwClock { get; init; }
 
     // Process, playlist and track IDs protect seeks across a restart or a same-name recording.
     internal string? ITunesRecordingId { get; init; }

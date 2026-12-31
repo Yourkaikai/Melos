@@ -59,7 +59,7 @@ internal sealed class SurfaceEditHistory
         }
 
         _scope = scope;
-        if (_edits.TryGetValue(scope, out _previous) && Changed(scope, _previous.After))
+        if (_edits.TryGetValue(scope, out _previous) && Changed(scope, _previous.After, _previous.Before))
         {
             _previous = null;
             _edits.Remove(scope);
@@ -79,11 +79,18 @@ internal sealed class SurfaceEditHistory
         _start = SettingsManager.Current.Clone();
     }
 
-    private static bool Changed(SettingsResetScope scope, AppSettings snapshot) =>
+    // Height and font also belong to Appearance. Only an edit that moved those
+    // controls owns their undo. A later Appearance change must survive other undos.
+    private static bool Changed(SettingsResetScope scope, AppSettings snapshot, AppSettings? before = null) =>
         SettingsManager.CanReset(scope, snapshot) || scope switch
         {
-            SettingsResetScope.DisplayModes => snapshot.TaskbarBarEnabled != SettingsManager.Current.TaskbarBarEnabled,
-                SettingsResetScope.DesktopCard => snapshot.DesktopCard.IsOpen != SettingsManager.Current.DesktopCard.IsOpen,
+            SettingsResetScope.DisplayModes =>
+                snapshot.TaskbarBarEnabled != SettingsManager.Current.TaskbarBarEnabled ||
+                (before?.LayoutThicknessScalePercent != snapshot.LayoutThicknessScalePercent &&
+                 snapshot.LayoutThicknessScalePercent != SettingsManager.Current.LayoutThicknessScalePercent) ||
+                (before?.TaskbarExperience.MediaFontSizePercent != snapshot.TaskbarExperience.MediaFontSizePercent &&
+                 snapshot.TaskbarExperience.MediaFontSizePercent != SettingsManager.Current.TaskbarExperience.MediaFontSizePercent),
+            SettingsResetScope.DesktopCard => snapshot.DesktopCard.IsOpen != SettingsManager.Current.DesktopCard.IsOpen,
             _ => false
         };
 
@@ -119,20 +126,20 @@ internal sealed class SurfaceEditHistory
         var reset = change?.ResetScope == SettingsResetScope.Layout ? SettingsResetScope.DisplayModes : change?.ResetScope;
         RefreshDragBaseline(reset == _scope);
         foreach (var (scope, step) in _edits)
-            if (reset == scope || Changed(scope, step.After))
+            if (reset == scope || Changed(scope, step.After, step.Before))
                 _edits.Remove(scope);
     }
 
     public bool CanUndo(SettingsResetScope scope) =>
-        _edits.TryGetValue(scope, out var step) && !Changed(scope, step.After);
+        _edits.TryGetValue(scope, out var step) && !Changed(scope, step.After, step.Before);
 
     public void Undo(SettingsResetScope scope)
     {
         if (!CanUndo(scope)) return;
-        var before = _edits[scope].Before;
+        var (before, after) = _edits[scope];
         if (_scope == scope) End();
         _edits.Remove(scope);
-        RestoreEdit(scope, before);
+        RestoreEdit(scope, before, after);
     }
 
     internal bool Reset(SurfaceResetPlan plan)
@@ -142,7 +149,7 @@ internal sealed class SurfaceEditHistory
         return true;
     }
 
-    private void RestoreEdit(SettingsResetScope scope, AppSettings before)
+    private void RestoreEdit(SettingsResetScope scope, AppSettings before, AppSettings after)
     {
         _applying = true;
         try
@@ -154,6 +161,10 @@ internal sealed class SurfaceEditHistory
             {
                 case SettingsResetScope.DisplayModes:
                     next.TaskbarBarEnabled = before.TaskbarBarEnabled;
+                    if (before.LayoutThicknessScalePercent != after.LayoutThicknessScalePercent)
+                        next.LayoutThicknessScalePercent = before.LayoutThicknessScalePercent;
+                    if (before.TaskbarExperience.MediaFontSizePercent != after.TaskbarExperience.MediaFontSizePercent)
+                        next.TaskbarExperience = next.TaskbarExperience with { MediaFontSizePercent = before.TaskbarExperience.MediaFontSizePercent };
                     break;
                 case SettingsResetScope.DesktopCard:
                     next.DesktopCard = next.DesktopCard with { IsOpen = before.DesktopCard.IsOpen };

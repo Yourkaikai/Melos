@@ -4,6 +4,7 @@ using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Views.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Buttons = AFMediaBar.Classes.Services.TaskbarFreeRangeCalculator.LiveButtons;
 using Probe = AFMediaBar.Classes.Services.TaskbarOccupiedAreaProbe;
@@ -15,6 +16,27 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass, DoNotParallelize]
 public sealed class TaskbarLiveButtonTests
 {
+    [TestMethod]
+    public void Bug1419_NotificationAreaCanOnlyRemovePreviouslyConfirmedPixels()
+    {
+        var tray = Rect(-1920, 1920);
+        var moved = Probe.NotificationBounds(tray, Rect(-420, 420));
+        Assert.AreEqual(new Slot(1499, 1920), moved);
+        var live = new Buttons(null, null, moved);
+        Assert.AreEqual(new Slot(1100, 1499), live.Limit(new Slot(1100, 1600)));
+        Assert.AreEqual(new Slot(1100, 1400), live.Limit(new Slot(1100, 1400)));
+        Assert.AreEqual(default(Slot), live.Limit(new Slot(1500, 1600)));
+        Assert.AreEqual(default(Slot), live.Limit(default));
+        Assert.AreEqual(0, live.LimitSlots([]).Count);
+        Assert.AreEqual(0, live.LimitSlots([new(1510, 1590)]).Count);
+        var mirrored = new Buttons(null, null, Probe.NotificationBounds(tray, Rect(-1920, 375)));
+        Assert.AreEqual(new Slot(376, 619), mirrored.Limit(new Slot(330, 619)));
+        Assert.IsNull(Probe.NotificationBounds(tray, Rect(-1920, 1920)));
+        Assert.IsNull(Probe.NotificationBounds(tray, Rect(0, 300)));
+        Assert.IsNull(Probe.NotificationBounds(tray, new NativeMethods.RECT
+            { Left = -420, Right = 0, Top = 1800, Bottom = 2076 }));
+    }
+
     [TestMethod]
     [DataRow(1.0, 6)]
     [DataRow(1.25, 8)]
@@ -126,7 +148,7 @@ public sealed class TaskbarLiveButtonTests
         var registered = new List<string>();
         try
         {
-            foreach (var name in new[] { "Start", "TrayDummySearchControl" })
+            foreach (var name in new[] { "Start", "TrayDummySearchControl", "TrayNotifyWnd", "NotifyIconOverflowWindow" })
             {
                 var wc = new WindowClass { Procedure = proc, Instance = module, ClassName = name };
                 Assert.AreNotEqual(0, (int)RegisterClassW(ref wc));
@@ -152,6 +174,29 @@ public sealed class TaskbarLiveButtonTests
             Assert.AreEqual(new Slot(1519, 1830), moved.Limit(new(1388, 1830)));
             Assert.IsTrue(NativeMethods.SetWindowPos(search, 0, 878, 0, 630, 84, flags | NativeMethods.SWP_HIDEWINDOW));
             Assert.IsNull(Read().Search);
+            var tray = Child("TrayNotifyWnd", 3480, 360);
+            Assert.AreNotEqual((nint)0, tray);
+            var old = new Slot(3020, 3430);
+            Assert.AreEqual(old, Read().Limit(old));
+            Assert.IsTrue(NativeMethods.SetWindowPos(tray, 0, 3270, 0, 570, 84, flags));
+            var smaller = Probe.ReadLiveButtons(root.Handle, bounds, 1.75, false).Limit(old);
+            Assert.AreEqual(new Slot(3020, 3269), smaller);
+            Assert.IsTrue(NativeMethods.SetWindowPos(tray, 0, 3270, 0, 570, 84, flags | NativeMethods.SWP_HIDEWINDOW));
+            Assert.IsNull(Read().Notification);
+            Assert.AreEqual(smaller, Read().Limit(smaller));
+
+            // The overflow is a separate popup, not a child in LastRect. The
+            // test owner disposes this hidden popup when the test tray closes.
+            var popup = CreateWindowExW(NativeMethods.WS_EX_NOACTIVATE, "NotifyIconOverflowWindow", "",
+                unchecked((uint)NativeMethods.WS_POPUP), bounds.Left, bounds.Top - 120, 220, 120, root.Handle, 0, module, 0);
+            Assert.AreNotEqual(0, popup);
+            using var capsule = TestTrayDocking.VisibleTray("Capsule");
+            var dock = TaskbarDockService.DockBinding.Capture(capsule.Handle, root.Handle);
+            Assert.IsTrue(TaskbarWindow.IsNotificationOverflow(dock, popup));
+            Assert.IsFalse(TaskbarWindow.IsNotificationOverflow(dock with { ProcessId = dock.ProcessId + 1 }, popup));
+            Assert.IsFalse(TaskbarWindow.IsNotificationOverflow(dock with { ThreadId = dock.ThreadId + 1 }, popup));
+            Assert.IsFalse(TaskbarWindow.IsNotificationOverflow(dock, tray));
+            Assert.IsFalse(TaskbarWindow.IsNotificationOverflow(dock, Child("NotifyIconOverflowWindow", 3300, 250)));
         }
         finally
         {

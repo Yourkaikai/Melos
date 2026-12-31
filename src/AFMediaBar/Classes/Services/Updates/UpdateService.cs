@@ -205,34 +205,43 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
         if (!TryBeginOperation(previous, UpdatePhase.Checking, out var token))
             return;
 
-        var userAgent = $"Melos/{CurrentVersion}";
+        await ReadOfferAsync(previous, manual, retryDownload: false, token).ConfigureAwait(false);
+    }
+
+    // BUG-1428 (#7, #8). A failed package may have been replaced at the same URL.
+    // Keep the operation busy from the first manifest request to the verified transfer.
+    private async Task ReadOfferAsync(UpdateState previous, bool manual, bool retryDownload, CancellationToken token)
+    {
         UpdateManifestFetchResult fetch;
         try
         {
-            fetch = await _manifestClient.FetchAsync(userAgent, token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-
-        if (token.IsCancellationRequested || _disposed)
-        {
-            return;
-        }
-
-        if (!fetch.Succeeded)
-        {
+            fetch = await _manifestClient.FetchAsync($"Melos/{CurrentVersion}", token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (_disposed) return;
             await WriteUpdateSettingsAsync(current => current with
             {
                 LastCheckUtc = DateTimeOffset.UtcNow,
-                LastCheckSucceeded = false
+                LastCheckSucceeded = fetch.Succeeded
             }).ConfigureAwait(false);
-            if (_disposed || token.IsCancellationRequested) return;
+            token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // No new offer was accepted. Available would bypass the next refresh.
+            if (retryDownload) PublishState(previous);
+            return;
+        }
+
+        if (_disposed) return;
+        if (!fetch.Succeeded)
+        {
             PublishState(previous.IsReady ? previous : previous with
             {
                 Phase = UpdatePhase.Failed,
                 Manifest = null,
+                IsMandatory = false,
+                IsSkipped = false,
+                InstallBlockedReason = null,
                 ActiveSource = null,
                 FailureReason = fetch.FailureReason,
                 FailureDetail = fetch.FailureDetail,
@@ -241,13 +250,23 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
             return;
         }
 
-        await WriteUpdateSettingsAsync(current => current with
+        var manifest = fetch.Manifest!;
+        var offer = ResolveOffer(manifest, manual);
+        if (token.IsCancellationRequested)
         {
-            LastCheckUtc = DateTimeOffset.UtcNow,
-            LastCheckSucceeded = true
-        }).ConfigureAwait(false);
-        if (_disposed || token.IsCancellationRequested) return;
-        ApplyManifest(fetch.Manifest!, manual);
+            if (retryDownload) PublishState(previous);
+            return;
+        }
+
+        if (!retryDownload || offer.Phase != UpdatePhase.Available ||
+            !UpdateVersionPolicy.IsSameVersion(previous.Manifest!.Version, manifest.Version))
+        {
+            PublishState(offer);
+            return;
+        }
+
+        PublishState(offer with { Phase = UpdatePhase.Downloading });
+        await DownloadLoopAsync(manifest, token).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -316,7 +335,9 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
             !TryBeginOperation(state, UpdatePhase.Downloading, out var token))
             return;
 
-        _ = Task.Run(() => DownloadLoopAsync(manifest, token));
+        _ = Task.Run(() => state.Phase == UpdatePhase.Failed
+            ? ReadOfferAsync(state, manual: true, retryDownload: true, token)
+            : DownloadLoopAsync(manifest, token));
     }
 
     /// <summary>取消正在进行的下载或校验；已完成的下载不受影响。/ Cancels an in-flight download or verification; a finished download is unaffected.</summary>
@@ -742,12 +763,12 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
     private UpdatePhase OfferPhase(UpdateManifest? manifest) =>
         !IsIsolated && manifest?.HasInstallablePackage == true ? UpdatePhase.Available : UpdatePhase.ManualOnly;
 
-    private void ApplyManifest(UpdateManifest manifest, bool manual)
+    private UpdateState ResolveOffer(UpdateManifest manifest, bool manual)
     {
         var settings = SettingsManager.Current.Update;
         if (!UpdateVersionPolicy.IsUpdateAvailable(CurrentVersion, manifest.Version))
         {
-            PublishState(CurrentState with
+            return CurrentState with
             {
                 Phase = UpdatePhase.UpToDate,
                 Manifest = manifest,
@@ -757,8 +778,7 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
                 IsMandatory = false,
                 IsSkipped = false,
                 InstallBlockedReason = null
-            });
-            return;
+            };
         }
 
         var skipped = UpdateCheckSchedulePolicy.IsSkipped(settings, manifest.Version);
@@ -778,14 +798,12 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
         if (OfferPhase(manifest) == UpdatePhase.ManualOnly)
         {
             // A check without an in-app install path can still lead to the official download page.
-            PublishState(state with { Phase = UpdatePhase.ManualOnly });
-            return;
+            return state with { Phase = UpdatePhase.ManualOnly };
         }
 
         if (skipped && !manual)
         {
-            PublishState(state with { Phase = UpdatePhase.Skipped });
-            return;
+            return state with { Phase = UpdatePhase.Skipped };
         }
 
         // 复用已下载的安装包；需要下载时，由用户在关于页发起。
@@ -793,10 +811,9 @@ public sealed class UpdateService : IDisposable, IMemoryPrunable
         var pending = _store.ReadPendingRecord();
         if (pending is not null && UpdateVersionPolicy.IsSameVersion(pending.Version, manifest.Version) && _store.Evaluate(manifest.Packages[0]) == UpdatePendingFileAction.Reuse)
         {
-            PublishState(WithInstallOptions(state with { Phase = UpdatePhase.Ready, ProgressPercent = 100d }, pending));
-            return;
+            return WithInstallOptions(state with { Phase = UpdatePhase.Ready, ProgressPercent = 100d }, pending);
         }
-        PublishState(state with { Phase = UpdatePhase.Available });
+        return state with { Phase = UpdatePhase.Available };
     }
 
     private bool TryBeginOperation(UpdateState previous, UpdatePhase phase, out CancellationToken token)

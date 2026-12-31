@@ -74,6 +74,14 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
     }
 
     internal int CachedLyricsCount => _lyricsCache.Count;
+    internal SpwLyricsSubscription? SpwLyrics { get; set; }
+
+    internal void StopSupersededSaltLookup()
+    {
+        if (_lyricsLookup is not null && _selectedLyricsRequest is { } request &&
+            SpwLyrics?.ReplacesLookup(request) == true)
+            CancelLyricsLookup();
+    }
     internal bool HasInFlightSmtcArtworkRead => _smtcArtworkLookup is not null;
     internal SemaphoreSlim SmtcArtworkGate => _thumbnailReaders.Values.FirstOrDefault() ?? _firstThumbnailReader;
     private readonly SemaphoreSlim _firstThumbnailReader = new(1, 1);
@@ -847,6 +855,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             return _lyricPreview ?? _spotifyContinuation;
 
         var request = _selectedLyricsRequest!;
+        if (SpwLyrics?.WaitForLocal(request) == true) return null;
         if (waitingForTrack || !LyricsFetchGatePolicy.ShouldFetch(position, duration))
         {
             var generation = _lyricsCacheGeneration;
@@ -886,7 +895,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
     {
         // SMTC often supplies the album or the real duration in a later snapshot. Rounded seconds
         // absorb harmless clock jitter while still distinguishing recordings and unknown duration.
-        var key = $"{sessionId}\u001f{sourceId}\u001f{title}\u001f{artist}\u001f{album}\u001f{(duration > 0 ? Math.Round(duration, MidpointRounding.AwayFromZero) : -1)}";
+        var key = $"{sessionId}\u001f{sourceId}\u001f{title}\u001f{artist}\u001f{album}\u001f{LyricsRequest.DurationKey(duration)}";
         if (key != _selectedLyricsKey)
         {
             var continuation = ContinueSpotifyLyrics(sessionId, sourceId, title, artist, album, duration);
@@ -994,6 +1003,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
 
     private void StartLyricsLookup(string key, LyricsRequest request)
     {
+        if (SpwLyrics?.WaitForLocal(request) == true) return;
         var lookup = new CancellationTokenSource();
         _lyricsLookup = lookup;
         _ = LoadLyricsAsync(key, request, lookup);

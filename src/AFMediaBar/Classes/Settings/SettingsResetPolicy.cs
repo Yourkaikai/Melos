@@ -15,7 +15,8 @@ internal static class SettingsResetPolicy
         result.NetEaseFavorite = result.NetEaseFavorite with { CookieCipher = data.NetEaseFavorite.CookieCipher };
         result.QuickLaunch = data.QuickLaunch;
         result.LyricTimingOffsets = data.LyricTimingOffsets;
-        result.LyricsFolder = data.LyricsFolder;
+        result.LyricsFolders = data.LyricsFolders;
+        result.SpwLyrics = data.SpwLyrics;
         result.PreferEmbeddedLyrics = data.PreferEmbeddedLyrics;
         result.SongLyricsChoices = data.SongLyricsChoices;
         result.PlayerLyricTimingOffsets = data.PlayerLyricTimingOffsets;
@@ -31,7 +32,7 @@ internal static class SettingsResetPolicy
         WithPersonalDataFrom(backup, new AppSettings
         {
             LyricTimingOffsets = backup.LyricTimingOffsets,
-            LyricsFolder = backup.LyricsFolder,
+            LyricsFolders = backup.LyricsFolders,
             SongLyricsChoices = backup.SongLyricsChoices,
             PlayerLyricTimingOffsets = backup.PlayerLyricTimingOffsets
         });

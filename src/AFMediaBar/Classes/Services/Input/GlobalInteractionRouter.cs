@@ -243,6 +243,25 @@ public static class GlobalWheelGesturePolicy
 /// <summary>解析播放器静置内容的点击绑定；不支持完整面板的形态会将“打开完整面板”映射为播放/暂停。 / Resolves click bindings for rest-layer content, mapping OpenFullPanel to TogglePlayPause on surfaces without a full panel.</summary>
 public static class PlayerClickBindingPolicy
 {
+    internal enum CapsuleRegion { Artwork, Text, Gap, Spectrum, Corner }
+
+    // Explicit buttons, seek rails and the idle record have their own handlers. Only the
+    // connected taskbar surface participates in the whole-capsule mapping.
+    internal static PlayerClickAction ResolveCapsule(GlobalInteractionSettings settings, CapsuleRegion region,
+        bool panelEnabled)
+    {
+        var action = settings.WholeCapsuleClick ? settings.CapsuleAction : region switch
+        {
+            CapsuleRegion.Artwork => settings.ArtworkClickAction,
+            CapsuleRegion.Text => settings.TextClickAction,
+            CapsuleRegion.Gap => settings.GapAction,
+            CapsuleRegion.Spectrum => settings.SpectrumAction,
+            CapsuleRegion.Corner => PlayerClickAction.OpenFullPanel,
+            _ => PlayerClickAction.Disabled
+        };
+        return action == PlayerClickAction.OpenFullPanel && !panelEnabled ? PlayerClickAction.Disabled : action;
+    }
+
     /// <summary>
     /// 按交互设置与承载形态解析封面或文字点击动作。
     /// Resolves the artwork or text click action for the supplied interaction settings and surface capability.

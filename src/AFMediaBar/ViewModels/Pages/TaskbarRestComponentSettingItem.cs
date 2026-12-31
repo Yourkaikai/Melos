@@ -6,17 +6,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace AFMediaBar.ViewModels.Pages;
 
 /// <summary>
-/// 显示模式页静置层两张列表共用的一项：一个静置层组件、它在界面上的显示名与说明、能否排序，以及"没有媒体时是否显示"。
-///
-/// 顺序列表与"没有媒体时显示"列表刻意是两份：一张列表同时管两件事时，用户想调顺序就会看到一排显隐开关，
-/// 而想调显隐又会看到上下移按钮。两个列表的条目集合不同——固定在最前面的封面与媒体文字只出现在顺序列表里（且不能移动），
-/// "没有媒体时显示"列表里则是快速启动小音符加其余四个小组件。
-/// One row shared by the Display-modes page's two rest-layer lists: a rest-layer component, the name and description shown for it, whether it can be
-/// reordered, and whether it is shown while there is no media.
-///
-/// The order list and the "shown without media" list are separate on purpose: a single list carrying both makes the user see a row of visibility
-/// switches while arranging, and move buttons while switching visibility. The two lists hold different sets — the pinned artwork and media text appear
-/// only in the order list (and cannot move), while the "shown without media" list holds the quick-launch note plus the other four widgets.
+/// 胶囊排列和待机设置共用的组件行，分别控制顺序和显隐。
+/// A component row shared by the order editor and the separate idle visibility list.
 ///
 /// 显示名与说明按当前语言解析后写进来，因此语言变化时由页面视图模型重建列表，而不是在这里监听语言事件（与歌词来源列表同一处理）。
 /// The display name and description are resolved in the active language and written in, so a language change rebuilds the lists inside the page view
@@ -27,7 +18,7 @@ public partial class TaskbarRestComponentSettingItem : ObservableObject
     /// <summary>这一项对应的静置层组件。/ The rest-layer component this row stands for.</summary>
     public TaskbarRestComponent Component { get; }
 
-    /// <summary>这一项能不能被上移/下移；封面与媒体文字固定在媒体栏最前面，因此为假。/ Whether this row can move up or down; the artwork and the media text are pinned to the front of the bar, so it is false for them.</summary>
+    /// <summary>排列列表中的组件可以上下移动。 / Components in the order list can move up and down.</summary>
     public bool CanMove { get; }
 
     /// <summary>上方还有可交换的部件。/ There is a movable part above this one.</summary>

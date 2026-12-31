@@ -1,11 +1,13 @@
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Audio;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services;
 
 public sealed partial class AudioMonitorService
 {
-    // A dedicated pump and sample ring: the endpoint monitor may still be used by
-    // the taskbar, but an endpoint frame can never be published to Focus.
+    // Dedicated sample rings keep the device mix out of both player-only consumers.
+    private readonly AudioMonitorService? _taskbarPlayer;
     private readonly bool _playerOnly;
     private readonly bool _processLoopbackSupported;
     private volatile string? _playerSource;
@@ -31,11 +33,10 @@ public sealed partial class AudioMonitorService
         !source.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("://", StringComparison.Ordinal);
 
-    // Called on the Focus dispatcher. Reset invalidates both published frames
-    // and in-flight samples before a new player can use the same pump slot.
-    internal bool GetPlayerMusicBands(string? source, out MusicBandSample sample)
+    // Each player-only monitor is driven from a single dispatcher. Reset also
+    // invalidates frames still in flight on the capture thread.
+    private bool SelectPlayer(string? source)
     {
-        sample = default;
         if (!_playerOnly || _disposed || _displaySuspended) return false;
         if (!string.Equals(_playerSource, source, StringComparison.OrdinalIgnoreCase))
         {
@@ -43,7 +44,26 @@ public sealed partial class AudioMonitorService
             if (!CanFollowPlayer(source)) return false;
             _playerSource = source;
         }
-        return _playerSource is not null && Read(AudioCapturePump.Music, [], out sample);
+        return _playerSource is not null;
+    }
+
+    internal bool GetPlayerMusicBands(string? source, out MusicBandSample sample)
+    {
+        sample = default;
+        return SelectPlayer(source) && Read(AudioCapturePump.Music, [], out sample);
+    }
+
+    internal bool SelectTaskbarPlayer(MediaSnapshot? current) =>
+        _taskbarPlayer?.SelectPlayer(current is { IsConnected: true, IsPlaying: true } ? current.SourceId : null) == true;
+
+    internal bool GetTaskbarSpectrum(MediaSnapshot? current, Span<float> bands)
+    {
+        if (bands.Length is < 1 or > SpectrumComponentSettings.MaximumBandCount)
+            throw new ArgumentOutOfRangeException(nameof(bands));
+        if (SelectTaskbarPlayer(current))
+            return _taskbarPlayer!.Read(bands.Length, bands, out _);
+        bands.Clear();
+        return false;
     }
 
     internal void StopPlayer()
@@ -67,7 +87,7 @@ public sealed partial class AudioMonitorService
 
     private void SamplePlayer(int slot, AudioCapturePump.Frame frame)
     {
-        if (_disposed || _displaySuspended || _playerSource is not { } source || slot != AudioCapturePump.Music)
+        if (_disposed || _displaySuspended || _playerSource is not { } source)
             return;
 
         long now = Environment.TickCount64;
@@ -130,7 +150,12 @@ public sealed partial class AudioMonitorService
                     // Do not start a song with a meter peak while the first
                     // packet is filling the RMS window; peak and RMS differ.
                     if (_isStreamSilent || _sampleCount < FftSize) return;
-                    frame.Sample = MeasureMusicBands();
+                    if (slot == AudioCapturePump.Music)
+                        frame.Sample = MeasureMusicBands();
+                    else if (slot is > 0 and <= SpectrumComponentSettings.MaximumBandCount &&
+                             _sampleCount >= FftSize * SpectrumStride(_sampleRate))
+                        CalculateSpectrum(frame.Bands, slot);
+                    else return;
                     frame.Available = true;
                     return;
                 }
@@ -138,6 +163,8 @@ public sealed partial class AudioMonitorService
 
             // Earlier Windows versions and unavailable process streams can
             // still follow the player's own volume transients. No mix fallback.
+            // A session peak carries no frequency information.
+            if (slot != AudioCapturePump.Music) return;
             float peak = sessions.Peak();
             if (peak > 0)
             {

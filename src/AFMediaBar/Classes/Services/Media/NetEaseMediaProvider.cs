@@ -28,6 +28,9 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     internal const string NetEaseWindowClass = "OrpheusBrowserHost";
     internal const string CaptionIdentityPrefix = "caption:";
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(233);
+    private const int ActiveReadRetries = 2;
+    internal static TimeSpan TrackReadWindow => TimeSpan.FromMilliseconds(
+        ActiveReadRetries * ScalePollDelay((int)PollInterval.TotalMilliseconds) + 200);
     private static readonly TimeSpan[] MemoryRetryBackoff =
     [
         TimeSpan.FromSeconds(5),
@@ -91,6 +94,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     private PlayerInfo? _currentInfo;
     private PlayerInfo? _identifiedTrack;
     private string? _trackCacheKey;
+    private volatile string? _retryTrackKey;
+    private int _trackReadRetriesLeft;
     private PlayerInfo? CurrentInfo
     {
         get { lock (_infoGate) return _currentInfo; }
@@ -688,6 +693,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             return;
         }
 
+        if (level != MemoryPruneLevel.None) _retryTrackKey = null;
         if (level == MemoryPruneLevel.Idle) TrimCachesToActiveTrack();
 
         if (level >= MemoryPruneLevel.DisplayOff)
@@ -709,7 +715,12 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     }
 
     /// <inheritdoc />
-    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle() => TrimCachesToActiveTrack();
+    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle()
+    {
+        // A disconnected publication also calls this hook. The bounded retry
+        // already trimmed to its recording before publishing null.
+        if (_retryTrackKey is null || _pruneLevel != MemoryPruneLevel.None) TrimCachesToActiveTrack();
+    }
 
     internal void TrimCachesToActiveTrack()
     {
@@ -725,7 +736,11 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             return;
         }
 
-        var trackKey = TrackCacheKey(currentInfo);
+        TrimCachesToTrack(currentInfo, TrackCacheKey(currentInfo));
+    }
+
+    private void TrimCachesToTrack(PlayerInfo currentInfo, string trackKey)
+    {
         var artworkKey = ArtworkKey(currentInfo, trackKey);
         if (!string.IsNullOrWhiteSpace(artworkKey))
         {
@@ -736,8 +751,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             _artworkCache.Clear();
         }
 
-        _lyricsCache.TryGetValue(trackKey, out _);
-        _lyricsCache.TrimToCount(1);
+        if (_lyricsCache.TryGetValue(trackKey, out _)) _lyricsCache.TrimToCount(1);
+        else _lyricsCache.Clear();
     }
 
     /// <summary>
@@ -746,6 +761,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     /// </summary>
     private void StopPolling()
     {
+        _retryTrackKey = null;
         MediaProviderPolling.Stop(ref _cancellation);
     }
 
@@ -770,10 +786,12 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                     }
                     if (token.IsCancellationRequested) break;
                     if (!ReferenceEquals(Volatile.Read(ref _cancellation), cancellation)) break;
+                    var previousReader = _memoryPlayer;
+                    bool retryCaption = false;
                     PlayerInfo? playerInfo = null;
                     try
                     {
-                        playerInfo = ReadMemoryPlayerInfo(token);
+                        playerInfo = ReadMemoryPlayerInfo(token, out retryCaption);
                     }
                     catch (Exception error) when (!token.IsCancellationRequested)
                     {
@@ -794,14 +812,9 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                     }
                     else
                     {
-                        CurrentInfo = null;
-                        _artworkCache.Clear();
-                        _lyricsCache.Clear();
-                        CancelLyricsLookup();
-                        PublishSnapshot(null);
-                        delay = _memoryPlayer?.IsAwaitingMetadataFallback == true
-                            ? ScalePollDelay(_pollIntervalMilliseconds)
-                            : Math.Max(_pollIntervalMilliseconds, IdlePollIntervalMilliseconds);
+                        delay = PublishMissingTrack(retryCaption ||
+                            previousReader is not null && ReferenceEquals(previousReader, _memoryPlayer),
+                            _memoryPlayer?.IsAwaitingMetadataFallback == true);
                     }
                 }
                 await WaitNextPollAsync(delay, token).ConfigureAwait(false);
@@ -822,14 +835,48 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         }
     }
 
+    internal int PublishMissingTrack(bool sameReader, bool awaitingMetadata)
+    {
+        // The verified reader can briefly lose its track during a handoff. Retire
+        // the transport immediately. Two normal reads cover the player's 450 ms
+        // metadata rewrite even when the first retry is also empty.
+        bool canRetry = sameReader && _pruneLevel == MemoryPruneLevel.None;
+        if (canRetry && _retryTrackKey is not null && _trackReadRetriesLeft > 0)
+        {
+            _trackReadRetriesLeft--;
+            return ScalePollDelay(_pollIntervalMilliseconds);
+        }
+        var previous = canRetry &&
+            _snapshots.Current is { IsConnected: true, IsPlaying: true } ? CurrentInfo : null;
+        var retryKey = previous is { Pause: false } playing ? TrackCacheKey(playing) : null;
+        _retryTrackKey = retryKey;
+        CurrentInfo = null;
+        if (retryKey is not null && previous is { } last)
+        {
+            _trackReadRetriesLeft = ActiveReadRetries - 1;
+            TrimCachesToTrack(last, retryKey);
+        }
+        else
+        {
+            _artworkCache.Clear();
+            _lyricsCache.Clear();
+        }
+        CancelLyricsLookup();
+        PublishSnapshot(null);
+        return retryKey is not null || awaitingMetadata
+            ? ScalePollDelay(_pollIntervalMilliseconds)
+            : Math.Max(_pollIntervalMilliseconds, IdlePollIntervalMilliseconds);
+    }
+
     private static int ScalePollDelay(int baseMilliseconds)
     {
         double multiplier = Math.Max(1.0, HardwarePerformanceTierPolicy.CurrentBudget.MediaPollIntervalMultiplier);
         return Math.Max(baseMilliseconds, (int)Math.Round(baseMilliseconds * multiplier));
     }
 
-    private PlayerInfo? ReadMemoryPlayerInfo(CancellationToken token)
+    private PlayerInfo? ReadMemoryPlayerInfo(CancellationToken token, out bool retryCaption)
     {
+        retryCaption = false;
         var hwnd = NetEaseTransport.FindPrimaryHost();
         if (hwnd == IntPtr.Zero)
         {
@@ -853,7 +900,9 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 var created = PlayerWindowAccess.CreationTime(processId);
                 if (_failedMemoryPlayerId == processId && created == _failedMemoryCreation && now < _nextMemoryRetryAt)
                 {
-                    return TryReadWindowCaptionFallback(hwnd, processId);
+                    var fallback = TryReadWindowCaptionFallback(hwnd, processId, out var unavailable);
+                    retryCaption = unavailable && created > 0 && processId == _memoryPlayerId;
+                    return fallback;
                 }
 
                 _memoryPlayer?.Dispose();
@@ -867,7 +916,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 catch (Exception ex)
                 {
                     DelayMemoryRetry(processId, created, ex);
-                    return TryReadWindowCaptionFallback(hwnd, processId);
+                    return TryReadWindowCaptionFallback(hwnd, processId, out _);
                 }
             }
 
@@ -886,8 +935,22 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 captionTitle,
                 captionArtist,
                 _lastResolvedTitle);
-            var memorySample = _memoryPlayer.GetPlayerInfo(expectedTitle, expectedArtist,
-                string.Equals(expectedTitle, _sessionSnapshot.Title, StringComparison.OrdinalIgnoreCase) ? _sessionSnapshot.LyricsAlbum : null);
+            PlayerInfo? memorySample;
+            try
+            {
+                memorySample = _memoryPlayer.GetPlayerInfo(expectedTitle, expectedArtist,
+                    string.Equals(expectedTitle, _sessionSnapshot.Title, StringComparison.OrdinalIgnoreCase) ? _sessionSnapshot.LyricsAlbum : null);
+            }
+            catch (Exception error) when (!token.IsCancellationRequested)
+            {
+                // Keep the failed reader's backoff. A verified, audible caption
+                // can take over now, without waiting for the idle poll or inventing a clock.
+                DelayMemoryRetry(processId, PlayerWindowAccess.CreationTime(processId), error);
+                ResetMemoryPlayer();
+                if (error is UnauthorizedAccessException || NativeMethods.GetWindowThreadProcessId(hwnd, out var owner) == 0 ||
+                    owner != processId) return null;
+                return TryReadWindowCaptionFallback(hwnd, processId, out _, requireActiveAudio: true);
+            }
             // Some player builds can open the memory reader but give no usable track. A verified
             // caption plus active local audio can still connect this source without inventing a clock.
             _failedMemoryPlayerId = 0;
@@ -895,7 +958,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             _nextMemoryRetryAt = default;
             return memorySample ?? (string.IsNullOrWhiteSpace(caption) || _memoryPlayer.IsAwaitingMetadataFallback
                 ? null
-                : TryReadWindowCaptionFallback(hwnd, processId, requireActiveAudio: true, knownCaption: caption));
+                : TryReadWindowCaptionFallback(hwnd, processId, out _, requireActiveAudio: true, knownCaption: caption));
         }
     }
 
@@ -926,8 +989,9 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     }
 
     private PlayerInfo? TryReadWindowCaptionFallback(
-        nint hwnd, int processId, bool requireActiveAudio = false, string? knownCaption = null)
+        nint hwnd, int processId, out bool audioUnavailable, bool requireActiveAudio = false, string? knownCaption = null)
     {
+        audioUnavailable = false;
         var session = _sessionSnapshot;
         if (HasTitledNetEaseSession(session))
             return null;
@@ -936,8 +1000,10 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         if (string.IsNullOrWhiteSpace(caption) || StaticWindowTitles.Contains(caption.Trim()))
             return null;
 
-        var info = CreateCaptionFallback(
-            session, caption, _diagnosticService?.HasActiveAudioSession("cloudmusic") == true, requireActiveAudio);
+        var audio = _diagnosticService?.CheckPlayerAudio("cloudmusic");
+        audioUnavailable = _diagnosticService is not null && audio is null;
+        if (audioUnavailable) return null;
+        var info = CreateCaptionFallback(session, caption, audio == true, requireActiveAudio);
         if (info is null)
             return null;
 
@@ -1065,6 +1131,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             _memoryPlayer = null;
             _memoryPlayerId = 0;
             _canSendTransport = false;
+            _retryTrackKey = null;
             CurrentInfo = null;
             _lastResolvedTitle = null;
             if (clearFailureBackoff)
@@ -1131,12 +1198,18 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         }
         if (changed) CancelLyricsLookup();
 
+        if (_retryTrackKey is { } retryKey && retryKey != trackKey)
+        {
+            _artworkCache.Clear();
+            _lyricsCache.Clear();
+        }
         var artworkKey = ArtworkKey(info, trackKey);
         var artwork = _artworkCache.Select(artworkKey);
         var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
             lyrics = _snapshots.Current?.Lyrics;
         PublishSnapshot(CreateSnapshot(info, sampledAt, artwork, lyrics));
+        _retryTrackKey = null;
         if (artwork is null && _artworkCache.TryBeginLoad(artworkKey, token, out var artworkToken))
             _ = LoadArtworkAsync(artworkKey, info, version, artworkToken);
         if (!hasCachedLyrics)

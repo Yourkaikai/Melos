@@ -11,6 +11,7 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public static class SettingsSearchIndex
 {
+    internal const string EditorPickerKey = "Settings.Edit.PickerTitle";
     private static readonly object CacheGate = new();
     private static LocalizationLanguage _cachedLanguage;
     private static bool _cachedIsolated;
@@ -154,7 +155,7 @@ public static class SettingsSearchIndex
         // Capsules and cards are editing scopes. Selecting one must not open a playback window.
         Page(SettingsPageKey.DisplayModes);
         Group(0, "Settings.Capsule.Taskbar", "Search.DisplayModes.MediaBarWidth.Description",
-            "任务栏胶囊", "任务栏", "显示模式", "其他显示模式", "模式", "承载模式", "taskbar", "display mode", "宽度与材质", "寬度與材質", "width and material", "width and finish");
+            "任务栏胶囊", "任务栏", "显示模式", "模式", "承载模式", "taskbar", "display mode", "宽度与材质", "寬度與材質", "width and material", "width and finish");
         Row("FloatingCapsule.OnDesktop", "桌面胶囊", "悬浮胶囊", "边缘吸附", "固定角落", "锁定位置", "桌面膠囊", "懸浮膠囊", "鎖定位置", "desktop capsule", "floating", "snap", "lock position");
         Row("DisplayModes.GameCapsule.Title", "游戏模式", "自动识别游戏", "游戏胶囊", "全屏时保留胶囊", "仅全屏游戏", "所有全屏应用", "遊戲模式", "遊戲膠囊", "全螢幕膠囊", "game mode", "game detection", "游戏常驻", "游戏歌词", "遊戲常駐", "game overlay", "fullscreen capsule");
         Row("DisplayModes.GameCapsule.Timing.Title", "播放时显示", "暂停也显示", "暂停时保持显示", "暂停常驻", "全屏暂停", "游戏暂停", "仅切歌时", "切歌提示", "暫停常駐", "暫停時保持顯示", "暫停也顯示", "僅切歌時", "fullscreen pause", "keep visible when paused", "even when paused", "track changes");
@@ -163,9 +164,14 @@ public static class SettingsSearchIndex
         Row("DisplayModes.GameCapsule.Click.Title", "全屏时允许点击", "全螢幕時允許點擊", "游戏调音量", "游戏滚轮", "滚轮调音乐音量", "遊戲音量", "滾輪調音量", "game volume", "allow clicks in fullscreen", "scroll for volume", "全屏允许点击", "游戏切歌", "鼠标穿透", "鼠标避让", "自动让开", "滑鼠避讓", "pointer", "允許點擊", "fullscreen controls", "click through");
         Row("DisplayModes.GameCapsule.Motion.Title", "全屏动效", "游戏逐字高亮", "全螢幕動效", "fullscreen animation", "game highlight");
         Row("DisplayModes.Corner.Title", "左下角", "盲点", "贴边", "无边框", "左下角貼齊", "bottom left", "borderless");
+        Row("DisplayModes.Bar.FillCornerHeight.Title", "贴边时铺满任务栏高度", "Fill taskbar height when docked left");
+        Row("DisplayModes.Bar.Height.Title", "胶囊高度", "Capsule height");
+        Row("DisplayModes.Bar.Center.Title", "在可用空间内居中", "Center in available space");
+        Row("DisplayModes.Bar.ShowCornerBackground.Title", "贴角背景", "隐藏背景", "貼角背景", "corner background");
         Row("Common.Group.MediaBarWidth", "宽度", "自动宽度", "尺寸", "长度", "width", "length");
         Row("DisplayModes.Width.Row.Fixed.Title", "固定宽度", "固定长度", "fixed width", "set fixed width");
         Row("DisplayModes.CapsuleBackground.Title", "材质", "材質", "背景样式", "不透明度", "material", "background", "opacity");
+        Row("DisplayModes.CapsuleBackground.SystemStyle", "系统风格", "系统外观", "任务栏跟随系统", "任务栏主题", "系統風格", "系統外觀", "工作列跟隨系統", "工作列佈景主題", "Windows 11", "system style", "taskbar theme", "system appearance");
         Row("DisplayModes.CapsuleBackground.Transparent", "透明", "透明任务栏", "跟随任务栏材质", "透明工作列",
             "TranslucentTB", "transparent", "clear taskbar");
         Row("DisplayModes.CapsuleBackground.FrostedGlass", "哑光", "啞光", "磨砂", "磨砂玻璃", "frosted", "glass");
@@ -183,16 +189,30 @@ public static class SettingsSearchIndex
         Row("DisplayModes.Full.Row.Enable.Title", "完整层", "展开卡片", "启用展开卡片", "open player", "full layer");
         Row("DisplayModes.Rest.Row.Entry.Title", "完整层入口", "显示展开卡片快捷入口", "横杆", "细杠", "进入完整层", "展开按钮");
 
-        Group(2, "Settings.Capsule.Content", "", "胶囊内容", "静置", "常驻", "rest layer", "静置层", "组件", "widget");
+        Group(2, "DisplayModes.Bar.Look", "DisplayModes.Bar.LookHint", "胶囊外形", "胶囊颜色", "shape", "capsule color");
+        Row("DisplayModes.Bar.Shape.Title", "胶囊形状", "Capsule shape");
+        Row("DisplayModes.Bar.Radius.Title", "圆角大小", "Corner radius");
+        Row("DisplayModes.Bar.AutoShapeEdges.Title", "根据贴边方向调整圆角", "Match screen edges");
+        Row("DisplayModes.Bar.InkMode.Title", "胶囊文字颜色", "Capsule text color");
+        Row("DisplayModes.Bar.InkHex.Title", "自定义文字颜色", "Custom text color");
+        Row("DisplayModes.Bar.FollowAlbumInk.Title", "自动配色时跟随封面明暗", "Match text to album brightness");
+
+        Group(3, "Settings.Capsule.Content", "", "胶囊内容", "静置", "常驻", "rest layer", "静置层", "组件", "widget");
         Row("DisplayModes.Rest.Row.HideArtwork.Title", "隐藏封面", "隱藏封面", "隐藏专辑封面", "去掉封面", "仅歌词", "僅歌詞",
             "胶囊隐藏封面", "隐藏胶囊封面", "膠囊隱藏封面", "隱藏膠囊封面", "hide cover", "hide artwork", "lyrics only");
+        Row("DisplayModes.Bar.ScrollLongTitles.Title", "滚动过长的歌名和歌手名", "Scroll long titles and artist names");
+        Row("DisplayModes.Bar.Font.Title", "歌名与歌手字号", "Title and artist size");
+        Row("DisplayModes.Rest.Row.RoundedArtwork.Title", "圆角方形封面", "圓角方形封面", "rounded square cover", "静止封面");
+        Row("DisplayModes.Rest.Row.ArtworkScale.Title", "封面大小", "封面尺寸", "缩放", "cover size", "artwork scale");
+        Row("DisplayModes.Rest.Row.StaticCover.Title", "静态封面", "停止旋转", "唱片", "rotate", "spin");
+        Row("DisplayModes.Rest.Row.ItalicLyrics.Title", "歌词斜体", "斜体字", "italic lyrics");
         Row("DisplayModes.Rest.Row.Alignment.Title", "标题与歌手对齐", "歌手", "artist");
         Row("DisplayModes.Rest.Row.Controls.Title", "播放按钮", "媒体控制", "媒體控制", "media controls", "常驻播放控制", "播放鍵", "playback buttons", "transport");
         Row("DisplayModes.Rest.Row.Favorite.Title", "胶囊红心", "膠囊愛心", "任务栏收藏", "喜欢", "heart", "favorite", "like");
         Row("DisplayModes.Rest.Row.DeviceButton.Title", "设备按钮", "常驻显示输出设备按钮");
         Row("DisplayModes.Rest.Row.VolumeButton.Title", "音量按钮", "常驻显示音量按钮");
 
-        Group(3, "Settings.Capsule.Arrangement", "Settings.Capsule.ArrangementHint",
+        Group(4, "Settings.Capsule.Arrangement", "Settings.Capsule.ArrangementHint",
             "内容排列", "排列", "布局", "layout", "顺序", "排序", "order", "胶囊组件顺序", "固定在最前");
         Row("DisplayModes.Width.Row.Spacing.Title", "组件间距", "spacing");
         Row("DisplayModes.Rest.Row.Density.Title", "信息密度", "胶囊宽松度", "精简", "均衡", "density");
@@ -200,14 +220,14 @@ public static class SettingsSearchIndex
         Row("Lyrics.Sources.MoveDown", "下移组件");
         Row("DisplayModes.Rest.Order.Reset.Title");
 
-        Group(4, "Settings.Capsule.Idle", "Settings.Capsule.IdleHint", "没有媒体", "没有媒体时", "沒有媒體時", "没有音乐时", "无媒体", "没有音乐", "空闲", "待机", "idle", "保留组件");
+        Group(5, "Settings.Capsule.Idle", "Settings.Capsule.IdleHint", "没有媒体", "没有媒体时", "沒有媒體時", "没有音乐时", "无媒体", "没有音乐", "空闲", "待机", "idle", "保留组件");
         Row("DisplayModes.Rest.Component.QuickLaunchNote", "待机音符", "待機音符", "小音符", "standby note", "idle note",
             "待机黑胶", "待機黑膠", "idle record", "standby disc", "idle disc", "standby vinyl");
         Row("Settings.Preview.IdleSpectrum", "待机频谱", "待機頻譜", "idle spectrum", "standby spectrum");
         Row("Settings.Preview.IdleControls", "待机媒体控制", "待機媒體控制", "待机播放按钮", "待機播放按鈕", "idle media controls", "standby media controls");
         Row("Settings.Preview.IdleDevice", "待机输出设备", "待機輸出裝置", "待机输出设备按钮", "待機輸出裝置按鈕", "待机设备", "待機裝置", "idle output device", "standby output device");
         Row("Settings.Preview.IdleVolume", "待机音量", "待機音量", "待机音量按钮", "待機音量按鈕", "待机时显示音量", "待機時顯示音量", "idle volume", "standby volume");
-        Group(5, "Settings.Capsule.Effects", "Settings.Capsule.EffectsHint", "律动", "律動", "节拍", "低频", "rhythm");
+        Group(6, "Settings.Capsule.Effects", "Settings.Capsule.EffectsHint", "律动", "律動", "节拍", "低频", "rhythm");
         Row("DisplayModes.Row.EfficiencyRimLight.Title", "省电微光", "60帧", "60 Hz", "省電微光", "efficiency rim light");
         Row("DisplayModes.Row.CapsuleRimLight.Title", "边缘微光", "邊緣微光", "光晕", "rim light");
         Row("DisplayModes.CapsuleMotion.Mode.Title", "静谧", "靜謐", "quiet", "声光剧场", "聲光劇場", "多频声光剧场", "多頻聲光劇場",
@@ -215,7 +235,7 @@ public static class SettingsSearchIndex
         Row("DisplayModes.Rhythm.Title", "静谧模式的鼓点边光", "鼓点");
         Row("DisplayModes.CapsuleMotion.Intensity.Title", "剧场动效强度", "intensity");
 
-        Group(6, "Common.Group.ScreenAndPlacement", "Search.DisplayModes.ScreenAndPlacement.Description", "位置设置", "螢幕位置");
+        Group(7, "Common.Group.ScreenAndPlacement", "Search.DisplayModes.ScreenAndPlacement.Description", "位置设置", "螢幕位置");
         Row("DisplayModes.Host.Title", "灵动岛", "動態島", "悬浮球", "懸浮球", "dynamic island", "floating ball");
         Row("DisplayModes.Placement.Row.Position.Title", "停靠位置", "智能自动", "自动位置", "手动拖动", "auto", "靠左", "居中", "靠右", "靠上", "靠下", "空位居中", "置中",
             "胶囊位置", "膠囊位置", "贴近时钟", "靠近时钟", "靠近時鐘", "position", "left", "center", "right", "dock", "taskbar position", "near clock");
@@ -229,7 +249,7 @@ public static class SettingsSearchIndex
         Row("DisplayModes.Placement.Row.AvoidIcons.Title", "避让", "图标");
         Row("DisplayModes.Placement.Row.Offset.Title", "偏移", "offset");
 
-        Group(7, "Common.HoverLayer", "Search.DisplayModes.HoverLayer.Description", "悬停", "hover", "鼠标", "悬停预览", "懸停預覽", "hover preview");
+        Group(8, "Common.HoverLayer", "Search.DisplayModes.HoverLayer.Description", "悬停", "hover", "鼠标", "悬停预览", "懸停預覽", "hover preview");
         Row("DisplayModes.Hover.Row.Enable.Title", "悬停控件", "鼠标悬停时显示快捷控件");
         Row("Common.PlayPause", "播放暂停");
         Row("Common.PreviousNextTrack", "上一首", "下一首");
@@ -267,7 +287,7 @@ public static class SettingsSearchIndex
         Group(0, "Settings.Panel.Layout", "Search.PanelPreferences.Description", "面板设置", "panel settings", "预设", "預設");
         Row("Panel.Preferences.Layout", "布局", "佈局", "宽幅封面", "寬幅封面", "方形唱片", "歌词卡片", "歌詞卡片");
         Row("Panel.Preferences.VisualTheme", "水纹", "水紋", "极光", "極光", "纯色", "純色", "solid", "aurora", "caustics");
-        Row("Panel.Preferences.StayOpen", "固定卡片", "固定展开");
+        Row("Panel.Preferences.StayOpen", "固定卡片", "固定展开", "拖动卡片", "移动卡片", "拖曳卡片", "move player", "drag player");
         Row("Panel.Preferences.HideArtwork", "隐藏封面", "隱藏封面", "隐藏专辑封面", "去掉封面", "隐藏展开卡片封面",
             "展开卡片隐藏封面", "展開卡片隱藏封面", "隱藏展開卡片封面", "hide cover", "hide artwork");
         Row("Panel.Preferences.Compact");
@@ -336,6 +356,8 @@ public static class SettingsSearchIndex
         Row("Media.Spectrum.Visible.Title", "频谱", "頻譜", "显示频谱", "关闭频谱", "關閉頻譜", "隐藏频谱", "spectrum", "turn off spectrum");
         Row("Media.Spectrum.Voiceprint.Title", "声纹", "聲紋", "歌词声纹", "歌詞聲紋", "声纹波形", "voiceprint", "lyric waveform");
         Row("Media.Spectrum.Style.Title", "波形", "波形图", "像素", "像素柱状图", "点阵", "对称", "上下对称");
+        Row("Media.Spectrum.CustomSize.Title", "任务栏使用自定义尺寸", "工作列使用自訂尺寸", "custom taskbar size");
+        Row("Media.Spectrum.BarGap.Title", "柱间距", "柱間距", "bar spacing");
         Row("Media.Spectrum.BandCount.Title", "柱子数量");
         Row("Media.Spectrum.ContentHeight.Title");
         Row("Media.Spectrum.RefreshRate.Title", "刷新速度");
@@ -363,6 +385,12 @@ public static class SettingsSearchIndex
         Group(1, "Common.Group.InAppRestLayer", "Search.Interaction.InAppRestLayer.Description",
             "点击", "click", "程序内", "绑定", "媒体源", "完整层", "打开完整层", "面板");
         Row("Interaction.Row.ArtworkClick.Title", "点击封面", "artwork", "全屏歌词", "全螢幕歌詞", "fullscreen lyrics");
+        Row("Interaction.Row.CoverPlayer.Title", "点击封面打开当前播放器", "封面唤起", "Spotify", "网易云音乐", "網易雲音樂", "open player from artwork", "NetEase");
+        Row("Interaction.Row.WholeCapsule.Title", "整条胶囊", "整條膠囊", "分区点击", "分區點擊", "whole capsule", "click zones");
+        Row("Interaction.Row.CapsuleClick.Title", "单击胶囊", "點擊膠囊", "click capsule");
+        Row("Interaction.Row.GapClick.Title", "点击空白处", "點擊空白處", "click empty space");
+        Row("Interaction.Row.SpectrumClick.Title", "点击频谱", "點擊頻譜", "click spectrum");
+        Row("Interaction.Row.CloseOnSecondClick.Title", "再次点击", "收起卡片", "再按一下", "second click");
         Row("Interaction.Row.TextClick.Title", "点击标题", "点击歌词", "全屏歌词", "全螢幕歌詞", "fullscreen lyrics");
         Row("Interaction.Row.CapsuleTrackPreview.Title", "胶囊悬停", "胶囊预览", "歌词悬停", "膠囊懸停", "capsule hover");
         Row("Interaction.Row.KeepTaskbarCapsule.Title", "拖出胶囊", "隐藏原胶囊", "悬浮胶囊", "保留任务栏", "拖出後", "keep taskbar", "floating capsule");
@@ -413,6 +441,7 @@ public static class SettingsSearchIndex
         LyricSource(LyricsSourceCatalog.SodaMusic, "汽水", "汽水歌词", "汽水歌詞", "soda", "soda lyrics");
         LyricSource(LyricsSourceCatalog.Lrclib);
         Row("Lyrics.Folder.Title", "本地", "本機", "歌词文件夹", "lrc", "folder", "local");
+        Row("Lyrics.Spw.Title", "椒盐音乐", "椒鹽音樂", "SPW Lyrics", "Salt Player", "本机歌词");
         Row("Lyrics.Folder.Embedded.Title", "内嵌歌词", "嵌入歌词", "音频标签", "內嵌歌詞", "embedded lyrics", "tags");
         Row("Lyrics.Row.MatchStrictness.Title", "匹配", "严格", "match", "strict");
         Row("Lyrics.Separators.Title", "艺术家分隔符", "藝術家分隔符", "歌手分隔符", "artist separators");
@@ -459,6 +488,8 @@ public static class SettingsSearchIndex
             startupTerms = [.. startupTerms, .. AllLanguages.Select(locale => Translations.Get("About.Startup.OpenWindows", locale))];
         Row("About.Row.Startup.Title", startupTerms);
         if (!isolated) Row("About.Startup.OpenWindows");
+        if (!isolated) Row("About.PlayerLink.Title", "播放器联动", "随播放器启动", "播放器連動", "隨播放器啟動",
+            "跟随音乐软件", "QQ音乐启动", "网易云启动", "launch with player", "start with player", "start with Spotify");
         Row("About.PerformanceMode.Title", "性能模式", "效能模式", "省电", "省電", "轻量", "极简", "極簡", "低配", "30hz", "60hz",
             "120hz", "240hz", "帧率", "高刷", "performance", "efficiency", "minimal", "fps", "power saver");
         Row("About.SoftwareRendering.Title", "硬件加速", "硬體加速", "兼容模式", "相容模式", "显卡", "顯示卡",

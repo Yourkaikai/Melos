@@ -109,6 +109,9 @@ internal static class NativeMediaTransport
             _ => requested
         };
 
+    internal static bool AtFreshPlaybackTarget(string name, Status? state) =>
+        name == "play" && state == Status.Playing || name == "pause" && state is Status.Paused or Status.Stopped;
+
     private static readonly PlayerOperationGate Commands = new();
 
     internal sealed record DisplayReadback(string SourceId,
@@ -125,25 +128,40 @@ internal static class NativeMediaTransport
             return new DisplayReadback(source, properties, fresh.GetPlaybackInfo(), fresh.GetTimelineProperties());
         }, token), TimeSpan.FromSeconds(3));
 
-    internal static Task<bool> SendDirectAsync(string source, string name, Session session, bool? expectedPlaying,
+    internal static Task<bool> SendDirectAsync(string source, string name, Session session,
         Func<Session, Task<bool>> send, Func<bool> canSend) =>
         Commands.RunAsync(source, token => Task.Run(async () =>
         {
             bool Current() => !token.IsCancellationRequested && canSend();
             if (!Current() || !string.Equals(source, MediaSessionGuard.SourceId(session), StringComparison.OrdinalIgnoreCase))
                 return false;
-            if (name is "play" or "pause" or "toggle" && session.GetPlaybackInfo() is { Controls: { } controls } playback)
-            {
-                if (!Current()) return false;
-                bool playing = playback.PlaybackStatus == Status.Playing;
-                bool target = expectedPlaying ?? !playing;
-                if (name == "toggle" && !controls.IsPlayPauseToggleEnabled)
-                    return await (target ? session.TryPlayAsync() : session.TryPauseAsync());
-                if (name != "toggle" && !(target ? controls.IsPlayEnabled : controls.IsPauseEnabled) && controls.IsPlayPauseToggleEnabled)
-                    return target == playing || await session.TryTogglePlayPauseAsync();
-            }
-            return Current() && await send(session).ConfigureAwait(false);
+            return await SendRetainedAsync(name, session, send, Current).ConfigureAwait(false);
         }, token), TimeSpan.FromSeconds(3));
+
+    private static Task<bool> SendRetainedAsync(string name, Session session, Func<Session, Task<bool>> send, Func<bool> current)
+    {
+        if (name is not ("play" or "pause" or "toggle") || session.GetPlaybackInfo() is not { Controls: { } controls } playback)
+            return current() ? send(session) : Task.FromResult(false);
+        return SendRetainedActionAsync(name, playback.PlaybackStatus, controls.IsPlayEnabled,
+            controls.IsPauseEnabled, controls.IsPlayPauseToggleEnabled, current, action => SendAction(session, name, action, send));
+    }
+
+    // A retained QQ/Spotify session may still report the target state even when
+    // playback has changed. An absolute command is safe, a blind toggle is not.
+    internal static Task<bool> SendRetainedActionAsync(string name, Status? state, bool play, bool pause, bool toggle,
+        Func<bool> current, Func<string, Task<bool>> send)
+    {
+        var action = ResolveAction(name, state, play, pause, toggle);
+        return current() ? send(action) : Task.FromResult(false);
+    }
+
+    private static Task<bool> SendAction(Session current, string name, string action, Func<Session, Task<bool>> send) =>
+        action == name ? send(current) : action switch
+        {
+            "toggle" => current.TryTogglePlayPauseAsync().AsTask(),
+            "play" => current.TryPlayAsync().AsTask(),
+            _ => current.TryPauseAsync().AsTask()
+        };
 
     internal static async Task<bool> SendAsync(string name, string source, Session selected, Func<Session, Task<bool>> send,
         Func<bool> stillSelected, Func<Session, Task> publish, Func<bool> canSend,
@@ -176,8 +194,10 @@ internal static class NativeMediaTransport
                 ? SelectAppleTarget(matches, NativeSessionSignal.Read)
                 : SelectTarget(matches, apple || soda ? null : selected);
             if (session is null || !Current()) return (false, null);
+            // More than one session can share an app id. Only the selected
+            // handle is safe to control, including when it only supports toggle.
             if (!apple && matches.Length > 1)
-                return (await send(session).ConfigureAwait(false), null);
+                return (await SendRetainedAsync(name, session, send, Current).ConfigureAwait(false), null);
             var sent = await SendAndReadBackWithStatusAsync(name, session,
                 current => SendCurrent(current, token), Current, manager).ConfigureAwait(false);
             return (sent.Confirmed, sent.Observed);
@@ -199,16 +219,10 @@ internal static class NativeMediaTransport
                 : name;
             // The player may have woken, or the user switched songs, during GetPlaybackInfo.
             if (deadline.IsCancellationRequested || !canSend()) return Task.FromResult(false);
-            if (name == "play" && playback?.PlaybackStatus == Status.Playing ||
-                         name == "pause" && playback?.PlaybackStatus is Status.Paused or Status.Stopped)
+            if (AtFreshPlaybackTarget(name, playback?.PlaybackStatus))
                 return Task.FromResult(true);
             if (sodaSkip) AppLogService.Current?.Info("Transport", $"Soda {name} dispatch=system status={playback?.PlaybackStatus}");
-            return action == name ? send(current) : action switch
-            {
-                "toggle" => current.TryTogglePlayPauseAsync().AsTask(),
-                "play" => current.TryPlayAsync().AsTask(),
-                _ => current.TryPauseAsync().AsTask()
-            };
+            return SendAction(current, name, action, send);
         }
     }
 

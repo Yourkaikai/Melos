@@ -14,8 +14,8 @@ internal readonly record struct CapsulePreviewLayout(
 
     // A simulated cover is useful when disconnected. Don't attribute its colors to a real track without artwork.
     internal static CapsuleBackgroundMode ResolveBackground(CapsuleBackgroundMode requested, bool idle,
-        bool highContrast, bool hasSong, bool hasArtwork) =>
-        idle || highContrast || (requested == CapsuleBackgroundMode.AlbumColor && hasSong && !hasArtwork)
+        bool highContrast, bool hasSong, bool hasArtwork, bool corner = false) =>
+        corner || idle || highContrast || (requested == CapsuleBackgroundMode.AlbumColor && hasSong && !hasArtwork)
             ? CapsuleBackgroundMode.Transparent : requested;
 
     // The demo has a timeline. A live stream without one must not reserve a progress rail.
@@ -27,7 +27,7 @@ internal readonly record struct CapsulePreviewLayout(
         double hover = bar.HoverLayerEnabled
             ? TaskbarExperiencePolicy.CalculateHoverLayerWidth(bar.HoverControls, hasTimeline, bar.Density, bar.ComponentSpacingDip)
             : 0;
-        return TaskbarExperiencePolicy.CalculateRestWidth(parts, leading, hover, TaskbarRestMetrics.TaskbarTrailingMargin,
+        return TaskbarExperiencePolicy.CalculateRestWidth(parts, leading, hover, metrics.TrailingInset,
             gap, metrics.WidthOf, double.PositiveInfinity);
     }
 
@@ -43,17 +43,21 @@ internal readonly record struct CapsulePreviewLayout(
     }
 
     private static (TaskbarRestMetrics Metrics, double Leading, double Gap, double Height) Measure(
-        AppSettings settings, IReadOnlyList<TaskbarRestComponent> parts)
+        AppSettings settings, IReadOnlyList<TaskbarRestComponent> parts, bool idle = false)
     {
         var bar = settings.TaskbarExperience;
         double height = TaskbarHorizontalLayout.HeightDip * Math.Clamp(settings.LayoutThicknessScalePercent, 70, 125) / 100;
         int bands = SpectrumPresentationPolicy.ResolveTaskbarBandCount(settings.SpectrumComponent.BandCount,
-            bar.CapsuleMotionMode == CapsuleMotionMode.KineticStage);
-        var metrics = new TaskbarRestMetrics(TaskbarRestMetrics.ResolveTaskbarDiscSize(height),
-            SpectrumPresentationPolicy.CalculateSurfaceWidthDip(bands), TaskbarDensityMetrics.From(bar.Density).ButtonSize);
+            bar.CapsuleMotionMode == CapsuleMotionMode.KineticStage, settings.SpectrumComponent.CustomTaskbarSize);
+        int scale = idle ? 100 : bar.CapsuleArtworkScalePercent;
+        var (leading, trailing) = TaskbarRestMetrics.Insets(parts, height, scale,
+            !idle && bar.RoundedCapsuleArtwork && bar.Shape != CapsuleShape.Pill,
+            idle || (bar.TaskbarCornerEnabled && !bar.ShowCornerBackground) ? 0 : 1);
+        var metrics = new TaskbarRestMetrics(TaskbarRestMetrics.ResolveTaskbarDiscSize(height, scale),
+            SpectrumPresentationPolicy.CalculateSurfaceWidthDip(bands, settings.SpectrumComponent.BarGapDip),
+            TaskbarDensityMetrics.From(bar.Density).ButtonSize);
         double gap = TaskbarExperiencePolicy.ResolveSectionGap(bar.Density, bar.ComponentSpacingDip);
-        double leading = TaskbarRestMetrics.HorizontalLeadingInset(height, parts.Contains(TaskbarRestComponent.Artwork));
-        return (metrics, leading, gap, height);
+        return (metrics with { TrailingInset = trailing }, leading, gap, height);
     }
 
     internal static CapsulePreviewLayout Create(AppSettings settings, bool idle, double width = double.NaN,
@@ -76,7 +80,7 @@ internal readonly record struct CapsulePreviewLayout(
             return new(parts, !idle && bar.RestProgressVisible, false, idle);
 
         // Fit the actual capsule first. A different monitor's slider limits must not change which buttons survive.
-        var (metrics, leading, gap, height) = Measure(settings, parts);
+        var (metrics, leading, gap, height) = Measure(settings, parts, idle);
         if (width < height)
         {
             bool disc = width >= TaskbarRestMetrics.MinimumRecordSlotDip && parts.Contains(TaskbarRestComponent.Artwork);
@@ -92,7 +96,7 @@ internal readonly record struct CapsulePreviewLayout(
             parts = icons.Placements.Select(x => x.Component).ToList();
         }
         bool trimmed = before != parts.Count || fit.PlayOnly;
-        double display = fixedWidth || (!idle && trimmed) ? DisplayWidth(parts, width, gap, fit.PlayOnly) : double.NaN;
+        double display = fixedWidth || (!idle && trimmed) ? DisplayWidth(parts, width, gap, fit.PlayOnly, bar.CapsuleArtworkScalePercent) : double.NaN;
         return new(parts, !idle && bar.RestProgressVisible && !fit.IconsOnly, false, idle, fit.PlayOnly, trimmed, display);
     }
 
@@ -115,7 +119,7 @@ internal readonly record struct CapsulePreviewLayout(
         {
             bool playOnly = PlayOnly;
             double needed = TaskbarExperiencePolicy.CalculateRestWidth(Parts, leading, required,
-                TaskbarRestMetrics.TaskbarTrailingMargin, gap,
+                metrics.TrailingInset, gap,
                 part => playOnly && part == TaskbarRestComponent.MediaControls ? metrics.PlayOnlyWidth : metrics.WidthOf(part),
                 double.PositiveInfinity);
             if (needed > capacity + 0.01) return HoverState.Tight;
@@ -123,19 +127,20 @@ internal readonly record struct CapsulePreviewLayout(
         return HoverState.Ready;
     }
 
-    private static double DisplayWidth(List<TaskbarRestComponent> parts, double width, double gap, bool playOnly)
+    private static double DisplayWidth(List<TaskbarRestComponent> parts, double width, double gap, bool playOnly, int artworkScale)
     {
         // The illustrated hit areas are larger than their taskbar equivalents. Keep every surviving button
         // and the title's minimum width intact, then compress the long end of the stored range into the viewbox.
         double ButtonWidth(TaskbarRestComponent part) => part switch
         {
-            TaskbarRestComponent.Artwork => 56,
+            TaskbarRestComponent.Artwork => Math.Min(64, 54 * artworkScale / 100d) + 2,
             TaskbarRestComponent.MediaControls => playOnly ? 33 : 66,
             TaskbarRestComponent.Spectrum => 32,
             _ => 26
         };
         double required = TaskbarExperiencePolicy.CalculateRestWidth(parts,
-            parts.Contains(TaskbarRestComponent.Artwork) ? 9 : 21, 60, 19, gap, ButtonWidth, double.PositiveInfinity);
+            parts is [TaskbarRestComponent.Artwork, ..] ? 9 : 21, 60,
+            parts is [.., TaskbarRestComponent.Artwork] ? 9 : 19, gap, ButtonWidth, double.PositiveInfinity);
         const double shortest = 208;
         const double min = TaskbarExperienceSettings.MinimumStoredFixedLengthDip;
         const double max = TaskbarExperienceSettings.MaximumStoredFixedLengthDip;

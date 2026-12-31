@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using AFMediaBar.Resources;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -137,6 +138,11 @@ public static class SettingsSearchPolicy
     /// <summary>限制候选项数量。/ Limit the number of suggestions.</summary>
     public const int MaxResults = 8;
     private const int MaxFallbackTerms = 8;
+    private static readonly HashSet<string> EditorPickerAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "其他模式", "其他显示模式", "其他顯示模式", "other modes", "other display modes",
+        "选择显示模式", "選擇顯示模式", "choose a display mode",
+    };
 
     // Browsing is a local table of contents. Unlike text search, it must follow the visible
     // order and never suggest a section that is hidden or belongs to a different card.
@@ -167,6 +173,12 @@ public static class SettingsSearchPolicy
     public static IReadOnlyList<SettingsSearchHit> Search(
         string? query,
         IReadOnlyList<SettingsSearchEntry> entries,
+        bool isPortable = true) => Search(query, entries, SettingsSearchMode.Taskbar, isPortable);
+
+    internal static IReadOnlyList<SettingsSearchHit> Search(
+        string? query,
+        IReadOnlyList<SettingsSearchEntry> entries,
+        SettingsSearchMode currentMode,
         bool isPortable = true)
     {
         if (entries is null || entries.Count == 0 || string.IsNullOrWhiteSpace(query))
@@ -175,6 +187,21 @@ public static class SettingsSearchPolicy
         var term = QuestionText(Fold(query));
         if (term.Length == 0)
             return [];
+
+        // The editor switch is shared by all three surfaces, outside each one's scrollable groups.
+        if (EditorPickerAliases.Contains(term) &&
+            entries.Any(x => x.Page == SettingsPageKey.DisplayModes && x.GroupKey == "Settings.Capsule.Taskbar"))
+        {
+            var page = SettingsPageKey.DisplayModes;
+            return [new SettingsSearchHit(page, 0, SettingsSearchIndex.GetPageTitle(page),
+                Translations.Get(SettingsSearchIndex.EditorPickerKey),
+                string.Join(" · ", Translations.Get("Settings.Edit.Capsule"), Translations.Get("Settings.Edit.Panel"),
+                    Translations.Get("Settings.Edit.Desktop")))
+            {
+                Mode = currentMode,
+                TargetKey = SettingsSearchIndex.EditorPickerKey,
+            }];
+        }
 
         var result = Find(term, entries, isPortable);
         if (result.Count > 0)

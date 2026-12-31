@@ -70,7 +70,7 @@ public partial class TaskbarWindow
             region.WindowHandle != dock.Child || !MatchesNativePaintRegion(region))
         {
             LogSeekAnomaly("region");
-            _lastAppliedPaintRegion = null;
+            InvalidateLostPaint();
             // UpdatePosition queues the placement. Only judge the result on the next tick,
             // after the dispatcher has had a chance to publish the new paint region.
             UpdatePosition();

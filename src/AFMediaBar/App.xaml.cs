@@ -245,6 +245,8 @@ namespace AFMediaBar
             }).Build();
 
         private ApplicationThemeCoordinator? _themeCoordinator;
+        internal static TaskbarSystemStyle CurrentTaskbarStyle =>
+            (Current as App)?._themeCoordinator?.TaskbarStyle ?? TaskbarSystemStyle.Read(null);
         private MediaSessionService? _mediaSession;
         private UpdateService? _updates;
         internal SingleInstanceActivation? InstanceActivation { get; init; }
@@ -309,6 +311,7 @@ namespace AFMediaBar
             System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
             Services.GetRequiredService<LocalizationService>().Start();
 
+            StartupRegistrationService.StopPlayerListener();
             _updates = Services.GetRequiredService<UpdateService>();
             if (!_updates.IsPortable)
                 Services.GetRequiredService<InstallCoordinatorMutex>().Acquire(_updates.IsMachineWide);
@@ -359,6 +362,8 @@ namespace AFMediaBar
                 {
                     foreach (var window in Windows.OfType<TaskbarWindow>())
                         window.RefreshTaskbarTheme();
+                    foreach (var window in Windows.OfType<SettingsWindow>())
+                        window.RefreshTaskbarStylePreview();
                 }
             };
             SettingsManager.SettingsChanged += OnPopupSettingsChanged;
@@ -369,8 +374,7 @@ namespace AFMediaBar
             // DWM 的强调色变化消息由窗口外观服务统一接收；转交协调器后整套应用级画刷会一起更新。
             // The window appearance service receives DWM's accent-change message; forwarding it makes the coordinator refresh
             // the whole set of application-level brushes at once.
-            Services.GetRequiredService<WindowAppearanceService>().SystemColorizationChanged +=
-                () => _themeCoordinator?.Apply(SettingsManager.Current.Appearance);
+            Services.GetRequiredService<WindowAppearanceService>().SystemColorizationChanged += OnWindowColorizationChanged;
             var pruneCoordinator = Services.GetRequiredService<MemoryPruneCoordinator>();
             pruneCoordinator.AttachForWindowCreation();
             await _host.StartAsync();
@@ -520,6 +524,8 @@ namespace AFMediaBar
 
             SettingsManager.SettingsChanged -= OnPopupSettingsChanged;
             SystemParameters.StaticPropertyChanged -= OnPopupSystemChanged;
+            if (_themeCoordinator is not null)
+                Services.GetRequiredService<WindowAppearanceService>().SystemColorizationChanged -= OnWindowColorizationChanged;
             _themeCoordinator?.Dispose();
             _themeCoordinator = null;
 
@@ -640,19 +646,24 @@ namespace AFMediaBar
             if (e.PropertyName is null or nameof(AppSettings.FullPanelPresentation)) RefreshPopupGlass();
         }
 
+        private void OnWindowColorizationChanged()
+        {
+            _themeCoordinator?.RefreshSystemStyle();
+            _themeCoordinator?.Apply(SettingsManager.Current.Appearance);
+        }
+
         internal void RefreshDesktopTheme()
         {
-            _themeCoordinator?.RefreshSystemContrast();
+            _themeCoordinator?.RefreshSystemStyle();
             if (SystemParameters.HighContrast) RefreshPopupGlass();
         }
 
         private void OnPopupSystemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
+            if (e.PropertyName is nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast))
+                _themeCoordinator?.RefreshSystemStyle();
             if (e.PropertyName == nameof(SystemParameters.HighContrast))
-            {
-                _themeCoordinator?.RefreshSystemContrast();
                 RefreshPopupGlass();
-            }
         }
 
         private void RefreshPopupGlass()

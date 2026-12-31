@@ -12,16 +12,78 @@ public partial class InteractionViewModel : ObservableObject
     private readonly IDisplayMonitorService _monitors;
     private readonly TaskbarLengthConstraintsService _taskbar;
 
+    public bool OpenPlayerOnCoverClick
+    {
+        get => Current.OpenPlayerOnCoverClick;
+        set => Update(Current with { OpenPlayerOnCoverClick = value });
+    }
+
+    public bool WholeCapsuleClick
+    {
+        get => Current.WholeCapsuleClick;
+        set => UpdateClick(Current with { WholeCapsuleClick = value }, value ? CapsuleAction : PlayerClickAction.Disabled);
+    }
+
+    public bool SeparateClicks => !WholeCapsuleClick;
+
+    public bool CloseOnSecondClick
+    {
+        get => Current.CloseOnSecondClick;
+        set => Update(Current with { CloseOnSecondClick = value });
+    }
+
+    public PlayerClickAction CapsuleAction
+    {
+        get => Current.CapsuleAction;
+        set => UpdateClick(Current with { CapsuleAction = value }, value);
+    }
+
+    public PlayerClickAction GapAction
+    {
+        get => Current.GapAction;
+        set => UpdateClick(Current with { GapAction = value }, value);
+    }
+
+    public PlayerClickAction SpectrumAction
+    {
+        get => Current.SpectrumAction;
+        set => UpdateClick(Current with { SpectrumAction = value }, value);
+    }
+
     public PlayerClickAction ArtworkClickAction
     {
         get => Current.ArtworkClickAction;
-        set => Update(Current with { ArtworkClickAction = value });
+        set => UpdateClick(Current with { ArtworkClickAction = value }, value);
     }
 
     public PlayerClickAction TextClickAction
     {
         get => Current.TextClickAction;
-        set => Update(Current with { TextClickAction = value });
+        set => UpdateClick(Current with { TextClickAction = value }, value);
+    }
+
+    public bool PanelDisabled => !SettingsManager.Current.TaskbarExperience.FullLayerEnabled;
+    public string CoverClickPreview => OpenPlayerOnCoverClick
+        ? Translations.Get("Interaction.CoverPlayer.Preview")
+        : PreviewClick(PlayerClickBindingPolicy.CapsuleRegion.Artwork);
+    public string TextClickPreview => PreviewClick(PlayerClickBindingPolicy.CapsuleRegion.Text);
+
+    private string PreviewClick(PlayerClickBindingPolicy.CapsuleRegion region) =>
+        Translations.Get(PlayerClickBindingPolicy.ResolveCapsule(Current, region, !PanelDisabled) switch
+        {
+            PlayerClickAction.ActivateSource => "Common.ActivateSourceApplication",
+            PlayerClickAction.OpenFullPanel => "Common.OpenFullPanel",
+            PlayerClickAction.OpenFullscreenLyrics => "Panel.Utility.FullscreenLyrics",
+            PlayerClickAction.TogglePlayPause => "Common.PlayPause",
+            _ => "Interaction.Disabled"
+        });
+
+    private void UpdateClick(GlobalInteractionSettings next, PlayerClickAction action)
+    {
+        if (next == Current) return;
+        if (action == PlayerClickAction.OpenFullPanel && PanelDisabled)
+            SettingsManager.SetTaskbarExperienceSettings(SettingsManager.Current.TaskbarExperience with { FullLayerEnabled = true });
+        Update(next);
     }
 
     public WheelAction PrimaryWheelAction
@@ -202,6 +264,12 @@ public partial class InteractionViewModel : ObservableObject
         if (e.PropertyName is null or nameof(AppSettings.Interaction) ||
             e.ResetScope is SettingsResetScope.Interaction or SettingsResetScope.All)
             RaiseAll();
+        if (e.PropertyName is null or nameof(AppSettings.TaskbarExperience) or nameof(AppSettings.Interaction))
+        {
+            OnPropertyChanged(nameof(PanelDisabled));
+            OnPropertyChanged(nameof(CoverClickPreview));
+            OnPropertyChanged(nameof(TextClickPreview));
+        }
         if (e.PropertyName is null or nameof(AppSettings.TaskbarBarEnabled) or nameof(AppSettings.LayoutOrientationMode)
             or nameof(AppSettings.TaskbarExperience) or nameof(AppSettings.TaskbarTargetMonitorDeviceIds)
             or nameof(AppSettings.TaskbarTargetMonitorDeviceId))
@@ -222,6 +290,13 @@ public partial class InteractionViewModel : ObservableObject
     private void RaiseAll()
     {
         OnPropertyChanged(nameof(WheelHintsEnabled));
+        OnPropertyChanged(nameof(WholeCapsuleClick));
+        OnPropertyChanged(nameof(SeparateClicks));
+        OnPropertyChanged(nameof(OpenPlayerOnCoverClick));
+        OnPropertyChanged(nameof(CloseOnSecondClick));
+        OnPropertyChanged(nameof(CapsuleAction));
+        OnPropertyChanged(nameof(GapAction));
+        OnPropertyChanged(nameof(SpectrumAction));
         OnPropertyChanged(nameof(ArtworkClickAction));
         OnPropertyChanged(nameof(TextClickAction));
         OnPropertyChanged(nameof(PrimaryWheelAction));

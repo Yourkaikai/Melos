@@ -1,6 +1,6 @@
 namespace AFMediaBar.Classes.Services;
 
-internal enum StartupRegistrationState { Unknown, Registered, Missing, Portable, OtherCopy }
+internal enum StartupRegistrationState { Unknown, Registered, Missing, Portable, OtherCopy, LinkedPlayer }
 
 /// <summary>
 /// 开机自动启动的纯策略：命令行拼装与"这条记录是否属于当前程序"的判定。
@@ -45,6 +45,7 @@ public static class StartupRegistrationPolicy
 
     internal static StartupRegistrationState Classify(string? command, string executable, bool installed) =>
         Matches(command, executable) ? StartupRegistrationState.Registered :
+        PlayerLink.ReadPlayer(command, executable).Length != 0 ? StartupRegistrationState.LinkedPlayer :
         !string.IsNullOrWhiteSpace(command) ? StartupRegistrationState.OtherCopy :
         installed ? StartupRegistrationState.Missing : StartupRegistrationState.Portable;
 
@@ -52,7 +53,7 @@ public static class StartupRegistrationPolicy
     internal static bool? RecoveredPreference(StartupRegistrationState state) => state switch
     {
         StartupRegistrationState.Registered => true,
-        StartupRegistrationState.Missing or StartupRegistrationState.Portable => false,
+        StartupRegistrationState.Missing or StartupRegistrationState.Portable or StartupRegistrationState.LinkedPlayer => false,
         _ => null
     };
 

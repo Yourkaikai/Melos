@@ -15,6 +15,7 @@ public sealed partial class MediaSessionService
     private string? _nativeModeSource;
     private MediaRepeatMode _nativeMode;
     private SpotifyTrackState? _spotifyTrack;
+    private long _spotifyRevision;
     private SpotifyTrackState? _spotifySeekClock;
     private DateTimeOffset _spotifyReadAt;
     private const int MaxConsecutiveFallbackNullReads = 3;
@@ -66,6 +67,7 @@ public sealed partial class MediaSessionService
         lock (_publishGate)
         {
             if (_isDisposed || CurrentSnapshot is not { } snapshot || !SpotifyTransport.IsDesktopSource(snapshot.SourceId)) return;
+            Interlocked.Increment(ref _spotifyRevision);
             _spotifyTrack = null;
             _spotifySeekClock = null;
             _spotifyReadAt = default;
@@ -148,7 +150,8 @@ public sealed partial class MediaSessionService
     internal async Task CycleRepeatModeAsync(string displayedSource)
     {
         var sourceVersion = _transportSourceVersion;
-        await _nativeModeAccess.RunAsync(ModeKey(displayedSource), async deadline =>
+        var key = SpotifyTransport.IsDesktopSource(displayedSource) ? "spotify-control" : ModeKey(displayedSource);
+        await _nativeModeAccess.RunAsync(key, async deadline =>
         {
             await CycleRepeatCoreAsync(displayedSource, sourceVersion, deadline);
             return true;
@@ -203,11 +206,15 @@ public sealed partial class MediaSessionService
         }
         if (SpotifyTransport.IsDesktopSource(displayedSource))
         {
-            if (displayed is null || !IsDisplayedRecording(displayed)) return;
+            bool Current() => StillSelected() && HasUniqueSpotifySession && displayed is not null && IsDisplayedRecording(displayed);
+            if (displayed is null || !Current() || await CycleSystemRepeatModeAsync(displayed, Current)) return;
+            if (!Current()) return;
             var expected = _spotifyTrack ?? await RefreshSpotifyTrackAsync(displayed, deadline);
-            if (expected is null || !StillSelected()) return;
-            var actual = await SpotifyTransport.Current.CycleModeAsync(displayed, expected, () => StillSelected() && IsDisplayedRecording(displayed));
-            if (StillSelected()) PublishSpotifyTrack(displayed, actual);
+            if (expected is null || !Current()) return;
+            if (await CycleSystemRepeatModeAsync(displayed, Current) || !Current()) return;
+            Interlocked.Increment(ref _spotifyRevision);
+            var actual = await SpotifyTransport.Current.CycleModeAsync(displayed, expected, Current);
+            if (Current()) PublishSpotifyTrack(displayed, actual);
             return;
         }
         var changed = MediaRepeatAvailability.IsQQMusic(displayedSource)
@@ -400,9 +407,13 @@ public sealed partial class MediaSessionService
 
     private async Task<SpotifyTrackState?> RefreshSpotifyTrackAsync(MediaSnapshot snapshot, CancellationToken deadline)
     {
+        long revision = Interlocked.Read(ref _spotifyRevision);
+        var version = _transportSourceVersion;
         var actual = _catalog.HasUniqueNativeSession(SpotifyTransport.IsDesktopSource)
             ? await SpotifyTransport.Current.ReadTrackAsync(snapshot) : null;
-        if (deadline.IsCancellationRequested) return null;
+        if (deadline.IsCancellationRequested || version != _transportSourceVersion ||
+            revision != Interlocked.Read(ref _spotifyRevision) || !HasUniqueSpotifySession || !IsDisplayedRecording(snapshot))
+            return null;
         PublishSpotifyTrack(snapshot, actual);
         return actual;
     }

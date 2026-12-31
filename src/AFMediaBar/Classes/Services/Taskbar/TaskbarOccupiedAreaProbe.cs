@@ -1063,7 +1063,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                primary <= Math.Min(maxDip * Math.Max(1.0, dpiScale), primaryLength * (search ? 0.55 : 0.45));
     }
 
-    // Layout and resize frames read only two known direct child classes. No
+    // Layout and resize frames read only known direct child classes. No
     // UIA, child enumeration, text retrieval or synchronous Explorer messages.
     internal static TaskbarFreeRangeCalculator.LiveButtons ReadLiveButtons(nint tray, RECT bounds, double dpi, bool centered)
     {
@@ -1071,7 +1071,20 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         var start = centered ? ReadLiveStart(tray, bounds, dpi) : null;
         var search = TryReadButton(tray, "TrayDummySearchControl", out var button)
             ? SearchBounds(bounds, button, dpi) : null;
-        return new(start, search);
+        var notification = TryReadButton(tray, "TrayNotifyWnd", out var area)
+            ? NotificationBounds(bounds, area) : null;
+        return new(start, search, notification);
+    }
+
+    internal static TaskbarPrimaryRange? NotificationBounds(RECT tray, RECT child)
+    {
+        if (child.Left < tray.Left || child.Right > tray.Right ||
+            !TryCreateShellFallbackRange(child, tray, LayoutOrientation.Horizontal, true, out var area))
+            return null;
+        // Match the worker's physical exclusion. DockMargins grants decorative
+        // space only when the remaining pixels can still fit a record.
+        const int gap = TaskbarFreeRangeCalculator.HardGapPixels;
+        return new(Math.Max(0, area.Start - gap), Math.Min(tray.Right - tray.Left, area.End + gap));
     }
 
     internal static TaskbarPrimaryRange? ReadLiveStart(nint tray, RECT bounds, double dpi) =>

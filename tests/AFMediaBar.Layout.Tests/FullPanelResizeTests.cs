@@ -73,11 +73,17 @@ public sealed class FullPanelResizeTests
         Assert.AreEqual("StackPanel", group.Name.LocalName);
         Assert.AreEqual("Horizontal", group.Attribute("Orientation")?.Value);
         Assert.AreEqual("Right", group.Attribute("HorizontalAlignment")?.Value);
-        CollectionAssert.AreEqual(new[] { "MelodyHoverHintButton", "PanelTranslationButton", "PanelFocusButton", "PanelMoreButton" },
+        CollectionAssert.AreEqual(new[] { "MelodyHoverHintButton", "PanelTranslationButton", "PanelDragHandle", "PanelFocusButton", "PanelMoreButton" },
             group.Elements().Select(e => (string?)e.Attribute(WpfXNamespace + "Name")).ToArray());
         foreach (var button in group.Elements())
         {
-            Assert.AreEqual("{StaticResource HiFiPanelMoreButton}", button.Attribute("Style")?.Value);
+            if (button.Attribute(WpfXNamespace + "Name")?.Value == "PanelDragHandle")
+            {
+                Assert.AreEqual("28", button.Attribute("Width")?.Value);
+                Assert.AreEqual("28", button.Attribute("Height")?.Value);
+                Assert.AreEqual("Collapsed", button.Attribute("Visibility")?.Value);
+            }
+            else Assert.AreEqual("{StaticResource HiFiPanelMoreButton}", button.Attribute("Style")?.Value);
             Assert.IsTrue(button.Attributes().Any(a => a.Name.LocalName.EndsWith("AutomationProperties.Name", StringComparison.Ordinal)));
             Assert.IsTrue(ParseThickness(button.Attribute("Margin")?.Value ?? "0").Right >= 0);
         }

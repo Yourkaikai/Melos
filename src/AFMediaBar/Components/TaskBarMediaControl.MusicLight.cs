@@ -84,7 +84,7 @@ public partial class TaskBarMediaControl
     // Sampling is supplied by the host's existing audio timer, even with the spectrum hidden.
     internal bool NeedsMusicLightSamples => _auroraPulsing && BelievedPlaying;
     internal bool IsKineticStageActive =>
-        SettingsManager.Current.TaskbarExperience.CapsuleMotionMode == CapsuleMotionMode.KineticStage;
+        SurfaceExperience.CapsuleMotionMode == CapsuleMotionMode.KineticStage;
     internal bool NeedsKineticStageSamples => NeedsMusicLightSamples && IsKineticStageActive;
 
     internal void ApplyMusicLightSample(bool available, double rms, double bass)

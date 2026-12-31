@@ -8,7 +8,16 @@ namespace AFMediaBar.Components;
 
 public partial class TaskBarMediaControl
 {
-    internal void SetExteriorPaintBounds(Rect bounds) => CapsuleRimGlow.AvailablePaintBounds = bounds;
+    // BUG-1425: the dock's rectangular hit region has no margin for an outer
+    // bloom. Follow the live rounded contour even when a resize reserves more
+    // native pixels than this frame uses. Floating instances keep their halo.
+    internal void SetExteriorPaintBounds(Rect bounds)
+    {
+        CapsuleRimGlow.AvailablePaintBounds = bounds;
+        var clip = bounds.IsEmpty ? null : CapsuleRimGlow.ShellGeometry;
+        CapsuleRimGlow.Clip = clip;
+        CapsuleWireframeHost.Clip = clip;
+    }
 
     internal bool IsTaskbarCorner { get; private set; }
 
@@ -23,13 +32,30 @@ public partial class TaskBarMediaControl
         ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
     }
 
-    private TaskbarExperienceSettings SurfaceExperience => IsTaskbarCorner
+    internal PlayerForegroundMode EffectiveInkMode => _currentMode == WindowMode.Taskbar
+        ? SurfaceExperience.ResolveInkMode(SettingsManager.Current.Appearance.PlayerForegroundMode)
+        : SettingsManager.Current.Appearance.PlayerForegroundMode;
+
+    internal event EventHandler? InkChanged;
+    internal (string Basis, bool Light, Color Color)? CurrentInk { get; private set; }
+
+    internal bool CornerHidesBackground => IsTaskbarCorner && !SettingsManager.Current.TaskbarExperience.ShowCornerBackground;
+
+    private TaskbarExperienceSettings SurfaceExperience => CornerHidesBackground
         ? SettingsManager.Current.TaskbarExperience with
         {
             CapsuleBackgroundMode = CapsuleBackgroundMode.Transparent,
             CapsuleRimLightEnabled = false
         }
-        : SettingsManager.Current.TaskbarExperience;
+        : ActiveSystemStyle is not null
+            ? SettingsManager.Current.TaskbarExperience with
+            {
+                CapsuleBackgroundMode = CapsuleBackgroundMode.SolidColor,
+                CapsuleRimLightEnabled = false,
+                CapsuleMotionMode = CapsuleMotionMode.Quiet,
+                RhythmModeEnabled = false
+            }
+            : SettingsManager.Current.TaskbarExperience;
 
     private (ImageSource? Art, PlayerVisualTheme Theme, bool Follow, Color Accent, PlayerForegroundMode Ink, bool Focus, bool DarkBackdrop, CapsuleBackgroundMode BgMode, int AlbumOpacity)? _capsuleFieldKey;
     private bool _taskbarBackdropIsDark;
@@ -37,13 +63,13 @@ public partial class TaskBarMediaControl
     private bool _snapFieldColors;
     private bool _capsuleFocusPalette;
     private bool UsesFocusPalette => _currentMode == WindowMode.Taskbar && _isConnected &&
-        !SystemParameters.HighContrast && SettingsManager.Current.FullPanelPresentation.UseFocusPalette;
+        !SystemParameters.HighContrast && ActiveSystemStyle is null && SettingsManager.Current.FullPanelPresentation.UseFocusPalette;
 
     private CapsuleContrastPolicy.ClearSurface? ResolveClearSurface(PlayerForegroundDecision? sample)
     {
         if (sample is not { } decision || _currentMode != WindowMode.Taskbar || !_isConnected ||
             SystemParameters.HighContrast ||
-            SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic) return null;
+            EffectiveInkMode != PlayerForegroundMode.Automatic) return null;
 
         var mode = SurfaceExperience.CapsuleBackgroundMode;
         bool transparent = mode == CapsuleBackgroundMode.Transparent ||
@@ -58,8 +84,8 @@ public partial class TaskBarMediaControl
         var experience = SurfaceExperience;
         var bgMode = experience.CapsuleBackgroundMode;
         bool follow = !preferences.HasShaderMaterial || preferences.GetMaterial().FollowArtwork;
-        if (_currentMode != WindowMode.Taskbar || !_isConnected || SystemParameters.HighContrast ||
-            (follow && _snapshot.Artwork is null) ||
+        if (_currentMode != WindowMode.Taskbar || !_isConnected || SystemParameters.HighContrast || ActiveSystemStyle is not null ||
+            ((follow || bgMode == CapsuleBackgroundMode.AlbumColor) && _snapshot.Artwork is null) ||
             (follow && !BitmapHelper.UseAlbumArtAsAccentColor && bgMode != CapsuleBackgroundMode.AlbumColor))
         {
             bool hadField = _capsuleField.HasValue;
@@ -70,9 +96,11 @@ public partial class TaskBarMediaControl
         }
 
         // A missing cover must not borrow a stale hue. Explicit material colors still apply.
-        bool useArtForCapsule = follow || (bgMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null);
+        bool useArtForCapsule = follow || bgMode == CapsuleBackgroundMode.AlbumColor;
         var art = useArtForCapsule ? _snapshot.Artwork : null;
-        var ink = SettingsManager.Current.Appearance.PlayerForegroundMode;
+        var ink = EffectiveInkMode;
+        if (ink == PlayerForegroundMode.Automatic && !experience.FollowAlbumInk && bgMode == CapsuleBackgroundMode.AlbumColor)
+            ink = _taskbarBackdropIsDark ? PlayerForegroundMode.LightText : PlayerForegroundMode.DarkText;
         var manualAccent = follow ? default : GradFlowMaterialSettings.ParseColor(preferences.GetMaterial().Color1);
         bool focus = UsesFocusPalette;
         bool album = bgMode == CapsuleBackgroundMode.AlbumColor && art is not null;
@@ -80,7 +108,10 @@ public partial class TaskBarMediaControl
         var key = (art, theme, useArtForCapsule, manualAccent, ink, focus, _taskbarBackdropIsDark, bgMode, opacity);
         if (_capsuleFieldKey == key) return false;
         _capsuleFieldKey = key;
-        var accent = useArtForCapsule ? GetEffectiveAccentColor() : manualAccent;
+        // BUG-1427. A user-selected album surface owns its hue even if the
+        // system accent or the expanded player's shader has a fixed color.
+        var accent = album ? PanelArtworkPalettePolicy.Resolve(art!).Accent :
+            useArtForCapsule ? GetEffectiveAccentColor() : manualAccent;
         var secondary = album ? CapsuleGlowPolicy.ExtractArtworkProgressColors(art)?.Secondary
             : useArtForCapsule && art is not null ? _displayArtworkProgressColors?.Secondary : null;
         secondary ??= BlendColor(accent, PanelArtworkPalettePolicy.ResolveAccent(accent).Highlight, 0.45);

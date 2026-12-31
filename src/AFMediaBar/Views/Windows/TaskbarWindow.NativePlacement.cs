@@ -23,6 +23,7 @@ public partial class TaskbarWindow
         _shellBand.Reset();
         _expansionConfirmTimer.Stop();
         _confirmedTaskbarViewport = null;
+        _lostPaintLimit = null;
         _dockOrderDeferred = false;
         _nativePlacement.Invalidate();
         _promptHostRechecksRemaining = PromptHostRechecks;
@@ -161,7 +162,8 @@ public partial class TaskbarWindow
 
                 if (revision != Revision ||
                     !TryReadTaskbarPlacement(service, binding, outerBefore, out area, out childBounds) ||
-                    !IsChildRectAlignedWithTaskbar(childBounds, area))
+                    !IsChildRectAlignedWithTaskbar(childBounds, area) ||
+                    !TaskbarDockService.HasConfirmedOrder(binding))
                     return false;
             }
 
@@ -208,6 +210,7 @@ public partial class TaskbarWindow
     private void RetryUnconfirmedTaskbarPlacement()
     {
         _confirmedTaskbarViewport = null;
+        _lostPaintLimit = null;
         if (HostUnavailable)
             return;
         if (_independentDock is { } dock && dock.IsCurrent)

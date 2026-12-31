@@ -20,6 +20,8 @@
 
 Melos 以当前用户身份运行，使用本地 Windows 媒体、音频、注册表和任务栏 API。在线歌词以及播放器的账号联动会与对应的平台服务通信。
 
+「随播放器启动」和 SPW Lyrics 默认关闭。前者经你选择后登记当前用户的登录启动项，在本机检查所选播放器的进程。后者只向指定的本机端口发送访问令牌，以只读方式接收歌词和播放状态。请核实端口，不要分享令牌或包含令牌的截图。详见[设置与数据范围](docs/PLAYER_SETTINGS.md)。
+
 ---
 
 # Security Policy
@@ -43,3 +45,5 @@ Include the affected Melos version, Windows version, impact, reproduction condit
 ## Scope Notes
 
 Melos runs as the current user and works with local Windows media, audio, registry, and taskbar APIs. Online lyrics and account integrations communicate with their respective services.
+
+Starting with a player and SPW Lyrics are off by default. The former registers a sign-in entry for the current user and checks locally for the chosen player process. The latter sends a token to the specified loopback port to read lyrics and playback state. Check the port and keep the token out of reports and screenshots. See [Settings and data use](docs/PLAYER_SETTINGS.md#english).

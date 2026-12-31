@@ -503,6 +503,16 @@ public partial class TaskbarFullPanelWindow
     {
         if (PanelMoreButton is null) return;
         bool pinned = IsPanelPinned;
+        if (!pinned && (_pinnedPlacement.HasValue || _panelGrab.HasValue))
+        {
+            EndPanelDrag(commit: false, reposition: false);
+            CancelResizeForPanelPlacement();
+            _pinnedPlacement = null;
+            // Even small moves skipped by the regular anti-jitter threshold
+            // matter when returning from a different monitor.
+            RestorePanelAnchor();
+        }
+        PanelDragHandle.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
         UpdateGearVisibility();
         PanelMoreButton.SetResourceReference(ToolTipProperty, pinned
             ? "Loc.Panel.Utility.SettingsPinned" : "Loc.Panel.Utility.Settings");
@@ -547,7 +557,7 @@ public partial class TaskbarFullPanelWindow
         bool animate = IsVisible && motion.UseTransitions && PanelMotionStrength > 0 && !highContrast;
         UpdateGearFill(open, animate && motion.UseDecorativeEffects ? motion.PositionDuration : TimeSpan.Zero);
         bool keyboard = PanelQuickActions.IsKeyboardFocusWithin && InputManager.Current.MostRecentInputDevice is KeyboardDevice;
-        bool interacting = open || PanelMenuIsOpen || PanelQuickActions.IsMouseOver || keyboard;
+        bool interacting = open || _panelGrab.HasValue || PanelMenuIsOpen || PanelQuickActions.IsMouseOver || keyboard;
         double opacity = QuickActionOpacity(PanelRoot.IsMouseOver || _melodyHoverQaOverride, interacting, highContrast);
         PanelQuickActions.IsHitTestVisible = opacity > 0;
         if (animate && _gearOpacityTarget == opacity) return;

@@ -456,7 +456,7 @@ namespace AFMediaBar.Views.Windows
                     if (recovery.IsCancellationRequested || !ReferenceEquals(recovery, _taskbarRecoveryCancellation))
                         return;
                     if (!preserveMatchingHosts)
-                        CloseTaskbarWindows();
+                        CloseTaskbarWindows(preserveMovedPanels: true);
                     if (recovery.IsCancellationRequested || !ReferenceEquals(recovery, _taskbarRecoveryCancellation))
                         return;
                     ReconcileTaskbarWindows();
@@ -524,11 +524,11 @@ namespace AFMediaBar.Views.Windows
         /// </summary>
         public void RecreateTaskbarWindow() => ApplyEffectiveTaskbarMonitorChange();
 
-        private void CloseTaskbarWindows()
+        private void CloseTaskbarWindows(bool preserveMovedPanels = false)
         {
-            // 完整层的坐标与任务栏宿主一一对应；重建宿主时先收起旧面板，避免它继续挂在已失效的屏幕/DPI 上。
-            // Full-panel coordinates belong to their taskbar hosts; dismiss old panels before rebuilding hosts so none remains on stale monitor/DPI state.
-            CloseFullPanelWindows();
+            // A detached panel owns its screen position. Only a taskbar rebuild
+            // preserves it; app shutdown and mode switches still close all panels.
+            CloseFullPanelWindows(preserveMovedPanels);
             // 先清除共享引用，避免重入的媒体回调访问已被 Explorer 或 Close() 销毁 HWND 的窗口。
             // Clear the published reference first so reentrant media callbacks cannot target
             // a Window whose HWND has already been destroyed by Explorer or Close().
@@ -932,7 +932,7 @@ namespace AFMediaBar.Views.Windows
                 if (matches.Contains(i)) continue;
                 var id = bindings[i].DeviceId;
                 _fullPanelDismissalPresses.Remove(id);
-                if (_fullPanelWindows.TryGetValue(id, out var panel))
+                if (_fullPanelWindows.TryGetValue(id, out var panel) && !panel.HasMovablePanel)
                     panel.Close();
                 CloseTaskbarWindow(previous[i]);
             }
@@ -951,7 +951,32 @@ namespace AFMediaBar.Views.Windows
                     needsRefresh = true;
             }
             if (needsRefresh) _mediaSessionService.RefreshNow();
+            RebindMovedPanels();
             _taskbarWindows.FirstOrDefault()?.RestoreDesktopCapsule();
+        }
+
+        private void RebindMovedPanels()
+        {
+            foreach (var (original, panel) in _fullPanelWindows.ToArray())
+            {
+                if (!panel.HasMovablePanel) continue;
+                TaskbarWindow? OnScreen(string? id) => _taskbarWindows.FirstOrDefault(window =>
+                    string.Equals(window.HostMonitorDeviceId, id, StringComparison.OrdinalIgnoreCase));
+                var host = OnScreen(original) ?? OnScreen(panel.PinnedMonitorId) ?? _taskbarWindows.FirstOrDefault();
+                if (host is not null && !string.Equals(original, host.HostMonitorDeviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Two original monitors may collapse onto one remaining capsule.
+                    // Its own panel wins; never cache a second player for the same host.
+                    if (_fullPanelWindows.ContainsKey(host.HostMonitorDeviceId))
+                    {
+                        panel.Close();
+                        continue;
+                    }
+                    _fullPanelWindows.Remove(original);
+                    _fullPanelWindows.Add(host.HostMonitorDeviceId, panel);
+                }
+                panel.RebindPanelAnchor(host);
+            }
         }
 
         private TaskbarWindow CreateTaskbarWindow(string targetDeviceId)
@@ -980,7 +1005,7 @@ namespace AFMediaBar.Views.Windows
             window.CanTeachCapsule = () => !_isClosing && !_firstRunOnboardingShown &&
                 _taskbarWindows.FirstOrDefault(w => w.CanAnchorPanel) == window &&
                 !_fullPanelWindows.Values.Any(panel => panel.IsVisible);
-            window.HasOpenPanel = () => _fullPanelWindows.TryGetValue(window.HostMonitorDeviceId, out var panel) && panel.IsVisible;
+            window.HasOpenPanel = () => FindFullPanel(window.HostMonitorDeviceId)?.IsVisible == true;
             window.SessionsMenuRefreshing += TaskbarWindow_SessionsMenuRefreshing;
             window.ConnectionGuideRequested += Player_ConnectionGuideRequested;
             window.CompactFlyoutVisibilityChanged += TaskbarWindow_CompactFlyoutVisibilityChanged;
@@ -1046,7 +1071,8 @@ namespace AFMediaBar.Views.Windows
                 return;
 
             var targetDeviceId = taskbarWindow.HostMonitorDeviceId;
-            if (ConsumeFullPanelDismissalPress(_fullPanelDismissalPresses, targetDeviceId, mousePressId))
+            if (ConsumeFullPanelDismissalPress(_fullPanelDismissalPresses, targetDeviceId, mousePressId,
+                SettingsManager.Current.Interaction.CloseOnSecondClick))
                 return;
 
             var foreground = GetForegroundWindow();
@@ -1157,11 +1183,21 @@ namespace AFMediaBar.Views.Windows
                 panel.ShowAtWorkArea(workArea, monitorDeviceId);
         }
 
+        private TaskbarFullPanelWindow? FindFullPanel(string targetDeviceId)
+        {
+            if (_fullPanelWindows.TryGetValue(targetDeviceId, out var panel)) return panel;
+            foreach (var moved in _fullPanelWindows.Values)
+                if (moved.HasMovablePanel && string.Equals(moved.PinnedMonitorId, targetDeviceId, StringComparison.OrdinalIgnoreCase))
+                    return moved;
+            return null;
+        }
+
         private TaskbarFullPanelWindow GetOrCreateFullPanel(string? targetDeviceId)
         {
             targetDeviceId ??= string.Empty;
             _auxiliarySurfaceIdleTimer.Stop();
-            if (!_fullPanelWindows.TryGetValue(targetDeviceId, out var panel))
+            var panel = FindFullPanel(targetDeviceId);
+            if (panel is null)
             {
                 using var operation = new UiFreezeWatchdog.Operation("Panel.Create");
                 panel = _fullPanelFactory();
@@ -1190,8 +1226,12 @@ namespace AFMediaBar.Views.Windows
                 _trayIconService.TryShowNotification(entry.DisplayName, QuickOpenMenuPolicy.DescribeFailure(result));
         }
 
-        internal static bool ConsumeFullPanelDismissalPress(Dictionary<string, long> dismissalPresses, string target, long pressId) =>
-            pressId != 0 && dismissalPresses.Remove(target, out long dismissalPressId) && pressId == dismissalPressId;
+        // Deactivation may already have started closing the card on mouse-down. Consume the
+        // press once, but let mouse-up reverse that close if the user wants the card to stay.
+        internal static bool ConsumeFullPanelDismissalPress(Dictionary<string, long> dismissalPresses,
+            string target, long pressId, bool closeOnSecondClick) =>
+            pressId != 0 && dismissalPresses.Remove(target, out long dismissalPressId) &&
+            pressId == dismissalPressId && closeOnSecondClick;
 
         private void FullPanelWindow_DeactivatingForClose(object? sender, EventArgs e)
         {
@@ -1224,11 +1264,11 @@ namespace AFMediaBar.Views.Windows
             }
         }
 
-        private void CloseFullPanelWindows()
+        private void CloseFullPanelWindows(bool preserveMovedPanels = false)
         {
             _fullPanelDismissalPresses.Clear();
             foreach (var window in _fullPanelWindows.Values.Distinct().ToArray())
-                window.Close();
+                if (!preserveMovedPanels || !window.HasMovablePanel) window.Close();
         }
 
         internal async void OpenSourceFilterSettings()
@@ -1266,6 +1306,7 @@ namespace AFMediaBar.Views.Windows
                 var store = App.Services.GetRequiredService<SettingsPersistenceService>();
                 if (await store.TryPrepareForUserExitAsync(ConfirmUserExitAsync) && !_isClosing && !Dispatcher.HasShutdownStarted)
                 {
+                    StartupRegistrationService.WaitForNextPlayerLaunch();
                     _memoryPruneCoordinator.BeginExit();
                     Application.Current.Shutdown();
                 }

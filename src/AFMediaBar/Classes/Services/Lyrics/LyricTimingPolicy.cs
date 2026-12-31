@@ -192,12 +192,14 @@ public static class LyricTimingPolicy
         return 0;
     }
 
-    internal static LyricsResult WithDisplayOffset(LyricsResult source, int offsetTenths)
+    internal static LyricsResult WithDisplayOffset(LyricsResult source, int offsetTenths) =>
+        WithAdvanceSeconds(source, offsetTenths / 10d);
+
+    internal static LyricsResult WithAdvanceSeconds(LyricsResult source, double advance)
     {
-        if (offsetTenths == 0)
+        if (advance == 0)
             return source;
 
-        double advance = offsetTenths / 10d;
         // Keep timings before audio zero intact so the opening syllable can already be partly sung.
         var sourceLines = source.Document.Lines;
         var lines = new LyricLine[sourceLines.Count];

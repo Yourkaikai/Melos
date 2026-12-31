@@ -49,18 +49,26 @@ internal readonly record struct SettingsActivationGuard(
 
     // 新卡住的窗口可能尚未被系统标记。后台短测并仅给短时忙碌一次重试，绝不稍后无条件抢回焦点。
     // Newly blocked windows can predate the OS hung flag. Probe off the STA and allow only one bounded retry.
-    internal static async Task<bool> CanActivateAsync(Func<bool> current, Func<bool> responsive)
+    internal static async Task<bool> CanActivateAsync(Func<bool> current, Func<bool> responsive, Func<bool>? fresh = null)
     {
         long start = Environment.TickCount64;
-        bool Valid() => Environment.TickCount64 - start <= 500 && current();
+        bool InTime() => Environment.TickCount64 - start <= 500;
+        bool Valid() => InTime() && current() && InTime();
         if (!Valid()) return false;
-        if (!await Task.Run(responsive))
+        for (int attempt = 0; attempt < 2; attempt++)
         {
+            bool answered = await Task.Run(responsive);
+            // BUG-1448. Even the last HWND/host check can outlive a good reply.
+            // Include it in both budgets, then refresh once for the same click.
             if (!Valid()) return false;
-            await Task.Delay(130);
-            if (!Valid() || !await Task.Run(responsive)) return false;
+            if (answered && fresh?.Invoke() != false) return true;
+            if (!answered && attempt == 0)
+            {
+                await Task.Delay(130);
+                if (!Valid()) return false;
+            }
         }
-        return Valid();
+        return false;
     }
 
     [StructLayout(LayoutKind.Sequential)]

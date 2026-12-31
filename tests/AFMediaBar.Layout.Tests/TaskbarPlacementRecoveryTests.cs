@@ -17,10 +17,11 @@ public sealed class TaskbarPlacementRecoveryTests
     public void Bug1402_CustomTitleBarStillRequiresProofOfZeroOverlap()
     {
         const int maximize = 0x01000000;
-        Assert.IsTrue(TaskbarDockService.CanCheckMaximizedFrame(maximize, false, false));
-        Assert.IsFalse(TaskbarDockService.CanCheckMaximizedFrame(0, false, false));
-        Assert.IsFalse(TaskbarDockService.CanCheckMaximizedFrame(maximize, true, false));
-        Assert.IsFalse(TaskbarDockService.CanCheckMaximizedFrame(maximize, false, true));
+        Assert.IsTrue(TaskbarDockService.CanCheckFrame(maximize, false, false));
+        Assert.IsTrue(TaskbarDockService.CanCheckFrame(0x00040000, false, false));
+        Assert.IsFalse(TaskbarDockService.CanCheckFrame(0, false, false));
+        Assert.IsFalse(TaskbarDockService.CanCheckFrame(maximize, true, false));
+        Assert.IsFalse(TaskbarDockService.CanCheckFrame(maximize, false, true));
         var tray = new RECT { Top = 2076, Right = 3840, Bottom = 2160 };
         var outer = new RECT { Left = -10, Top = -10, Right = 3850, Bottom = 2086 };
         var frame = new RECT { Right = 3840, Bottom = 2076 };
@@ -30,7 +31,7 @@ public sealed class TaskbarPlacementRecoveryTests
     }
 
     [TestMethod]
-    public void Bug1402_OnlyRecognizeTheMeasuredDesktopToShellTransition()
+    public void Bug1402_RecognizeOnlyProvenDesktopToSystemBandTransitions()
     {
         static bool Read(nint window, out uint band)
         {
@@ -41,7 +42,7 @@ public sealed class TaskbarPlacementRecoveryTests
         Assert.IsTrue(TaskbarDockService.DetectShellBand(6, 0, Read));
         Assert.IsFalse(TaskbarDockService.DetectShellBand(6, 6, Read));
         Assert.IsFalse(TaskbarDockService.DetectShellBand(1, 1, Read));
-        Assert.IsFalse(TaskbarDockService.DetectShellBand(16, 1, Read));
+        Assert.IsTrue(TaskbarDockService.DetectShellBand(16, 1, Read));
         Assert.IsFalse(TaskbarDockService.DetectShellBand(6, 2, Read));
         Assert.IsFalse(TaskbarDockService.DetectShellBand(6, 1, null));
         Assert.IsFalse(TaskbarDockService.DetectShellBand(42, 1, Read));

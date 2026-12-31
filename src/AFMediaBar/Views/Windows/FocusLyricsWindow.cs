@@ -1608,8 +1608,8 @@ public sealed class FocusLyricsWindow : Window
         bool canFollowAudio = snapshot.IsConnected && AudioMonitorService.CanFollowPlayer(snapshot.SourceId);
         if (!snapshot.IsPlaying || !canFollowAudio) _audio.StopPlayer();
         var now = Stopwatch.GetTimestamp();
-        var rate = !TaskbarExperiencePolicy.HasLyricClock(snapshot) || snapshot.TimelineUpdatedAt == DateTimeOffset.MinValue
-            ? 0 : snapshot.PlaybackRate > 0 ? snapshot.PlaybackRate : 1;
+        var rate = snapshot.SpwClock?.Rate ?? (!TaskbarExperiencePolicy.HasLyricClock(snapshot) || snapshot.TimelineUpdatedAt == DateTimeOffset.MinValue
+            ? 0 : snapshot.PlaybackRate > 0 ? snapshot.PlaybackRate : 1);
         if (!IsSameRecording(snapshot))
         {
             _displayedTrack = PlaybackIdentity.From(snapshot);

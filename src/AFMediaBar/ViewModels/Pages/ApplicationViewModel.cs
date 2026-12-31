@@ -27,6 +27,10 @@ namespace AFMediaBar.ViewModels.Pages
             localization.LanguageChanged += (_, _) =>
             {
                 RefreshDefaults();
+                OnPropertyChanged(nameof(LaunchPlayerChoices));
+                OnPropertyChanged(nameof(LaunchPlayer));
+                OnPropertyChanged(nameof(LaunchPlayerDescription));
+                OnPropertyChanged(nameof(LaunchPlayerError));
                 OnPropertyChanged(nameof(StartupDescription));
                 OnPropertyChanged(nameof(StartupRetryLabel));
                 OnPropertyChanged(nameof(StartupStatusText));
@@ -43,7 +47,8 @@ namespace AFMediaBar.ViewModels.Pages
         /// </summary>
         public bool LaunchAtStartup
         {
-            get => ShowsStartupControls && _startupState is not (StartupRegistrationState.OtherCopy or StartupRegistrationState.Portable) &&
+            get => ShowsStartupControls && _startupState is not (StartupRegistrationState.OtherCopy or StartupRegistrationState.Portable
+                or StartupRegistrationState.LinkedPlayer) &&
                 SettingsManager.Current.LaunchAtStartup;
             set
             {
@@ -80,6 +85,33 @@ namespace AFMediaBar.ViewModels.Pages
                 (true, true) => "About.SoftwareRendering.Active",
                 _ => "About.SoftwareRendering.Description"
             });
+        private bool _playerChangeFailed;
+        public IReadOnlyList<KeyValuePair<string, string>> LaunchPlayerChoices =>
+        [
+            new(string.Empty, Translations.Get("About.PlayerLink.Off")),
+            .. PlayerLink.Players.Keys.Select(id => new KeyValuePair<string, string>(id, RunningPlayerDiagnosticPolicy.PlayerLinkLabel(id)))
+        ];
+
+        public string LaunchPlayer
+        {
+            get => _startupRegistration.LinkedPlayer;
+            set
+            {
+                // ComboBox clears its selection while rebinding on language changes.
+                if (value is null || !CanChangeLaunchPlayer || value == LaunchPlayer) return;
+                _playerChangeFailed = !_startupRegistration.SelectPlayer(value);
+                if (!_playerChangeFailed) SettingsManager.Current.LaunchAtStartup = false;
+                RefreshStartup();
+            }
+        }
+
+        public bool CanChangeLaunchPlayer => CanChangeStartup && _startupState != StartupRegistrationState.OtherCopy;
+        public string LaunchPlayerDescription => Translations.Get(
+            _startupState == StartupRegistrationState.OtherCopy ? "About.Startup.OtherCopy" :
+            LaunchPlayer.Length > 0 ? "About.PlayerLink.Linked" :
+            LaunchAtStartup ? "About.PlayerLink.ReplaceStartup" : "About.PlayerLink.Description");
+        public string LaunchPlayerError => _playerChangeFailed ? _startupRegistration.LastFailure ?? string.Empty : string.Empty;
+
         public bool ShowsStartupControls => _startupRegistration is { IsIsolated: false };
         private bool CanReadStartup => SettingsReady && ShowsStartupControls;
         public bool CanChangeStartup => CanReadStartup && _startupState != StartupRegistrationState.Unknown;
@@ -93,6 +125,7 @@ namespace AFMediaBar.ViewModels.Pages
             _settingsPersistence.IsStartupReadPending ? "About.Startup.Waiting" :
             !CanReadStartup ? "About.Startup.Isolated" :
             _startupState == StartupRegistrationState.OtherCopy ? "About.Startup.OtherCopy" :
+            _startupState == StartupRegistrationState.LinkedPlayer ? "About.PlayerLink.ReplacePlayer" :
             _startupState == StartupRegistrationState.Portable ? "About.Startup.Portable" :
             Registered is null ? "About.Startup.Unknown" :
             Registered != LaunchAtStartup ? (LaunchAtStartup ? "About.Startup.Missing" : "About.Startup.StillRegistered") :
@@ -123,6 +156,7 @@ namespace AFMediaBar.ViewModels.Pages
 
         private void ApplyStartup(bool enabled)
         {
+            _playerChangeFailed = false;
             if (_startupRegistration.Apply(enabled) is null)
                 SettingsManager.Current.LaunchAtStartup = enabled;
             RefreshStartup();
@@ -136,6 +170,10 @@ namespace AFMediaBar.ViewModels.Pages
             OnPropertyChanged(nameof(UseSoftwareRendering));
             OnPropertyChanged(nameof(SoftwareRenderingDescription));
             OnPropertyChanged(nameof(LaunchAtStartup));
+            OnPropertyChanged(nameof(LaunchPlayer));
+            OnPropertyChanged(nameof(LaunchPlayerDescription));
+            OnPropertyChanged(nameof(CanChangeLaunchPlayer));
+            OnPropertyChanged(nameof(LaunchPlayerError));
             OnPropertyChanged(nameof(CanChangeStartup));
             OnPropertyChanged(nameof(CanRetryStartup));
             OnPropertyChanged(nameof(StartupRetryLabel));

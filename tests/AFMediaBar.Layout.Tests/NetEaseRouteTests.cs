@@ -193,10 +193,11 @@ public sealed class NetEaseRouteTests
     };
 
     // Use the production merge without constructing a poller, reading a session or dispatching a command.
-    private static MediaSnapshot Resolve(MediaSnapshot system, MediaSnapshot? sample, bool unique = false, bool manual = false)
+    private static MediaSnapshot Resolve(MediaSnapshot system, MediaSnapshot? sample, bool unique = false,
+        bool manual = false, MediaSnapshot? previous = null, MediaSessionService? service = null)
     {
         static T Shell<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
-        var media = Shell<MediaSessionService>();
+        var media = service ?? Shell<MediaSessionService>();
         var player = Shell<NetEaseMediaProvider>();
         void Set(string name, object? value) => typeof(MediaSessionService).GetField(name, Members)!.SetValue(media, value);
         Set("_selection", Shell<MediaSessionSelectionService>());
@@ -204,8 +205,108 @@ public sealed class NetEaseRouteTests
         Set("_sourceProviders", new IMediaSourceProvider[] { player });
         Set("_sourceSnapshots", new Dictionary<IMediaSourceProvider, MediaSnapshot?> { [player] = sample });
         Set("_uniqueSystemProviders", new HashSet<IMediaSourceProvider>(unique ? [player] : []));
+        Set("_lastResolvedSnapshot", previous ?? MediaSnapshot.Disconnected);
         if (manual) Set("_selectedProviderKey", player.ProviderKey);
         return (MediaSnapshot)typeof(MediaSessionService).GetMethod("ResolveSnapshot", Members)!.Invoke(media, [system])!;
+    }
+
+    [TestMethod, TestCategory("BUG-1415")]
+    public void Bug1415_UnknownDurationAloneDoesNotDecideWhetherLyricsCanAdvance()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var local = Sample(Info("A")) with
+        {
+            Duration = 0, Position = 0, CanSeek = false, TimelineUpdatedAt = now.AddSeconds(-1),
+            Lyrics = new("fixture", new([new(0, 12, "First"), new(12, 30, "Second")], LyricsSyncType.LineSynced, "LRC"))
+        };
+        var native = SystemClock(0) with
+        {
+            Title = local.Title, Artist = local.Artist, Lyrics = local.Lyrics, TimelineUpdatedAt = now,
+            Position = 14, CanSeek = false
+        };
+        var previous = Resolve(native, local, unique: true);
+        foreach (var provider in new[] { local, null })
+        {
+            var available = Resolve(native, provider, unique: true, previous: previous);
+            Assert.AreEqual(0d, available.Duration);
+            Assert.IsFalse(available.CanSeek);
+            Assert.AreEqual(14d, TaskbarExperiencePolicy.GetLyricPosition(available, now));
+            var lost = Resolve(native with { Position = 0 }, provider, unique: true, previous: previous);
+            Assert.AreEqual(0d, lost.Position, "A prior observation cannot stand in for a missing position");
+            Assert.IsFalse(TaskbarExperiencePolicy.HasLyricClock(lost));
+            Assert.AreEqual(0d, TaskbarExperiencePolicy.GetLyricPosition(lost, now.AddSeconds(20)));
+            Assert.IsFalse(lost.CanSeek);
+        }
+    }
+
+    [TestMethod, TestCategory("BUG-1415")]
+    public void Bug1415_UnknownLengthKeepsAFreshVerifiedPositionForLyricsOnly()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var sample = Sample(Info("A")) with
+        {
+            Duration = 0, Position = 0, CanSeek = false, TimelineUpdatedAt = now.AddSeconds(-2),
+            Lyrics = new("fixture", new([new(0, 14, "First"), new(14, 20, "Second")], LyricsSyncType.LineSynced, "LRC"))
+        };
+        var system = SystemClock(0) with
+        {
+            Title = sample.Title, Artist = sample.Artist, Position = 12, TimelineUpdatedAt = now.AddSeconds(-1),
+            PlaybackRate = 1.25, CanSeek = false
+        };
+        var displayed = Resolve(system, sample, unique: true);
+        Assert.AreEqual(12d, displayed.Position);
+        Assert.AreEqual(system.TimelineUpdatedAt, displayed.TimelineUpdatedAt);
+        Assert.AreEqual(0d, displayed.Duration);
+        Assert.IsFalse(displayed.CanSeek);
+        Assert.AreEqual(0d, TaskbarExperiencePolicy.GetPosition(displayed, now));
+        var presenter = new LyricLinePresenter();
+        string Line(DateTimeOffset at) => presenter.Update(displayed.Lyrics,
+            TaskbarExperiencePolicy.GetLyricPosition(displayed, at)).Text;
+        Assert.AreEqual("First", Line(now));
+        Assert.AreEqual("Second", Line(now.AddSeconds(1)));
+
+        var laterPoll = sample with { TimelineUpdatedAt = now };
+        var repeated = Resolve(system, laterPoll, unique: true, previous: displayed);
+        Assert.AreEqual(12d, repeated.Position);
+        Assert.AreEqual(system.TimelineUpdatedAt, repeated.TimelineUpdatedAt, "A poll cannot renew an old clock");
+        Assert.AreEqual(0d, Resolve(system, sample).Position, "Multiple system sessions");
+        foreach (var invalid in new[]
+        {
+            system with { Title = "" }, system with { Artist = "" }, system with { Title = "Song (Live)" },
+            system with { NetEaseRecordingId = "other" }, system with { Position = double.NaN },
+            system with { Position = -2 }, system with { Position = double.PositiveInfinity },
+            system with { TimelineUpdatedAt = default }, system with { TimelineUpdatedAt = now.AddMinutes(-2) },
+            system with { TimelineUpdatedAt = now.AddSeconds(1) }, system with { IsPlaybackChanging = true },
+            system with { IsPlaying = false }
+        })
+            Assert.AreEqual(0d, Resolve(invalid, sample, unique: true).Position, invalid.ToString());
+        foreach (var invalid in new[]
+        {
+            sample with { NetEaseRecordingId = null }, sample with { NetEaseRecordingId = "caption:Song" },
+            sample with { TimelineUpdatedAt = now.AddMinutes(-2) }, sample with { IsPlaybackChanging = true }
+        })
+            Assert.AreEqual(0d, Resolve(system, invalid, unique: true).Position, invalid.ToString());
+        Assert.AreEqual(0d, Resolve(system, laterPoll, unique: true).Position, "No earlier pairing");
+        Assert.AreEqual(0d, Resolve(system with { Position = 17 }, laterPoll, unique: true, previous: displayed).Position,
+            "Changed position without a new timestamp");
+
+        var newRecording = sample with { NetEaseRecordingId = "B", TimelineUpdatedAt = now.AddMilliseconds(-500) };
+        var switched = Resolve(system, newRecording, unique: true, previous: displayed);
+        Assert.AreEqual(0d, switched.Position, "Same title, new recording");
+        Assert.AreEqual(0d, Resolve(system, newRecording, unique: true, previous: switched).Position);
+        var fresh = system with { Position = 1, TimelineUpdatedAt = now };
+        Assert.AreEqual(1d, Resolve(fresh, newRecording, unique: true, previous: switched).Position);
+        // A local result queued before the last A clock can be dispatched after it.
+        // A duplicate artwork/lyrics callback for B must not revive that A clock.
+        var service = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));
+        var early = newRecording with { TimelineUpdatedAt = now.AddMilliseconds(-1500) };
+        var delayed = Resolve(system, early, unique: true, previous: displayed, service: service);
+        Assert.AreEqual(0d, delayed.Position);
+        var duplicate = Resolve(system, early, unique: true, previous: delayed, service: service);
+        Assert.AreEqual(0d, duplicate.Position, "Delayed local callback cannot reuse the old recording's clock");
+        Assert.AreEqual(1d, Resolve(fresh, early, unique: true, previous: duplicate, service: service).Position);
+        var real = Sample(Info("B")) with { TimelineUpdatedAt = now };
+        Assert.AreEqual(real.Position, Resolve(fresh, real, unique: true, previous: switched).Position);
     }
 
     [TestMethod]

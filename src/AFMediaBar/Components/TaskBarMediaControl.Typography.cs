@@ -66,7 +66,9 @@ public partial class TaskBarMediaControl
 
     private bool ApplyCapsuleTypography()
     {
-        var source = TryFindResource("AppPlayerTextFontFamily") as FontFamily ?? SystemFonts.MessageFontFamily;
+        var source = ActiveSystemStyle is not null
+            ? SystemTaskbarFont
+            : TryFindResource("AppPlayerTextFontFamily") as FontFamily ?? SystemFonts.MessageFontFamily;
         var resolvedWeight = TryFindResource("AppPlayerTextFontWeight") is FontWeight resourceWeight
             ? resourceWeight
             : FontWeight.FromOpenTypeWeight(AppearanceSettings.ResolvePlayerTextFontWeight(SettingsManager.Current.Appearance.FontWeight));
@@ -78,11 +80,16 @@ public partial class TaskBarMediaControl
         // The player stack uses Inter at its native metrics. Pure system stacks retain the Latin optical adjustment.
         bool enlargeLatin = _currentMode == WindowMode.Taskbar && !_isVertical
             && source.BaseUri is null && !string.IsNullOrEmpty(source.Source);
+        var style = _currentMode == WindowMode.Taskbar && !_isVertical && SettingsManager.Current.TaskbarExperience.CapsuleLyricsItalic
+            ? FontStyles.Italic : FontStyles.Normal;
         if (ReferenceEquals(source, _capsuleTypographySource)
+            && SongLyrics.FontStyle == style
             && enlargeLatin == _capsuleLatinScaleEnabled
             && resolvedWeight == _capsuleTypographyWeight)
             return false;
 
+        SongLyrics.FontStyle = SongLyricsSecondary.FontStyle = style;
+        _measuredMediaTextKey = default;
         _capsuleTypographySource = source;
         _capsuleLatinScaleEnabled = enlargeLatin;
         _capsuleTypographyWeight = resolvedWeight;

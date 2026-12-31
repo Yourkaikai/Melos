@@ -67,10 +67,10 @@ public partial class TaskBarMediaControl
         }
 
         var color = ResolveKaraokeBrightColor();
-        double dim = Math.Clamp(LyricHighlightBaseOpacity, 0, 1);
+        double dim = TaskbarUnsungOpacity(cues.Timed);
         var light = _capsuleField?.LyricHalo ?? CapsuleGlowPolicy.ResolveLuminousAccent(GetEffectiveAccentColor());
         double lightStrength = (cues.Timed ? 1 : 0.72) * (UsesFocusPalette ? PanelColorFieldPolicy.FocusLyricLightScale : 1);
-        CapsuleGlyphInk.SetTime(position, color, cues.Timed ? dim : Math.Max(0.52, dim), light,
+        CapsuleGlyphInk.SetTime(position, color, dim, light,
             lightStrength, CapsuleLyricMotionStrength);
         PositionCapsuleGlyphs(state);
         SongLyrics.Opacity = 0;
@@ -231,6 +231,13 @@ public sealed class CapsuleLyricGlyphLayer : FrameworkElement
         }
     }
 
+    internal Color UnsungColor(Color color, double unsungOpacity)
+    {
+        Color dim = AlbumField?.LyricUnsung ?? color;
+        dim.A = (byte)Math.Round(color.A * unsungOpacity);
+        return dim;
+    }
+
     internal void SetTime(double time, Color color, double unsungOpacity, Color light, double lightStrength,
         double motionStrength = 1)
     {
@@ -239,8 +246,7 @@ public sealed class CapsuleLyricGlyphLayer : FrameworkElement
         var context = AlbumField?.LyricContext ?? color;
         context.A = color.A;
         if (_previewBrush.Color != context) _previewBrush.Color = context;
-        Color dim = AlbumField?.LyricUnsung ?? color;
-        dim.A = (byte)Math.Round(color.A * unsungOpacity);
+        Color dim = UnsungColor(color, unsungOpacity);
         Color? peak = AlbumField?.LyricPeak;
         var style = (color, dim, peak, motionStrength);
         bool styleChanged = _lastInkStyle != style;

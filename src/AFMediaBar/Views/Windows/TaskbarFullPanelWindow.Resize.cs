@@ -867,7 +867,7 @@ public partial class TaskbarFullPanelWindow
 
     private Size ResolveEffectivePanelWorkAreaDip()
     {
-        if (!_gpuResizeHasAnchorPlacement || _gpuResizeDpiX <= 0 || _gpuResizeDpiY <= 0)
+        if (_pinnedPlacement.HasValue || !_gpuResizeHasAnchorPlacement || _gpuResizeDpiX <= 0 || _gpuResizeDpiY <= 0)
             return _panelWorkArea;
 
         Rect workDip = new(
@@ -896,12 +896,15 @@ public partial class TaskbarFullPanelWindow
             return new Rect(left, top, scaledW, scaledTotalH);
         }
 
-        var (maxMarginH, maxMarginTop, maxMarginBottom) = FullPanelResizePolicy.ComputeShadowMargins(_gpuResizeMaxFit);
         Rect workDip = new(
             _gpuResizeWorkPhys.Left / _gpuResizeDpiX,
             _gpuResizeWorkPhys.Top / _gpuResizeDpiY,
             _gpuResizeWorkPhys.Width / _gpuResizeDpiX,
             _gpuResizeWorkPhys.Height / _gpuResizeDpiY);
+        if (_pinnedPlacement is { } pinned)
+            return pinned.Card(workDip, new Size(scaledW, scaledTotalH), _gpuResizeMaxFit);
+
+        var (maxMarginH, maxMarginTop, maxMarginBottom) = FullPanelResizePolicy.ComputeShadowMargins(_gpuResizeMaxFit);
         Rect anchorDip = new(
             _gpuResizeAnchorPhys.Left / _gpuResizeDpiX,
             _gpuResizeAnchorPhys.Top / _gpuResizeDpiY,
@@ -953,7 +956,7 @@ public partial class TaskbarFullPanelWindow
 
     private double ComputeHorizontalSymmetryFactor()
     {
-        if (!_gpuResizeHasAnchorPlacement || _gpuResizeResolvedEdge is TaskbarEdge.Left or TaskbarEdge.Right)
+        if (!_gpuResizeHasAnchorPlacement || (!_pinnedPlacement.HasValue && _gpuResizeResolvedEdge is TaskbarEdge.Left or TaskbarEdge.Right))
             return 1.0;
 
         var (maxMarginH, _, _) = FullPanelResizePolicy.ComputeShadowMargins(_gpuResizeMaxFit);
@@ -965,7 +968,7 @@ public partial class TaskbarFullPanelWindow
         return clampedLeft || clampedRight ? 1.0 : 2.0;
     }
 
-    private void SyncAnchoredEdgeGripAvailability(TaskbarEdge edge)
+    private void SyncAnchoredEdgeGripAvailability(TaskbarEdge? edge)
     {
         // Disable taskbar-facing anchored edges (and bottom corners on bottom taskbar) so dragging never feels inverted and ProgressSlider stays 100% clear.
         if (PanelResizeGripBottom is not null) PanelResizeGripBottom.IsHitTestVisible = edge != TaskbarEdge.Bottom;
@@ -984,7 +987,7 @@ public partial class TaskbarFullPanelWindow
     /// Pre-sizes a click-through fixed resize envelope HWND once on open/layout change so press, 240 Hz drag,
     /// release, and spring reset perform zero SetWindowPos calls and zero DWM/MIL layered-window flashes.
     /// </summary>
-    private bool TrySyncFixedPanelEnvelope(Rect anchorPhys, Rect workPhys, double sx, double sy)
+    private bool TrySyncFixedPanelEnvelope(Rect anchorPhys, Rect workPhys, double sx, double sy, string monitorId, PanelDrop? drop)
     {
         if (HeroDeck is null || PanelRoot is null || PanelStack is null || WorkAreaScale is null ||
             _isClosing || PresentationSource.FromVisual(this) is null)
@@ -1002,9 +1005,21 @@ public partial class TaskbarFullPanelWindow
         var resolvedEdge = TaskbarPopupPlacement.ResolveAnchorEdge(workPhys, anchorPhys, _anchorEdge);
         Rect workDip = new(workPhys.Left / sx, workPhys.Top / sy, workPhys.Width / sx, workPhys.Height / sy);
         Rect anchorDip = new(anchorPhys.Left / sx, anchorPhys.Top / sy, anchorPhys.Width / sx, anchorPhys.Height / sy);
-        double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(cardW, cardH, extraH, workDip, anchorDip, resolvedEdge);
+        bool detached = drop.HasValue || _pinnedPlacement.HasValue;
+        double maxFit = detached
+            ? FullPanelResizePolicy.ComputeMaxFitScale(cardW, cardH, extraH, workDip.Size)
+            : FullPanelResizePolicy.ComputeMaxFitScale(cardW, cardH, extraH, workDip, anchorDip, resolvedEdge);
         double minScale = Math.Min(FullPanelPresentationSettings.MinimumPanelScale, maxFit);
         double effectiveScale = Math.Clamp(_activePanelScale, FullPanelResizePolicy.MinimumFitScale, maxFit);
+        if (drop is { } landing)
+        {
+            // The grip stays a fixed distance from the right edge of the card,
+            // even if a narrower destination changes the artwork layout.
+            _pinnedPlacement = PinnedPanelPlacement.Drop(monitorId, workDip,
+                new Size(cardW * effectiveScale, (cardH + extraH) * effectiveScale), maxFit,
+                new Point(landing.Cursor.X / sx, landing.Cursor.Y / sy),
+                new Point(landing.HeroInset.X * effectiveScale, (landing.HeroInset.Y + extraH) * effectiveScale));
+        }
 
         _activePanelScale = Math.Clamp(_activePanelScale, FullPanelPresentationSettings.MinimumPanelScale, FullPanelPresentationSettings.MaximumPanelScale);
         _effectivePanelScale = effectiveScale;
@@ -1022,7 +1037,7 @@ public partial class TaskbarFullPanelWindow
         _gpuResizeHasAnchorPlacement = true;
         _gpuResizeResolvedEdge = resolvedEdge;
 
-        SyncAnchoredEdgeGripAvailability(_gpuResizeResolvedEdge);
+        SyncAnchoredEdgeGripAvailability(detached ? null : _gpuResizeResolvedEdge);
 
         var (maxMarginH, maxMarginTop, maxMarginBottom) = FullPanelResizePolicy.ComputeShadowMargins(maxFit);
         Rect cardMin = ComputeStablePanelCardRectDip(minScale);
@@ -1064,7 +1079,8 @@ public partial class TaskbarFullPanelWindow
 
             double envDipW = physW / sx;
             double envDipH = physH / sy;
-            SetPanelSeed(anchorDip, cardCur, _gpuResizeResolvedEdge);
+            if (detached) _panelPivot = new Point(.5, .5);
+            else SetPanelSeed(anchorDip, cardCur, _gpuResizeResolvedEdge);
             PanelRoot.RenderTransformOrigin = new Point(
                 Math.Clamp((cardCur.Left + cardCur.Width * _panelPivot.X - _gpuResizeEnvOriginDipX) / Math.Max(1, envDipW), 0, 1),
                 Math.Clamp((cardCur.Top + cardCur.Height * _panelPivot.Y - _gpuResizeEnvOriginDipY) / Math.Max(1, envDipH), 0, 1));
@@ -1496,7 +1512,7 @@ public partial class TaskbarFullPanelWindow
     private void PanelResizeGrip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         EnsurePanelResizeCursors();
-        if (_isClosing || sender is not FrameworkElement grip || grip.Tag is not string edge)
+        if (_isClosing || _panelGrab.HasValue || sender is not FrameworkElement grip || grip.Tag is not string edge)
             return;
 
         e.Handled = true;
@@ -1577,7 +1593,7 @@ public partial class TaskbarFullPanelWindow
         double baseH = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
         double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(baseW, baseH, GetSourceFollowStripExtraHeight(), ResolveEffectivePanelWorkAreaDip());
 
-        if (_gpuResizeHasAnchorPlacement && _gpuResizeResolvedEdge is TaskbarEdge.Left or TaskbarEdge.Right)
+        if (_gpuResizeHasAnchorPlacement && (_pinnedPlacement.HasValue || _gpuResizeResolvedEdge is TaskbarEdge.Left or TaskbarEdge.Right))
         {
             var (_, top, bottom) = FullPanelResizePolicy.ComputeShadowMargins(_gpuResizeMaxFit);
             Rect card = ComputeStablePanelCardRectDip(_resizeStartScale);
@@ -1823,8 +1839,20 @@ public partial class TaskbarFullPanelWindow
             EndGpuPanelResizeEnvelope(_effectivePanelScale);
     }
 
+    private void CancelResizeForPanelPlacement()
+    {
+        CancelActivePanelResize();
+        StopPanelScaleSpringReset();
+        // An interrupted spring no longer runs its last frame, which normally
+        // clears the rim and schedules dismissal of the percentage badge.
+        SetPanelResizeRimGlow(0, 0, forceAnimate: false);
+        HidePanelResizeScaleBadge(animate: false);
+        _activePanelScale = PanelPreferences.Normalize().PanelScale;
+    }
+
     private void CleanupPanelResizeForClose()
     {
+        EndPanelDrag(commit: false, reposition: false);
         CancelHoverLeaveFadeOut();
         StopPanelScaleSpringReset();
         if (_isResizing)

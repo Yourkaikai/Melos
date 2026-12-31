@@ -2,6 +2,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:components="clr-namespace:AFMediaBar.Components"
+    xmlns:services="clr-namespace:AFMediaBar.Classes.Services"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
 
     <!--
@@ -20,12 +21,14 @@
         is visible and its window is in the foreground.
     -->
 
-    <!-- 与标题栏一样只取标识轮廓，保持应用原图标不变。 / Use the same silhouette as the title bar. -->
+    <!-- The mark needs only the embedded alpha silhouette. Navigation pages
+         can load before the window publishes any theme-dependent resources. -->
     <Style x:Key="AfSettingsBrandMark" TargetType="Rectangle">
-        <Setter Property="Fill" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+        <Setter Property="Fill" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="RenderOptions.BitmapScalingMode" Value="HighQuality" />
         <Setter Property="OpacityMask">
             <Setter.Value>
-                <ImageBrush ImageSource="{DynamicResource AfSettingsBrandIcon}" Stretch="Uniform" />
+                <ImageBrush ImageSource="{x:Static services:AppIconService.BrandMask}" Stretch="Uniform" />
             </Setter.Value>
         </Setter>
     </Style>
@@ -426,7 +429,7 @@
                             </Grid>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource AfDiagramLabelStyle}" Text="{DynamicResource Loc.Diagram.InputGestures.Label.ArtworkClick}" />
-                                <TextBlock x:Name="CoverAction" Margin="0,2,0,0" TextWrapping="Wrap" Text="{Binding SelectedItem.Content, ElementName=ArtworkClickPicker}" />
+                                <TextBlock x:Name="CoverAction" Margin="0,2,0,0" TextWrapping="Wrap" Text="{Binding ViewModel.CoverClickPreview}" />
                             </StackPanel>
                         </DockPanel>
                     </ui:Button>
@@ -439,7 +442,7 @@
                             </StackPanel>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource AfDiagramLabelStyle}" Text="{DynamicResource Loc.Diagram.InputGestures.Label.TextClick}" />
-                                <TextBlock x:Name="TextAction" Margin="0,2,0,0" TextWrapping="Wrap" Text="{Binding SelectedItem.Content, ElementName=TextClickPicker}" />
+                                <TextBlock x:Name="TextAction" Margin="0,2,0,0" TextWrapping="Wrap" Text="{Binding ViewModel.TextClickPreview}" />
                             </StackPanel>
                         </DockPanel>
                     </ui:Button>

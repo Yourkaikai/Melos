@@ -176,10 +176,19 @@ public static class TaskbarFreeRangeCalculator
 
     // Only a measured Search HWND can prove its far edge. Even then we
     // subtract from the accepted slot, never create space beyond the old end.
-    internal readonly record struct LiveButtons(TaskbarPrimaryRange? Start, TaskbarPrimaryRange? Search)
+    internal readonly record struct LiveButtons(TaskbarPrimaryRange? Start, TaskbarPrimaryRange? Search,
+        TaskbarPrimaryRange? Notification = null)
     {
         internal TaskbarPrimaryRange Limit(TaskbarPrimaryRange slot)
         {
+            // A notification-area expansion is observable before the next UIA
+            // snapshot. Only remove pixels from an already confirmed range.
+            if (Notification is { } area && slot.Start < area.End && slot.End > area.Start)
+            {
+                if (slot.Start < area.Start) slot = new(slot.Start, area.Start);
+                else if (slot.End > area.End) slot = new(area.End, slot.End);
+                else return default;
+            }
             if (Search is not { } search || slot.End <= search.Start || slot.Start >= search.End)
                 return LimitBeforeStart(slot, Start);
 
@@ -194,7 +203,7 @@ public static class TaskbarFreeRangeCalculator
 
         internal IReadOnlyList<TaskbarPrimaryRange> LimitSlots(IReadOnlyList<TaskbarPrimaryRange> slots)
         {
-            if (Start is null && Search is null) return slots;
+            if (Start is null && Search is null && Notification is null) return slots;
             LimitedSlots? limited = null;
             for (int i = 0; i < slots.Count; i++)
             {

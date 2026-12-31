@@ -11,6 +11,64 @@ public sealed class SupportDiagnosticsTests
     private static readonly DateTime Now = new(2026, 12, 19, 12, 0, 0);
 
     [TestMethod]
+    public void Bug1410_PreserveDelayedReturnAndBadHitAcrossHealthyClicksWithoutWindowIdentifiers()
+    {
+        const string prefix = "2026-12-19 11:00:01.000 [INF] [Taskbar] Dock ";
+        const string context = " fg=Desktop trayTop=True childTop=False";
+        const string waiting = "surface: waiting band=6 ms=3120 cycles=1 order=False clip=True hit=Tray";
+        const string bad = "surface: check band=1 ms=565 cycles=2 order=True clip=True hit=Tray";
+        const string good = "surface: check band=1 ms=561 cycles=3 order=True clip=True hit=Capsule";
+        const string blocked = "reorder blocked: sameBand=False visible=True safe=True awaiting=False band=1 trayTop=True childTop=False.";
+        var lines = new List<string>
+        {
+            prefix + waiting + context, prefix + "band: returned ms=3603", prefix + bad + context,
+            prefix + blocked, prefix + blocked + " window=17", prefix + "band: returned ms=123456",
+            prefix + waiting + context.Replace("Desktop", "Private"), prefix + waiting + context + " extra",
+            prefix + bad + context + "\nPrivate"
+        };
+        for (int i = 1; i <= 8; i++)
+            lines.Add(prefix.Replace("11:00:01", $"11:00:{i * 6:00}") + good + context);
+        var events = SupportDiagnostics.RecentEvents(lines, Now);
+        Assert.AreEqual(8, events.Length);
+        StringAssert.Contains(events[0], "stage=waiting band=6 ms=3120");
+        StringAssert.Contains(events[1], "stage=returned ms=3603");
+        StringAssert.Contains(events[2], "hit=Tray fg=Desktop trayTop=True childTop=False");
+        StringAssert.Contains(events[3], "awaiting=False band=1 trayTop=True childTop=False");
+        Assert.AreEqual(4, events.Count(s => s.Contains("hit=Capsule", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public void Bug1410_RepeatedReturnsRetainHitEvidenceWithoutFreeFormData()
+    {
+        const string prefix = "2026-12-19 11:00:01.000 [INF] [Taskbar] Dock surface: ";
+        const string ok = "retry band=1 ms=1134 cycles=2 order=True clip=True hit=Capsule";
+        var events = SupportDiagnostics.RecentEvents([
+            prefix + "waiting band=6 ms=1200 cycles=0 order=False clip=True hit=Tray",
+            prefix + "check band=1 ms=563 cycles=2 order=True clip=False hit=Unknown",
+            prefix + ok, prefix + ok + " title=Private", prefix + ok + "\nsecret",
+            prefix + ok.Replace("Capsule","Private"), prefix + ok.Replace("1134","12345678")
+        ], Now);
+        Assert.AreEqual(3,events.Length);
+        StringAssert.Contains(events[0],"hit=Tray");
+        StringAssert.Contains(events[1],"clip=False");
+        Assert.AreEqual("12-19 11:00:01  dock.surface  stage=" + ok, events[2]);
+    }
+
+    [TestMethod]
+    public void Bug1420_HideReceiptAndFirstBandReadAreDistinctAndBounded()
+    {
+        const string prefix = "2026-12-19 11:00:01.000 [INF] [Taskbar] Dock hide: ";
+        foreach (string kind in new[] { "flyoutHide", "flyoutCloak", "foregroundHide", "foregroundCloak" })
+        {
+            string body = kind + " ms=1320 checkMs=19 band=6";
+            var events = SupportDiagnostics.RecentEvents([prefix + body, prefix + body + " title=Private",
+                prefix + body + "\nprivate", prefix + body.Replace(kind, "Unknown"), prefix + body.Replace("1320","132000"),
+                prefix + body.Replace("19","190000"), prefix + body + "43"], Now);
+            Assert.AreEqual("12-19 11:00:01  dock.hide  signal=" + body, events.Single());
+        }
+    }
+
+    [TestMethod]
     public void Bug1405_ShellBandDiagnosticsUseOnlyKnownTransitions()
     {
         const string prefix = "2026-12-19 11:00:01.000 [INF] [Taskbar] Dock band: ";

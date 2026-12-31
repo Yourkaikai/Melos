@@ -62,6 +62,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
         _isUnloaded = false;
         AttachListeners();
         UpdateFolderRow();
+        UpdateSpwRow();
         UpdateChoiceRow(_mediaSessionService.CurrentSnapshot, force: true);
         CheckSubmittedTrack(_mediaSessionService.CurrentSnapshot);
         UpdateLocalizedFallbackText();
@@ -73,6 +74,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
     {
         _isUnloaded = true;
         DetachListeners();
+        CloseSpwEditor();
         CloseComparison();
         ResetShareLookup();
     }
@@ -85,6 +87,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
         _listenersAttached = true;
         _mediaSessionService.SnapshotChanged += OnSnapshotChanged;
         SettingsManager.SettingsChanged += OnChoiceSettingsChanged;
+        _mediaSessionService.SpwStatusChanged += UpdateSpwRow;
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         Translations.LanguageChanged += OnLanguageChanged;
     }
@@ -97,6 +100,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
         _listenersAttached = false;
         _mediaSessionService.SnapshotChanged -= OnSnapshotChanged;
         SettingsManager.SettingsChanged -= OnChoiceSettingsChanged;
+        _mediaSessionService.SpwStatusChanged -= UpdateSpwRow;
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         Translations.LanguageChanged -= OnLanguageChanged;
     }
@@ -117,6 +121,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
             if (_isUnloaded) return;
             UpdateChoiceRow(_mediaSessionService.CurrentSnapshot, force: true);
             UpdateFolderRow();
+            UpdateSpwRow();
             if (_comparison is not null) RenderChoices();
         });
 
@@ -192,6 +197,7 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
 
     private void OnSnapshotChanged(object? sender, MediaSnapshot snapshot)
     {
+        if (SettingsManager.Current.SpwLyrics.Enabled) UpdateSpwRow();
         UpdateChoiceRow(snapshot);
         if (!CheckSubmittedTrack(snapshot)) return;
         if ((_activeShareLookup?.Generation ?? _retryShareGeneration) is long generation &&

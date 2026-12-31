@@ -670,6 +670,18 @@ public sealed class SettingsPersistenceService : IDisposable
     // list that was actually shown, without deleting or enabling items the user never edited.
     private static void MergeListEdits(AppSettings before, AppSettings after, AppSettings saved, AppSettings merged)
     {
+        // The temporary fallback can omit folders on disk. Do not overwrite
+        // those entries or extend consent for reading their audio tags.
+        if (!before.LyricsFolders.SequenceEqual(after.LyricsFolders, StringComparer.OrdinalIgnoreCase) ||
+            before.PreferEmbeddedLyrics != after.PreferEmbeddedLyrics)
+        {
+            merged.LyricsFolders = MergeMembers(before.LyricsFolders, after.LyricsFolders, saved.LyricsFolders,
+                StringComparer.OrdinalIgnoreCase);
+            merged.PreferEmbeddedLyrics = after.PreferEmbeddedLyrics &&
+                !merged.LyricsFolders.Except(after.LyricsFolders, StringComparer.OrdinalIgnoreCase).Any();
+        }
+        // The protected token grants access to one port. Never merge its fields independently.
+        if (before.SpwLyrics != after.SpwLyrics) merged.SpwLyrics = after.SpwLyrics;
         // Startup never exposes launch targets from a backup. All visible entries are new:
         // keep the saved order, then the user's final order. Normalize also deduplicates Kind+Target.
         if (after.QuickLaunch.Entries is { Count: > 0 } additions)
@@ -1007,7 +1019,8 @@ public sealed class SettingsPersistenceService : IDisposable
                 typeof(TEnum) == typeof(ApplicationThemeMode) ? ApplicationThemeMode.Automatic :
                 typeof(TEnum) == typeof(ApplicationBackdropMode) ? AppearanceSettings.Default.BackdropMode :
                 typeof(TEnum) == typeof(WheelAction) ? WheelAction.CurrentApplicationVolume :
-                typeof(TEnum) == typeof(PlayerClickAction) ? PlayerClickAction.OpenFullPanel :
+                // Each click region owns its fallback. Unknown gap/spectrum options must stay inert.
+                typeof(TEnum) == typeof(PlayerClickAction) ? (PlayerClickAction)(-1) :
                 typeof(TEnum) == typeof(InteractionModifier) ? InteractionModifier.Shift :
                 typeof(TEnum) == typeof(TrayClickAction) ? TrayClickAction.OpenAudioControl :
                 typeof(TEnum) == typeof(TaskbarInformationDensity) ? TaskbarInformationDensity.Balanced :

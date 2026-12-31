@@ -44,15 +44,14 @@ public sealed class TaskbarRestLayoutPolicyTests
         new(false, idleComponents, true, true, true, true, true);
 
     /// <summary>
-    /// 封面与媒体文字固定在媒体栏最前面，用户的排序只能作用在其余四个组件上；未列出的可排序组件按默认顺序补在后面
-    /// （新增组件因此不会在旧设置文件里消失），而混进列表里的固定头组件被忽略。
-    /// The artwork and the media text are pinned to the front and the user's ordering only reaches the other four components; a reorderable
-    /// component missing from the list is appended in the default order (so a newly added one never vanishes from an older settings file), and a
-    /// pinned component that sneaks into the list is ignored.
+    /// 自定义封面与文字顺序，兼容旧版只保存按钮的列表。
+    /// Custom cover and text order with backward-compatible button-only lists.
     /// </summary>
     [TestMethod]
-    public void FixedHeadLeadsAndOnlyTheTailIsReorderable()
+    public void FullOrderPreservesArtworkAndTextPlacementAndLegacyListsKeepTheirLeadingPair()
     {
+        CollectionAssert.AreEqual(new[] { TaskbarRestComponent.Artwork, TaskbarRestComponent.MediaText, TaskbarRestComponent.Volume },
+            TaskbarRestLayoutPolicy.ResolveOrder([TaskbarRestComponent.Volume]).Take(3).ToArray());
         var resolved = TaskbarRestLayoutPolicy.ResolveOrder(
         [
             TaskbarRestComponent.MediaText,
@@ -64,9 +63,9 @@ public sealed class TaskbarRestLayoutPolicyTests
         CollectionAssert.AreEqual(
             new[]
             {
-                TaskbarRestComponent.Artwork,
                 TaskbarRestComponent.MediaText,
                 TaskbarRestComponent.Volume,
+                TaskbarRestComponent.Artwork,
                 TaskbarRestComponent.Spectrum,
                 TaskbarRestComponent.MediaControls,
                 TaskbarRestComponent.Favorite,

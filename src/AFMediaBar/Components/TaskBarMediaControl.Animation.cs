@@ -24,7 +24,9 @@ public partial class TaskBarMediaControl
 {
     private long _hoverRevealVersion;
     private long _songInfoCoverVersion;
-    private MotionProfile CurrentMotion => MotionPolicy.ResolveCurrent();
+    private MotionProfile CurrentMotion => ActiveSystemStyle is { Animations: false } or { HighContrast: true }
+        ? MotionPolicy.Resolve(MotionPolicy.Limit.WindowsAnimationsOff)
+        : MotionPolicy.ResolveCurrent();
 
     private void OnMotionPreferenceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -188,6 +190,9 @@ public partial class TaskBarMediaControl
 
             bool rowEnabled = enabled && _currentMode == WindowMode.Taskbar ||
                 (enabled || progressOnly) && IsFollowMarqueeElement(state.Element);
+            if (_currentMode == WindowMode.Taskbar && !SettingsManager.Current.TaskbarExperience.ScrollLongTitles &&
+                (ReferenceEquals(state.Element, SongTitle) || ReferenceEquals(state.Element, SongArtist)))
+                rowEnabled = false;
             anyAdvancing |= ConfigureMarqueeText(state, rowEnabled && IsMarqueeRowVisible(state.Element), elementWidth);
         }
 
@@ -235,12 +240,19 @@ public partial class TaskBarMediaControl
         if (ReferenceEquals(element, SongLyrics) && SongLyricsPanel.Visibility == Visibility.Visible)
             state.Base = ResolveFittingLyricText(available);
 
+        bool staticNext = ReferenceEquals(element, SongLyricsSecondary) && IsStaticNextLineSecondary;
+        if (staticNext) state.Base = _secondaryLyric;
         state.RightToLeft = KineticLyricPresenter.UseRtlShaping(state.Base);
+        bool anchorRight = staticNext && state.RightToLeft;
+        if (ReferenceEquals(element, SongLyricsSecondary))
+            element.HorizontalAlignment = anchorRight ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
         var measured = MeasureMarqueeWidth(state);
+        if (staticNext && measured > available)
+            state.Alignment = state.RightToLeft ? TextAlignment.Right : TextAlignment.Left;
         var overflow = enabled && available > 0
             ? TaskbarExperiencePolicy.CalculateMarqueeOverflow(measured, available)
             : 0;
-        var canScroll = overflow > 1 && state.Base.Length > 0;
+        var canScroll = !staticNext && overflow > 1 && state.Base.Length > 0;
         var lyricFrozenByPause = IsLyricMarqueeElement(element) && !BelievedPlaying;
         var followsTimeline = canScroll && IsFollowMarqueeElement(element);
         var heldProgress = followsTimeline && lyricFrozenByPause ? ResolveCurrentLyricProgress() : null;
@@ -297,15 +309,18 @@ public partial class TaskBarMediaControl
                                     !_isVertical &&
                                     !SystemParameters.HighContrast &&
                                     overflowsRight &&
-                                    (ReferenceEquals(element, SongLyrics) || ReferenceEquals(element, SongTitle));
+                                    (ReferenceEquals(element, SongLyrics) || ReferenceEquals(element, SongTitle) && SettingsManager.Current.TaskbarExperience.ScrollLongTitles);
             // A subpixel overhang can cross the scroll threshold during a resize. Keep
             // the native lyric intact there too; an ellipsis would replace its last glyph.
             bool clipLyric = enabled && IsFollowMarqueeElement(element) && !SystemParameters.HighContrast;
-            var targetTrimming = dissolveOverflow || clipLyric ? TextTrimming.None : TextTrimming.CharacterEllipsis;
+            var targetTrimming = staticNext || dissolveOverflow || clipLyric ? TextTrimming.None : TextTrimming.CharacterEllipsis;
             if (element.TextTrimming != targetTrimming)
                 element.TextTrimming = targetTrimming;
-            if (Math.Abs(element.Width - available) > 0.01)
-                element.Width = available;
+            // WPF clips an overflowing single-line TextBlock at its physical left edge even
+            // with TextAlignment.Right. Give the RTL line its natural width and anchor its box.
+            double textWidth = anchorRight ? Math.Max(Math.Ceiling(measured), available) : available;
+            if (Math.Abs(element.Width - textWidth) > 0.01)
+                element.Width = textWidth;
             if (element.TextAlignment != state.Alignment)
                 element.TextAlignment = state.Alignment;
             foreach (var (mirrored, _) in state.MirroredLayers)
@@ -320,7 +335,7 @@ public partial class TaskBarMediaControl
                     mirrored.SetCurrentValue(TextBlock.TextAlignmentProperty, state.Alignment);
             }
             ApplyMarqueeOffset(state);
-            UpdateOverflowEdgeFade(state, available, overflowsLeft: false, overflowsRight);
+            UpdateOverflowEdgeFade(state, available, overflowsLeft: false, overflowsRight && dissolveOverflow);
             return false;
         }
 
@@ -1078,12 +1093,12 @@ public partial class TaskBarMediaControl
     /// 入场动画：标题/艺术家变化时触发淡入和左滑效果。
     /// Entrance animation: fade-in and left-slide effect when title/artist changes.
     /// </summary>
-    private void AnimateEntrance()
+    private void AnimateEntrance(bool immediate = false)
     {
         try
         {
             var motion = CurrentMotion;
-            if (!motion.UseTransitions)
+            if (immediate || !motion.UseTransitions)
             {
                 SongInfoStackPanel.BeginAnimation(OpacityProperty, null);
                 SongInfoStackPanel.Opacity = _isTaskbarHoverVisible ? TaskbarCoveredOpacity : 1;
@@ -1726,9 +1741,11 @@ public partial class TaskBarMediaControl
         bool isSolidColor = useGlassShell && bgMode == CapsuleBackgroundMode.SolidColor;
         bool isFrostedGlass = useGlassShell && bgMode == CapsuleBackgroundMode.FrostedGlass;
         bool hasAlbumColorPill = bgMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null;
-        SolidCapsuleVisualStyle? solidStyle = isSolidColor
+        SolidCapsuleVisualStyle? solidStyle = isSolidColor && ActiveSystemStyle is { } system
+            ? SystemShell(system, isHovered)
+            : isSolidColor
             ? ResolveSolidCapsuleStyle(experience.CapsuleSolidColor, experience.CapsuleSolidOpacityPercent, isPlaying, isHovered,
-                SettingsManager.Current.Appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic ? SolidCapsuleBackdrop : null)
+                EffectiveInkMode == PlayerForegroundMode.Automatic ? SolidCapsuleBackdrop : null)
             : null;
         FrostedCapsuleVisualStyle? frostedStyle = isFrostedGlass
             ? ResolveFrostedCapsuleStyle(!_isDarkAppearance, experience.CapsuleFrostedIntensityPercent, isPlaying, isHovered)
@@ -1779,7 +1796,7 @@ public partial class TaskBarMediaControl
         }
 
         SyncCapsuleShellGeometry();
-        CapsuleShellHost.Visibility = useGlassShell && !IsTaskbarCorner ? Visibility.Visible : Visibility.Collapsed;
+        CapsuleShellHost.Visibility = useGlassShell && !CornerHidesBackground ? Visibility.Visible : Visibility.Collapsed;
         bool useGradientGlass = useGlassShell && !isSolidColor && !isFrostedGlass && (_isDarkAppearance || _capsuleField.HasValue);
         CapsuleShellFill.Fill = isFrostedGlass
             ? EnsureFrostedFillBrush()
@@ -1796,7 +1813,7 @@ public partial class TaskBarMediaControl
             targetStrokeOpacity,
             TimeSpan.FromMilliseconds(lightEngaged ? 180 : 240), !immediate && animateRim);
 
-        double progressOpacity = SystemParameters.HighContrast || _isProgressRailHovered || _isProgressScrubbing
+        double progressOpacity = SystemParameters.HighContrast || ActiveSystemStyle is not null || _isProgressRailHovered || _isProgressScrubbing
             ? 1.0
             : CapsuleGlowPolicy.ResolveProgressRailOpacity(isPlaying, lightEngaged);
         GlassControlMotion.Animate(TaskbarRestProgress, OpacityProperty, progressOpacity,
@@ -1804,7 +1821,7 @@ public partial class TaskBarMediaControl
 
         if (Resources["TaskbarRestProgressGlowBrush"] is Brush progressGlowBrush && !progressGlowBrush.IsFrozen)
         {
-            double targetRailGlow = SystemParameters.HighContrast || !CurrentMotion.UseDecorativeEffects
+            double targetRailGlow = SystemParameters.HighContrast || ActiveSystemStyle is not null || !CurrentMotion.UseDecorativeEffects
                 ? 0.0
                 : CapsuleGlowPolicy.ResolveProgressRailGlowOpacity(isPlaying, lightEngaged || _isProgressRailHovered || _isProgressScrubbing, _isDarkAppearance);
             GlassControlMotion.Animate(progressGlowBrush, Brush.OpacityProperty, targetRailGlow,
@@ -1868,7 +1885,7 @@ public partial class TaskBarMediaControl
                     // 透明模式（默认，兼容 TranslucentTB）及无封面兜底：不铺厚重底色，仅悬停时给极轻的微光反馈；
                     // 若用户强行指定了与任务栏相反的文字极性，则仍保留可读底衬避免字迹隐身。
                     bool needsForcedInkContrast = _capsuleField is { } field &&
-                        SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic &&
+                        EffectiveInkMode != PlayerForegroundMode.Automatic &&
                         field.IsLightSurface == _taskbarBackdropIsDark;
                     glassOpacity = needsForcedInkContrast
                         ? 0.88
@@ -1945,7 +1962,7 @@ public partial class TaskBarMediaControl
         var along = double.IsFinite(CapsuleRimGlow.SourcePosition) ? CapsuleRimGlow.SourcePosition : 0.12;
         var center = _isVertical ? new Point(0.12, along) : new Point(along, 0.12);
         CapsuleDarkGlass.Center = CapsuleDarkGlass.GradientOrigin = center;
-        var bgMode = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
+        var bgMode = SurfaceExperience.CapsuleBackgroundMode;
         double spread = bgMode == CapsuleBackgroundMode.AlbumColor
             ? 0.98
             : (_capsuleField.HasValue ? 0.66 : 0.92);
@@ -1957,6 +1974,12 @@ public partial class TaskBarMediaControl
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(UpdateArtworkSpin); return; }
         if (SongImageSpin is null) return;
+        if (KeepCoverStill)
+        {
+            StopArtworkSpinForUnload();
+            ResetCoverTurn();
+            return;
+        }
 
         if (!IsLoaded || !IsVisible || !_isConnected || !SongImageBorder.IsVisible || !ArtworkSpinPolicy.ShouldSpin(
                 true, SongImage?.ImageSource is not null, CurrentMotion.UseContinuousMotion, IsAdvancePruned))
@@ -2144,8 +2167,8 @@ public partial class TaskBarMediaControl
             return;
 
         if (!IsLoaded || !IsVisible || !_isConnected || !CurrentMotion.UseContinuousMotion || IsAdvancePruned ||
-            IsTaskbarCorner || _currentMode != WindowMode.Taskbar || !AmbientGlow.IsVisible ||
-            !SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled)
+            CornerHidesBackground || _currentMode != WindowMode.Taskbar || !AmbientGlow.IsVisible ||
+            !SurfaceExperience.CapsuleRimLightEnabled)
         {
             StopAmbientGlowFlowForUnload();
             AmbientGlowDrift.X = AmbientGlowDrift.Y = 0;

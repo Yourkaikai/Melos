@@ -346,6 +346,43 @@ public sealed class PerfAlignmentAndCommunityPrTests
         }
     }
 
+    [STATestMethod]
+    public void Pr12_FrozenCacheKeepsTheDecodedPixelsButNotTheEncodedArray()
+    {
+        ArtworkLoader.ClearCache();
+        try
+        {
+            var (original, expected, hash) = DecodeWithoutRetainingInput();
+            GC.Collect();
+            Assert.IsFalse(original.IsAlive);
+            Assert.IsTrue(ArtworkLoader.TryGetCachedThumbnail(hash, out var image));
+            byte[] result = new byte[expected.Length];
+            image!.CopyPixels(result, 64 * 4, 0);
+            CollectionAssert.AreEqual(expected, result);
+        }
+        finally { ArtworkLoader.ClearCache(); }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static (WeakReference, byte[], int) DecodeWithoutRetainingInput()
+        {
+            var png = CreateSyntheticPngBytes();
+            var baseline = new BitmapImage();
+            baseline.BeginInit();
+            baseline.CacheOption = BitmapCacheOption.OnLoad;
+            baseline.DecodePixelWidth = 64;
+            using var input = new MemoryStream(png, writable: false);
+            baseline.StreamSource = input;
+            baseline.EndInit();
+            baseline.Freeze();
+            var pixels = new byte[64 * 64 * 4];
+            baseline.CopyPixels(pixels, 64 * 4, 0);
+            var encoded = png.ToArray();
+            var (image, hash) = ArtworkLoader.DecodeThumbnailBytes(encoded, 64, true, CancellationToken.None);
+            Assert.IsNotNull(image);
+            return (new WeakReference(encoded), pixels, hash);
+        }
+    }
+
     private static byte[] CreateSyntheticPngBytes()
     {
         var wb = new WriteableBitmap(256, 256, 96, 96, PixelFormats.Bgra32, null);
@@ -374,6 +411,26 @@ public sealed class PerfAlignmentAndCommunityPrTests
         Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner("TrafficMonitorHelper", slot, tray));
         slot.Top = 921;
         Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner("TrafficMonitor", slot, tray));
+    }
+
+    [TestMethod]
+    public void Pr15_TickerReservationKeepsTheCapsuleOutOfTheReportedLeftHandSlot()
+    {
+        var tray = new NativeMethods.RECT { Top = 2088, Bottom = 2160, Right = 3840 };
+        var ticker = tray;
+        ticker.Left = 9;
+        ticker.Right = 279;
+        Assert.IsTrue(TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner("BtcTaskbar.exe", ticker, tray));
+        Assert.IsTrue(TaskbarOverlayRangePolicy.TryResolve(ticker, tray, LayoutOrientation.Horizontal, out var area));
+        Assert.AreEqual(new TaskbarPrimaryRange(9, 279), area);
+        var gaps = TaskbarFreeRangeCalculator.Calculate(3840, [area, new(1340, 2500), new(3100, 3840)], 9, 6);
+        var side = TaskbarAutoPositionPolicy.Resolve(TaskbarEdge.Bottom, true, gaps, 450, 3840, 1.5);
+        var selected = TaskbarFreeRangeCalculator.Select(gaps, side, 450);
+        Assert.AreEqual(TaskbarBarPosition.Start, side);
+        Assert.IsTrue(selected.Start >= area.End && selected.End <= 1340);
+        Assert.IsFalse(TaskbarWindow.FreeCorner(selected, 1.5, 54));
+        ticker.Top--;
+        Assert.IsFalse(TaskbarOverlayOwnerPolicy.IsAllowedOverlayOwner("BtcTaskbar.exe", ticker, tray));
     }
 
     [TestMethod]
@@ -431,6 +488,20 @@ public sealed class PerfAlignmentAndCommunityPrTests
             "SearchHost.exe",
             new NativeMethods.RECT { Left = 48, Top = 1032, Right = 248, Bottom = 1080 },
             horizontalTaskbar));
+    }
+
+    [TestMethod]
+    public void Bug1429_DockedSpectrumNeverReadsTheEndpointOrResetsUnrelatedVisuals()
+    {
+        var windows = Path.Combine(FindRepoRoot(), "src", "AFMediaBar", "Views", "Windows");
+        var code = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.xaml.cs"));
+        string sample = code[code.IndexOf("private void SampleTaskbarAudio", StringComparison.Ordinal)..
+                             code.IndexOf("private static bool TakeAudioSampleSlot", StringComparison.Ordinal)];
+        StringAssert.Contains(sample, "GetTaskbarSpectrum(");
+        StringAssert.Contains(sample, "_audioMonitorService.GetSpectrum(");
+        StringAssert.Contains(sample, "_audioMonitorService.GetMusicBands(");
+        StringAssert.Contains(sample, "_audioMonitorService.GetMelodyBands(");
+        StringAssert.Contains(code, "MediaControl.ResetSpectrumPresentation()");
     }
 
     private static string FindRepoRoot()

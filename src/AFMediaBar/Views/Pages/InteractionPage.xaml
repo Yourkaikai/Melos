@@ -176,7 +176,49 @@
                                    Icon="{ui:SymbolIcon ArrowRight24}" Visibility="{Binding ViewModel.HasHiddenTarget, Converter={StaticResource AfBooleanToVisibilityConverter}}">
                             <TextBlock Text="{Binding ViewModel.HiddenTargetLabel}" TextWrapping="Wrap" />
                         </ui:Button>
+
                         <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.CoverPlayer.Description}"
+                            Icon="{ui:SymbolIcon MusicNote224}"
+                            Title="{DynamicResource Loc.Interaction.Row.CoverPlayer.Title}">
+                            <ui:ToggleSwitch x:Name="CoverPlayerToggle"
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.CoverPlayer.Title}"
+                                IsChecked="{Binding ViewModel.OpenPlayerOnCoverClick, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsCallout IsAccent="False" Symbol="Info24" Margin="0,6"
+                            Visibility="{Binding ViewModel.PanelDisabled, Converter={StaticResource AfBooleanToVisibilityConverter}}"
+                            Text="{DynamicResource Loc.Interaction.PanelDisabled}" />
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Interaction.Row.WholeCapsule.Description}"
+                            Icon="{ui:SymbolIcon CursorClick24}"
+                            Title="{DynamicResource Loc.Interaction.Row.WholeCapsule.Title}">
+                            <ui:ToggleSwitch x:Name="WholeCapsuleToggle"
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.WholeCapsule.Title}"
+                                IsChecked="{Binding ViewModel.WholeCapsuleClick, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Visibility="{Binding ViewModel.WholeCapsuleClick, Converter={StaticResource AfBooleanToVisibilityConverter}}"
+                            Icon="{ui:SymbolIcon CursorClick24}"
+                            Title="{DynamicResource Loc.Interaction.Row.CapsuleClick.Title}">
+                            <ComboBox x:Name="CapsuleClickPicker" AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.CapsuleClick.Title}"
+                                MinWidth="200"
+                                SelectedValue="{Binding ViewModel.CapsuleAction, Mode=TwoWay}"
+                                SelectedValuePath="Tag">
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.PlayPause}" Tag="{x:Static settings:PlayerClickAction.TogglePlayPause}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.ActivateSourceApplication}" Tag="{x:Static settings:PlayerClickAction.ActivateSource}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.OpenFullPanel}" Tag="{x:Static settings:PlayerClickAction.OpenFullPanel}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}" Tag="{x:Static settings:PlayerClickAction.OpenFullscreenLyrics}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:PlayerClickAction.Disabled}" />
+                            </ComboBox>
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Visibility="{Binding ViewModel.SeparateClicks, Converter={StaticResource AfBooleanToVisibilityConverter}}"
                             Icon="{ui:SymbolIcon Play24}"
                             Title="{DynamicResource Loc.Interaction.Row.ArtworkClick.Title}">
                             <ComboBox x:Name="ArtworkClickPicker" AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.ArtworkClick.Title}"
@@ -192,6 +234,7 @@
                         </components:SettingsRow>
 
                         <components:SettingsRow
+                            Visibility="{Binding ViewModel.SeparateClicks, Converter={StaticResource AfBooleanToVisibilityConverter}}"
                             Icon="{ui:SymbolIcon TextQuote24}"
                             Title="{DynamicResource Loc.Interaction.Row.TextClick.Title}">
                             <ComboBox x:Name="TextClickPicker" AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.TextClick.Title}"
@@ -204,6 +247,47 @@
                                 <ComboBoxItem Content="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}" Tag="{x:Static settings:PlayerClickAction.OpenFullscreenLyrics}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:PlayerClickAction.Disabled}" />
                             </ComboBox>
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Visibility="{Binding ViewModel.SeparateClicks, Converter={StaticResource AfBooleanToVisibilityConverter}}"
+                            Icon="{ui:SymbolIcon MusicNote224}"
+                            Title="{DynamicResource Loc.Interaction.Row.SpectrumClick.Title}">
+                            <ComboBox x:Name="SpectrumClickPicker" AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.SpectrumClick.Title}"
+                                MinWidth="200"
+                                SelectedValue="{Binding ViewModel.SpectrumAction, Mode=TwoWay}"
+                                SelectedValuePath="Tag">
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.PlayPause}" Tag="{x:Static settings:PlayerClickAction.TogglePlayPause}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.ActivateSourceApplication}" Tag="{x:Static settings:PlayerClickAction.ActivateSource}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.OpenFullPanel}" Tag="{x:Static settings:PlayerClickAction.OpenFullPanel}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}" Tag="{x:Static settings:PlayerClickAction.OpenFullscreenLyrics}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:PlayerClickAction.Disabled}" />
+                            </ComboBox>
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Visibility="{Binding ViewModel.SeparateClicks, Converter={StaticResource AfBooleanToVisibilityConverter}}"
+                            Icon="{ui:SymbolIcon CursorClick24}"
+                            Title="{DynamicResource Loc.Interaction.Row.GapClick.Title}">
+                            <ComboBox x:Name="GapClickPicker" AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.GapClick.Title}"
+                                MinWidth="200"
+                                SelectedValue="{Binding ViewModel.GapAction, Mode=TwoWay}"
+                                SelectedValuePath="Tag">
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.PlayPause}" Tag="{x:Static settings:PlayerClickAction.TogglePlayPause}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.ActivateSourceApplication}" Tag="{x:Static settings:PlayerClickAction.ActivateSource}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.OpenFullPanel}" Tag="{x:Static settings:PlayerClickAction.OpenFullPanel}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}" Tag="{x:Static settings:PlayerClickAction.OpenFullscreenLyrics}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:PlayerClickAction.Disabled}" />
+                            </ComboBox>
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Icon="{ui:SymbolIcon Dismiss24}"
+                            Title="{DynamicResource Loc.Interaction.Row.CloseOnSecondClick.Title}">
+                            <ui:ToggleSwitch x:Name="CloseOnSecondClickToggle"
+                                AutomationProperties.Name="{DynamicResource Loc.Interaction.Row.CloseOnSecondClick.Title}"
+                                IsChecked="{Binding ViewModel.CloseOnSecondClick, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
                         </components:SettingsRow>
 
                         <components:SettingsRow

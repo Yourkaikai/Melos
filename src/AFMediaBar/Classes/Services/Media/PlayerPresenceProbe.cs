@@ -7,7 +7,7 @@ namespace AFMediaBar.Classes.Services;
 // unbounded time. Never wait for it on the taskbar dispatcher, even at idle
 // priority. One scan per owner, on demand only, without a polling timer.
 internal sealed class PlayerPresenceProbe<T>(
-    Dispatcher dispatcher, Func<T> scan, TimeSpan? timeout = null, bool notifyUnavailable = false) : IDisposable where T : class
+    Dispatcher dispatcher, Func<T?> scan, TimeSpan? timeout = null, bool notifyUnavailable = false) : IDisposable where T : class
 {
     private static readonly TimeSpan FreshFor = TimeSpan.FromSeconds(1);
     private readonly TimeSpan _timeout = timeout ?? TimeSpan.FromSeconds(2);
@@ -45,7 +45,7 @@ internal sealed class PlayerPresenceProbe<T>(
         return null;
     }
 
-    private static Task<T?> RunScan(Func<T> read) => Task.Run(() =>
+    private static Task<T?> RunScan(Func<T?> read) => Task.Run(() =>
     {
         try { return read(); }
         catch (Exception ex)

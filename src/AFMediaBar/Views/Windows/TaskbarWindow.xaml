@@ -128,6 +128,7 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                             </Grid>
                         </Border>
@@ -148,26 +149,33 @@
                          Header="{DynamicResource Loc.Quick.Album}" ToolTip="{DynamicResource Loc.Common.CapsuleAlbumBackground}" />
             <ui:MenuItem Grid.Row="1" Grid.Column="3" Tag="SolidColor" Style="{StaticResource MaterialAction}"
                          Header="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidColor}" />
-            <ui:MenuItem x:Name="CapsuleSpectrumMenuItem" Grid.Row="2" Grid.ColumnSpan="2"
+            <ui:MenuItem x:Name="CornerBackgroundMenuItem" Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+                         Header="{DynamicResource Loc.Quick.CornerBackground}" Icon="{ui:SymbolIcon PaintBrush24, FontSize=16}"
+                         ToolTip="{DynamicResource Loc.DisplayModes.Bar.ShowCornerBackground.Hint}" IsCheckable="True"
+                         Visibility="Collapsed" Click="CornerBackgroundMenuItem_Click" />
+            <ui:MenuItem x:Name="LeaveCornerMenuItem" Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+                         Header="{DynamicResource Loc.Quick.LeaveCorner}" Icon="{ui:SymbolIcon ArrowUndo24, FontSize=16}"
+                         Visibility="Collapsed" Click="LeaveCornerMenuItem_Click" />
+            <ui:MenuItem x:Name="CapsuleSpectrumMenuItem" Grid.Row="3" Grid.ColumnSpan="2"
                          Header="{DynamicResource Loc.Quick.Spectrum}" ToolTip="{DynamicResource Loc.Media.Spectrum.Visible.Title}"
                          Icon="{ui:SymbolIcon DataBarVertical24, FontSize=16}" Style="{StaticResource QuickAction}"
                          IsCheckable="True" StaysOpenOnClick="True" Click="CapsuleComponentMenuItem_Click" />
-            <ui:MenuItem x:Name="CapsuleFavoriteMenuItem" Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="2"
+            <ui:MenuItem x:Name="CapsuleFavoriteMenuItem" Grid.Row="3" Grid.Column="2" Grid.ColumnSpan="2"
                          Header="{DynamicResource Loc.Quick.Favorite}" ToolTipService.ShowOnDisabled="True"
                          Icon="{ui:SymbolIcon Heart24, FontSize=16}" Style="{StaticResource QuickAction}"
                          IsCheckable="True" StaysOpenOnClick="True" Click="CapsuleComponentMenuItem_Click" />
-            <ui:MenuItem x:Name="CapsuleStageMenuItem" Grid.Row="3" Grid.ColumnSpan="2"
+            <ui:MenuItem x:Name="CapsuleStageMenuItem" Grid.Row="4" Grid.ColumnSpan="2" ToolTipService.ShowOnDisabled="True"
                          Header="{DynamicResource Loc.Quick.Stage}" ToolTip="{DynamicResource Loc.Common.CapsuleKineticStage}"
                          Icon="{ui:SymbolIcon Sparkle24, FontSize=16}" Style="{StaticResource QuickAction}"
                          IsCheckable="True" StaysOpenOnClick="True" Click="CapsuleStageMenuItem_Click" />
-            <ui:MenuItem Grid.Row="3" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem Grid.Row="4" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Common.Settings}" Icon="{ui:SymbolIcon Settings24, FontSize=16}"
                          Command="{Binding OpenSettingsCommand}" />
-            <ui:MenuItem x:Name="SessionsMenuItem" Grid.Row="4" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="SessionsMenuItem" Grid.Row="5" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          IsEnabled="{Binding HasItems, RelativeSource={RelativeSource Self}}"
                          Header="{DynamicResource Loc.Quick.Player}" AutomationProperties.Name="{DynamicResource Loc.Common.SwitchMediaSource}"
                          Icon="{ui:SymbolIcon MusicNote224, FontSize=16}" />
-            <ui:MenuItem x:Name="MoreActionsMenuItem" Grid.Row="4" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="MoreActionsMenuItem" Grid.Row="5" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Quick.More}" Icon="{ui:SymbolIcon MoreHorizontal24, FontSize=16}">
                 <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}"
                              Icon="{ui:SymbolIcon PlugConnected24, FontSize=15}" Command="{Binding ReconnectMediaSessionCommand}" />
@@ -177,19 +185,19 @@
                 <ui:MenuItem Header="{DynamicResource Loc.Common.Exit}" Icon="{ui:SymbolIcon Power24, FontSize=15}"
                              Command="{Binding ExitApplicationCommand}" />
             </ui:MenuItem>
-            <ui:MenuItem x:Name="FullscreenLyricsMenuItem" Grid.Row="5" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="FullscreenLyricsMenuItem" Grid.Row="6" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Quick.FullscreenLyrics}" Icon="{ui:SymbolIcon FullScreenMaximize20, FontSize=16}"
                          AutomationProperties.Name="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}"
                          Click="FullscreenLyricsMenuItem_Click" />
-            <ui:MenuItem x:Name="IdentifySongMenuItem" Grid.Row="5" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="IdentifySongMenuItem" Grid.Row="6" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Quick.IdentifySong}" Icon="{ui:SymbolIcon Open24, FontSize=15}"
                          ToolTip="{DynamicResource Loc.Quick.IdentifySongHint}" AutomationProperties.HelpText="{DynamicResource Loc.Quick.IdentifySongHint}"
                          Click="IdentifySongMenuItem_Click" />
-            <ui:MenuItem x:Name="GameModeMenuItem" Grid.Row="6" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="GameModeMenuItem" Grid.Row="7" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.DisplayModes.GameCapsule.Mode.Title}" Icon="{ui:SymbolIcon Games24, FontSize=16}"
                          ToolTip="{DynamicResource Loc.DisplayModes.GameCapsule.Mode.Description}" IsCheckable="True"
                          Click="GameModeMenuItem_Click" />
-            <ui:MenuItem x:Name="QuickOpenMenuItem" Grid.Row="6" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
+            <ui:MenuItem x:Name="QuickOpenMenuItem" Grid.Row="7" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource QuickAction}"
                          Header="{DynamicResource Loc.Quick.Launch}" Icon="{ui:SymbolIcon Open24, FontSize=15}"
                          ToolTip="{DynamicResource Loc.Common.QuickOpen}" AutomationProperties.Name="{DynamicResource Loc.Common.QuickOpen}"
                          Visibility="Collapsed" />
@@ -203,8 +211,8 @@
                                       PreviewMouseMove="MediaControl_PreviewMouseMove"
                                       PreviewMouseLeftButtonUp="MediaControl_PreviewMouseLeftButtonUp"
                                       LostMouseCapture="MediaControl_LostMouseCapture" />
-        <!-- A non-zero alpha is required for hit testing on a layered window. -->
-        <Button x:Name="CornerTarget" Visibility="Collapsed" Focusable="False" IsTabStop="False"
+        <!-- Keep the last screen pixel clickable outside the curve, behind any visible album or control. -->
+        <Button x:Name="CornerTarget" Panel.ZIndex="-1" Visibility="Collapsed" Focusable="False" IsTabStop="False"
                 Style="{x:Null}" Width="12" Height="12" Cursor="Hand"
                 AutomationProperties.Name="{DynamicResource Loc.Quick.Expand}" Click="CornerTarget_Click">
             <Button.Template>

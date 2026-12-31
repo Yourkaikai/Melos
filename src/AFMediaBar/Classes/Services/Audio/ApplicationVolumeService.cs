@@ -62,7 +62,7 @@ public sealed partial class ApplicationVolumeService
     /// 枚举所有处于活动输出状态（<c>AudioSessionStateActive</c>）的音频进程名；不提取图标，避免诊断路径触发 GDI+ 与缓存增长。
     /// Enumerates process names that currently own an active (<c>AudioSessionStateActive</c>) WASAPI render session without extracting icons.
     /// </summary>
-    public IReadOnlyCollection<string> GetActiveAudioProcessNames() => GetActiveAudioProcessNames(null);
+    public IReadOnlyCollection<string> GetActiveAudioProcessNames() => GetActiveAudioProcessNames(null) ?? [];
 
     // The spectrum fallback must not guess between unrelated processes or capture a browser.
     // Use the existing output-session walk without icons, and never queue behind a volume operation.
@@ -98,14 +98,23 @@ public sealed partial class ApplicationVolumeService
         (!name.Equals("Spotify", StringComparison.OrdinalIgnoreCase) && !MediaSourceKindPolicy.IsBrowser(name)) ||
         (!muted && level > 0);
 
-    internal IReadOnlyCollection<string> GetActiveAudioProcessNames(Dictionary<uint, string>? activeById,
-        bool verifyBrowserOutput = false)
+    // Keep verified output on working devices. Silence, however, is only
+    // conclusive when the walk could check every endpoint and session.
+    internal sealed class ProcessActivity() : HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        if (!Monitor.TryEnter(_gate, TimeSpan.FromMilliseconds(750))) return [];
+        internal bool Complete { get; set; } = true;
+        internal bool AccessDenied { get; init; }
+        internal bool? Check(string name) => Contains(name) ? true : Complete ? false : null;
+    }
+
+    internal ProcessActivity? GetActiveAudioProcessNames(Dictionary<uint, string>? activeById,
+        bool verifyBrowserOutput = false, bool waitForVolumeGate = true)
+    {
+        if (!Monitor.TryEnter(_gate, waitForVolumeGate ? 750 : 0)) return null;
         try
         {
-            var activeProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            ForEachSession((processId, processName, _, _, _, state, level, muted, _) =>
+            var activeProcesses = new ProcessActivity();
+            activeProcesses.Complete = ForEachSession((processId, processName, _, _, _, state, level, muted, _) =>
             {
                 if (processId != 0 &&
                     state == AudioSessionState.Active &&
@@ -274,11 +283,12 @@ public sealed partial class ApplicationVolumeService
         finally { Monitor.Exit(_gate); }
     }
 
-    private void ForEachSession(Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor,
+    private bool ForEachSession(Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor,
         CancellationToken cancellation = default)
     {
         object? enumeratorObject = null;
         IMMDeviceCollection? devices = null;
+        bool complete = true;
         try
         {
             var type = Type.GetTypeFromCLSID(DeviceEnumeratorClassId, throwOnError: true)!;
@@ -296,11 +306,12 @@ public sealed partial class ApplicationVolumeService
                 {
                     Marshal.ThrowExceptionForHR(devices.Item(deviceIndex, out device));
                     cancellation.ThrowIfCancellationRequested();
-                    ForEachSessionOnDevice(device, visitor, cancellation);
+                    complete &= ForEachSessionOnDevice(device, visitor, cancellation);
                 }
                 catch (COMException)
                 {
                     // 切换或断开设备时端点可能在枚举期间失效。 / An endpoint may disappear during enumeration while devices switch or disconnect.
+                    complete = false;
                 }
                 finally
                 {
@@ -313,15 +324,17 @@ public sealed partial class ApplicationVolumeService
             Release(devices);
             Release(enumeratorObject);
         }
+        return complete;
     }
 
-    private void ForEachSessionOnDevice(
+    private bool ForEachSessionOnDevice(
         IMMDevice device,
         Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor,
         CancellationToken cancellation)
     {
         object? managerObject = null;
         IAudioSessionEnumerator? sessions = null;
+        bool complete = true;
         try
         {
             var managerId = AudioSessionManager2Id;
@@ -374,6 +387,7 @@ public sealed partial class ApplicationVolumeService
                 catch (COMException)
                 {
                     // 枚举期间会话可能失效。 / Sessions may expire during enumeration.
+                    complete = false;
                 }
                 catch (InvalidCastException)
                 {
@@ -390,6 +404,7 @@ public sealed partial class ApplicationVolumeService
             Release(sessions);
             Release(managerObject);
         }
+        return complete;
     }
 
     internal static bool TryClassifySession(int processResult, int systemResult, ref uint processId)

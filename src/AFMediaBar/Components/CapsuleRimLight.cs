@@ -274,11 +274,15 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         // Use a pure vector clip (intersected with AvailablePaintBounds when present) instead of nested
         // PushOpacityMask calls so FollowContent width changes never allocate per-width D3D9Ex RT textures.
         Rect clippedPaintRect = AvailablePaintBounds.IsEmpty ? paintRect : Rect.Intersect(paintRect, AvailablePaintBounds);
-        if (_outsideClip is null || _outsideClipSize != RenderSize || _outsideClipBounds != clippedPaintRect)
+        // The tightly docked surface clips all layers to the live shell.
+        // Keep the soft half of the same stroke on the inside in this case.
+        bool inward = ReferenceEquals(Clip, ShellGeometry);
+        if (!inward && (_outsideClip is null || _outsideClipSize != RenderSize || _outsideClipBounds != clippedPaintRect))
         {
             var outer = clippedPaintRect.IsEmpty ? new RectangleGeometry(Rect.Empty) : new RectangleGeometry(clippedPaintRect);
             var outside = new CombinedGeometry(GeometryCombineMode.Exclude, outer,
-                new RectangleGeometry(shellBounds, Math.Min(radius, HostCornerRadius), Math.Min(radius, HostCornerRadius)));
+                _corners.HasValue ? ShellGeometry.CloneCurrentValue() :
+                    new RectangleGeometry(shellBounds, Math.Min(radius, HostCornerRadius), Math.Min(radius, HostCornerRadius)));
             outside.Freeze();
             _outsideClip = outside;
             _outsideClipSize = RenderSize;
@@ -286,7 +290,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         }
         using (var halo = _instrumentalHalo.Open())
         {
-            halo.PushClip(_outsideClip);
+            if (!inward) halo.PushClip(_outsideClip!);
             for (int i = 0; i < HaloFalloff.Length; i++)
             {
                 var (width, alpha) = HaloFalloff[i];
@@ -295,7 +299,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
                 halo.DrawGeometry(null, EnsureRoundJoinPen(ref _haloPens[i], _haloFalloffBrush, clampedWidth), ShellGeometry);
                 halo.Pop();
             }
-            halo.Pop();
+            if (!inward) halo.Pop();
         }
         drawing.DrawDrawing(_instrumentalHalo);
 
@@ -491,7 +495,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double radius = Math.Min(ActualWidth, ActualHeight) / 2;
         if (radius <= 0 || VocalFlow == 0) return;
         double length = Math.Max(ActualWidth, ActualHeight);
-        double perimeter = 2 * (length - 2 * radius) + 2 * Math.PI * radius;
+        double perimeter = _lastPoint > 0 ? _distances[_lastPoint] : 2 * (length - 2 * radius) + 2 * Math.PI * radius;
 
         if (!IsKineticStage)
         {
@@ -607,7 +611,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
     {
         double straight = Math.Max(0, length - 2 * radius);
         double turn = Math.PI * radius;
-        double perimeter = 2 * (straight + turn);
+        double perimeter = _lastPoint > 0 ? _distances[_lastPoint] : 2 * (straight + turn);
         // Late artwork can retint the glass without moving a phrase in flight.
         double anchor = _phraseOrigin ?? SourcePosition;
         double home = double.IsFinite(anchor) ? Math.Clamp(anchor * length - radius, 0, straight) : straight / 2;
@@ -1034,7 +1038,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         private double _lastStraight = double.NaN;
         private double _lastRadius = double.NaN;
         private bool _lastVertical;
-        private double _lastCorner;
+        private int _version;
 
         public Geometry? Update(CapsuleRimLight owner, double startAlong, double endAlong, double straight, double radius, bool vertical)
         {
@@ -1046,7 +1050,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             }
 
             if (_cachedGeometry is not null &&
-                _lastVertical == vertical && _lastCorner == owner.HostCornerRadius &&
+                _lastVertical == vertical && _version == owner._shellVersion &&
                 Math.Abs(straight - _lastStraight) < 0.05 &&
                 Math.Abs(radius - _lastRadius) < 0.05 &&
                 Math.Abs(startAlong - _lastStart) < 0.15 &&
@@ -1060,7 +1064,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             _lastStraight = straight;
             _lastRadius = radius;
             _lastVertical = vertical;
-            _lastCorner = owner.HostCornerRadius;
+            _version = owner._shellVersion;
 
             int steps = Math.Clamp((int)Math.Ceiling(span / 5.0), 3, 36);
             var geo = new StreamGeometry();

@@ -16,7 +16,16 @@ internal static class SupportDiagnostics
         @"^(?<time>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]{3} \[(?:INF|WRN|ERR)\] \[(?<tag>App|Watchdog|PanelOpen|QQSeek|Transport|Artwork|Perf|Prune|iTunes|Audio|LyricsLookup|Taskbar)\] (?<body>.+)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex DockBlock = new(
-        @"\ADock reorder blocked: sameBand=(True|False) visible=(True|False) safe=(True|False) awaiting=(True|False)\.\z",
+        @"\ADock reorder blocked: sameBand=(True|False) visible=(True|False) safe=(True|False) awaiting=(True|False)(?: band=([0-9]{1,2}) trayTop=(True|False) childTop=(True|False))?\.\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex DockReturn = new(
+        @"\ADock band: (returned|returnedInMelos) ms=([0-9]{1,5})\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex DockHide = new(
+        @"\ADock hide: (flyoutHide|flyoutCloak|foregroundHide|foregroundCloak) ms=([0-9]{1,5}) checkMs=([0-9]{1,5}) band=([0-9]{1,2})\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex DockSurface = new(
+        @"\ADock surface: (waiting|check|retry) band=([0-9]{1,2}) ms=([0-9]{1,5}) cycles=([0-9]{1,3}) order=(True|False) clip=(True|False) hit=(Unknown|Capsule|Tray|Other)(?: fg=(Unknown|Tray|Desktop|Melos|Shell|Other) trayTop=(True|False) childTop=(True|False))?\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Detail = new(
         @"\b(?:(?:elapsed|queueMs|dispatchMs|layoutMs|ageMs|waitMs|showMs|maxFps)=[0-9]{1,8}(?:ms|Hz)?|(?:cached|down|up|paused|visible|minimized|completed|battery|saver|rdp|retried)=(?:True|False)|(?:tier|prune)=(?:None|Idle|DisplayOff|Suspended|Minimal|Efficiency|Balanced|High)|lastPanel=(?:ClickQueued|ResumeFromIdle|CheckClickHost|ClickHostRejected|ProbePreparedIndependent|ProbePreparedChild|PreparedHostRejected|AwaitFirstFrame|FirstFrame|MotionResumed|ShownWithoutActivation|Closed|IdlePruned)|route=(?:smtc|netease-smtc|spotify-ambiguous|spotify-connect|spotify-smtc|selected-smtc|apple-smtc|qq-client|provider)|stage [0-9]|[0-9]{1,8} ms)\b",
@@ -110,7 +119,25 @@ internal static class SupportDiagnostics
                     var stage = body["Dock band: ".Length..];
                     records.Add(("dock.band", $"{time:MM-dd HH:mm:ss}  dock.band  stage={stage}"));
                 }
-                else if (body is "Dock recheck: order" or "Dock recheck: region" or "Dock recheck: visibility" or "Dock recheck: controls")
+                else if (DockReturn.Match(body) is { Success: true } returned)
+                    records.Add(("dock.band", $"{time:MM-dd HH:mm:ss}  dock.band  stage={returned.Groups[1].Value} ms={returned.Groups[2].Value}"));
+                else if (DockHide.Match(body) is { Success: true } hidden)
+                {
+                    var f = hidden.Groups;
+                    records.Add(("dock.hide", $"{time:MM-dd HH:mm:ss}  dock.hide  signal={f[1].Value} " +
+                        $"ms={f[2].Value} checkMs={f[3].Value} band={f[4].Value}"));
+                }
+                else if (DockSurface.Match(body) is { Success: true } surface)
+                {
+                    var f = surface.Groups;
+                    // A later successful check cannot evict the evidence of a failed return.
+                    string surfaceGroup = f[1].Value == "waiting" ? "dock.wait" :
+                        f[5].Value == "False" || f[6].Value == "False" || f[7].Value == "Tray" ? "dock.fault" : "dock.surface";
+                    string context = f[8].Success ? $" fg={f[8].Value} trayTop={f[9].Value} childTop={f[10].Value}" : "";
+                    records.Add((surfaceGroup, $"{time:MM-dd HH:mm:ss}  dock.surface  stage={f[1].Value} " +
+                        $"band={f[2].Value} ms={f[3].Value} cycles={f[4].Value} order={f[5].Value} clip={f[6].Value} hit={f[7].Value}{context}"));
+                }
+                else if (body is "Dock recheck: order" or "Dock recheck: region" or "Dock recheck: visibility" or "Dock recheck: controls" or "Dock recheck: hit")
                 {
                     var stage = body["Dock recheck: ".Length..];
                     records.Add(("dock.pending", $"{time:MM-dd HH:mm:ss}  dock.pending  stage={stage}"));
@@ -126,8 +153,9 @@ internal static class SupportDiagnostics
                 else if (DockBlock.Match(body) is { Success: true } blocked)
                 {
                     var flags = blocked.Groups;
+                    string context = flags[5].Success ? $" band={flags[5].Value} trayTop={flags[6].Value} childTop={flags[7].Value}" : "";
                     records.Add(("dock.blocked", $"{time:MM-dd HH:mm:ss}  dock.blocked  sameBand={flags[1].Value} " +
-                        $"visible={flags[2].Value} safe={flags[3].Value} awaiting={flags[4].Value}"));
+                        $"visible={flags[2].Value} safe={flags[3].Value} awaiting={flags[4].Value}{context}"));
                 }
                 continue;
             }

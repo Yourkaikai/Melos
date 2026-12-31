@@ -53,7 +53,7 @@ public partial class TaskBarMediaControl
     private void UpdateDiscReflection(double entrance)
     {
         double radius = Math.Min(SongImageBorder.ActualWidth, SongImageBorder.ActualHeight) / 2;
-        if (radius <= 0 || CapsuleRimGlow.VocalFlow == 0 || !SongImageBorder.IsVisible || SongImage.ImageSource is null)
+        if (UseRoundedCover || radius <= 0 || CapsuleRimGlow.VocalFlow == 0 || !SongImageBorder.IsVisible || SongImage.ImageSource is null)
         {
             RestDiscReflection(false);
             return;

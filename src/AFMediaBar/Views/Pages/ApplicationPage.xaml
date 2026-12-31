@@ -111,6 +111,20 @@
                         <TextBlock x:Name="StartupLinkError" Visibility="Collapsed" Style="{StaticResource ActionStatusStyle}"
                             Text="{DynamicResource Loc.About.Startup.LinkFailed}" />
 
+                        <components:SettingsRow Title="{DynamicResource Loc.About.PlayerLink.Title}"
+                            Description="{Binding ViewModel.LaunchPlayerDescription}"
+                            Icon="{ui:SymbolIcon MusicNote224}"
+                            Visibility="{Binding ViewModel.ShowsStartupControls, Converter={StaticResource AfBooleanToVisibilityConverter}}">
+                            <ComboBox x:Name="LinkedPlayerChoice" MinWidth="162" MaxDropDownHeight="320"
+                                IsEnabled="{Binding ViewModel.CanChangeLaunchPlayer}"
+                                AutomationProperties.Name="{DynamicResource Loc.About.PlayerLink.Title}"
+                                AutomationProperties.HelpText="{Binding ViewModel.LaunchPlayerDescription}"
+                                ItemsSource="{Binding ViewModel.LaunchPlayerChoices}"
+                                DisplayMemberPath="Value" SelectedValuePath="Key"
+                                SelectedValue="{Binding ViewModel.LaunchPlayer, Mode=TwoWay}" />
+                        </components:SettingsRow>
+                        <TextBlock Style="{StaticResource ActionStatusStyle}" Text="{Binding ViewModel.LaunchPlayerError}" />
+
                         <!--
                             硬件自适应性能模式：默认自动识别本机显卡/内存/核心与供电状态，也可手动切换档位。
                             Hardware-adaptive performance mode: auto-detects host GPU, RAM, CPU cores, and power state by default,

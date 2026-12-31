@@ -447,6 +447,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _isClosing = false;
         _panelExitVersion++;
         PanelRoot.IsHitTestVisible = true;
+        // Esc may have removed the pin while the closing animation suppressed
+        // preference notifications. A rapid second click must honor that change.
+        if (_lastPanelPreferences.StayOpen != IsPanelPinned)
+        {
+            _lastPanelPreferences = _lastPanelPreferences with { StayOpen = IsPanelPinned };
+            UpdatePanelPreferenceButtons();
+        }
         if (_panelFixedEnvelopeActive)
         {
             _activePanelScale = PanelPreferences.Normalize().PanelScale;
@@ -653,13 +660,21 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         if (_gpuResizeActive)
             return;
-        var monitor = _displayMonitorService.ResolveFixedMonitor(targetMonitorDeviceId);
-        var scaleX = Math.Max(1d / 96d, (monitor?.DpiX ?? 96) / 96d);
-        var scaleY = Math.Max(1d / 96d, (monitor?.DpiY ?? 96) / 96d);
-        var work = monitor?.WorkArea ?? Rect.Empty;
+        if (_panelGrab.HasValue) return;
+        if (_displayMonitorService.ResolveFixedMonitor(_pinnedPlacement?.DeviceId ?? targetMonitorDeviceId) is { } monitor)
+            PlacePanel(anchor, monitor);
+    }
+
+    private void PlacePanel(Rect anchor, DisplayMonitorInfo monitor, PanelDrop? drop = null)
+    {
+        var scaleX = monitor.DpiX > 0 ? monitor.DpiX / 96d : 1d;
+        var scaleY = monitor.DpiY > 0 ? monitor.DpiY / 96d : 1d;
+        var work = monitor.WorkArea;
         if (work.Width <= 0 || work.Height <= 0)
             return;
-        if (_workAreaAnchor || _anchorTaskbar is { CanAnchorPanel: false })
+        if (_pinnedPlacement is { } pinned)
+            _pinnedPlacement = pinned with { DeviceId = monitor.DeviceId };
+        if (drop is null && !_pinnedPlacement.HasValue && (_workAreaAnchor || _anchorTaskbar is { CanAnchorPanel: false }))
         {
             double x = _workAreaAnchor ? work.Left + work.Width / 2 : Math.Clamp(anchor.Left, work.Left, work.Right);
             double y = Math.Clamp(anchor.Top, work.Top, work.Bottom);
@@ -679,7 +694,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ApplyPanelDensity();
             UpdateLayout();
         }
-        if (TrySyncFixedPanelEnvelope(anchor, work, scaleX, scaleY))
+        if (TrySyncFixedPanelEnvelope(anchor, work, scaleX, scaleY, monitor.DeviceId, drop))
             return;
         double stripExtraHeight = GetSourceFollowStripExtraHeight();
         var height = (HeroDeck.Height + stripExtraHeight) * WorkAreaScale.ScaleY + PanelRoot.Margin.Top + PanelRoot.Margin.Bottom;
@@ -721,7 +736,19 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void PanelMonitorsChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() =>
     {
-        if (IsVisible && !_isClosing && !_gpuResizeActive && !_isResizing && !_isSpringResetting &&
+        if (_isClosing || _surfaceDisposed || !IsVisible) return;
+        // A DPI notification from this HWND is normal while crossing displays.
+        // An actual topology change may instead have removed the captured screen.
+        if (ReferenceEquals(sender, _displayMonitorService))
+        {
+            _lastEnvPhysW = -1;
+            if (_panelGrab.HasValue) EndPanelDrag(commit: false, reposition: false);
+        }
+        // A topology change can otherwise be lost while the resize envelope
+        // owns the pointer. Restore the user's requested scale on the new screen.
+        if (_pinnedPlacement.HasValue && (_isResizing || _isSpringResetting))
+            CancelResizeForPanelPlacement();
+        if (!_gpuResizeActive && !_isResizing && !_isSpringResetting &&
             _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
             PositionNear(anchor, monitor);
     });
@@ -1656,6 +1683,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_panelGrab.HasValue && e.Key == Key.Escape)
+        {
+            EndPanelDrag(commit: false);
+            e.Handled = true;
+            return;
+        }
         if ((_isSeeking || _isKeyboardSeeking) && e.Key == Key.Escape)
         {
             e.Handled = true;

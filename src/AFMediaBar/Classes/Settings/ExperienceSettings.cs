@@ -5,6 +5,12 @@ using System.Text.Json.Serialization;
 
 namespace AFMediaBar.Classes.Settings;
 
+/// <summary>胶囊文字可继承播放器配色或单独指定。 / Text preference for the taskbar capsule only.</summary>
+public enum CapsuleInkMode { Inherit, Automatic, Dark, Light, Custom }
+
+/// <summary>任务栏播放器轮廓。 / Outline of the taskbar player.</summary>
+public enum CapsuleShape { Pill, Rounded, Docked, Square }
+
 /// <summary>播放器表面滚轮可绑定的媒体或音频动作。 / Media or audio action bindable to player-surface wheel input.</summary>
 public enum WheelAction
 {
@@ -323,12 +329,20 @@ public readonly record struct SpectrumComponentSettings(int BandCount, int Refre
         ContentHeightDip = 18
     };
 
+    /// <summary>相邻频谱柱的间距。 / Gap between spectrum bars in DIP.</summary>
+    public int BarGapDip { get; init; } = 2;
+
+    /// <summary>任务栏使用配置的频谱尺寸。 / Use the configured spectrum size in the taskbar.</summary>
+    public bool CustomTaskbarSize { get; init; }
+
     public SpectrumComponentSettings Normalize() => new(
         Math.Clamp(BandCount, MinimumBandCount, MaximumBandCount),
         Math.Clamp(RefreshRateHz, MinimumRefreshRateHz, MaximumRefreshRateHz),
         SnapSensitivityPercent(SensitivityPercent))
     {
         Style = Enum.IsDefined(Style) ? Style : SpectrumStyle.Bars,
+        CustomTaskbarSize = CustomTaskbarSize,
+        BarGapDip = BarGapDip <= 0 ? 2 : Math.Clamp(BarGapDip, 1, 4),
         VoiceprintEnabled = VoiceprintEnabled,
         ContentHeightDip = SnapContentHeightDip(ContentHeightDip)
     };
@@ -575,6 +589,15 @@ public readonly record struct TaskbarExperienceSettings(
     /// <summary>横向任务栏胶囊已连接媒体时是否隐藏专辑封面，仅保留歌词/标题与其余组件（竖向任务栏自动保留封面避免空白）。 / Whether to hide album artwork on the horizontal taskbar capsule while connected, keeping lyrics/title and remaining components (vertical taskbars keep the disc to avoid a blank pill).</summary>
     public bool HideCapsuleArtwork { get; init; }
 
+    /// <summary>横向胶囊的歌词用斜体。 / Italic lyrics in the horizontal capsule.</summary>
+    public bool CapsuleLyricsItalic { get; init; }
+
+    /// <summary>播放时保持唱片静止。 / Hold the horizontal capsule cover still during playback.</summary>
+    public bool CapsuleArtworkStatic { get; init; }
+
+    /// <summary>封面相对于横向胶囊默认尺寸的百分比。 / Album art size relative to the horizontal capsule default.</summary>
+    public int CapsuleArtworkScalePercent { get; init; } = 100;
+
     /// <summary>兼容旧版配置的性能组件开关；V1.1 已下线任务栏性能监测，规范化时固定关闭。 / Legacy performance-monitor flag retained for older settings files; retired in V1.1 and always normalized to false.</summary>
     public bool PerformanceVisible { get; init; } = false;
 
@@ -590,6 +613,9 @@ public readonly record struct TaskbarExperienceSettings(
 
     /// <summary>任务栏胶囊的背景填充模式（全透明、哑光磨砂、封面取色或纯色）。 / Background fill mode for the taskbar capsule (clear transparent, matte frosted, album-color adaptive, or custom solid color).</summary>
     public CapsuleBackgroundMode CapsuleBackgroundMode { get; init; } = CapsuleBackgroundMode.Transparent;
+
+    /// <summary>停靠时跟随 Windows 任务栏外观，保留自定义材质与动效。 / Follow the Windows taskbar while docked, keeping custom materials and motion preferences.</summary>
+    public bool UseSystemCapsuleStyle { get; init; }
 
     /// <summary>任务栏胶囊哑光磨砂背景的浓度百分比（15–90%）。 / Frost density percentage (15–90%) for the matte frosted taskbar capsule background.</summary>
     public int CapsuleFrostedIntensityPercent { get; init; } = DefaultCapsuleFrostedIntensityPercent;
@@ -612,8 +638,40 @@ public readonly record struct TaskbarExperienceSettings(
     /// <summary>是否允许在任务栏胶囊底部进度条上直接悬停与拖拽跳转进度。 / Whether hovering and dragging directly on the taskbar capsule bottom progress rail seeks playback.</summary>
     public bool CapsuleProgressSeekEnabled { get; init; } = true;
 
-    /// <summary>底部任务栏左端有空位时，贴边铺满高度，隐藏外框。 / Use a frameless surface in a free bottom-left taskbar slot.</summary>
+    /// <summary>优先使用底部任务栏左端的空位。/ Prefer the free slot in the bottom-left taskbar corner.</summary>
     public bool TaskbarCornerEnabled { get; init; }
+
+    /// <summary>贴角时使用整个任务栏高度。/ Use the taskbar height when docked to its corner.</summary>
+    public bool FillCornerHeight { get; init; } = true;
+
+    /// <summary>贴角时保留所选材质。默认保持以前的无边框显示。/ Show the selected material at the corner. Legacy corner layouts stay frameless by default.</summary>
+    public bool ShowCornerBackground { get; init; }
+
+    /// <summary>静止的圆角方形专辑封面。/ Display the album art as a still rounded square.</summary>
+    public bool RoundedCapsuleArtwork { get; init; }
+
+    /// <summary>长歌名与歌手名超出显示宽度时滚动。/ Scroll long song and artist names.</summary>
+    public bool ScrollLongTitles { get; init; } = true;
+
+    public CapsuleInkMode InkMode { get; init; }
+    public string InkHex { get; init; } = "#1C1C1C";
+    public bool FollowAlbumInk { get; init; } = true;
+
+    internal PlayerForegroundMode ResolveInkMode(PlayerForegroundMode inherited) => InkMode switch
+    {
+        CapsuleInkMode.Automatic => PlayerForegroundMode.Automatic,
+        CapsuleInkMode.Dark => PlayerForegroundMode.DarkText,
+        CapsuleInkMode.Light => PlayerForegroundMode.LightText,
+        CapsuleInkMode.Custom when Classes.Utils.ColorHex.TryParse(InkHex, out var color) =>
+            PanelArtworkPalettePolicy.ContrastRatio(color, System.Windows.Media.Colors.Black) >
+            PanelArtworkPalettePolicy.ContrastRatio(color, System.Windows.Media.Colors.White)
+                ? PlayerForegroundMode.LightText : PlayerForegroundMode.DarkText,
+        _ => inherited
+    };
+
+    public CapsuleShape Shape { get; init; } = CapsuleShape.Pill;
+    public double ShapeRadius { get; init; } = 8;
+    public bool AutoShapeEdges { get; init; } = true;
 
     /// <summary>仅在用户开启后允许全屏播控。 / Opt into transport buttons while fullscreen.</summary>
     public bool FullscreenCapsuleClickable { get; init; }
@@ -785,13 +843,8 @@ public readonly record struct TaskbarExperienceSettings(
     public bool VolumeVisible { get; init; }
 
     /// <summary>
-    /// 静置层里可排序的那一段组件的顺序；<see langword="null"/> 表示从未配置（用默认顺序）。
-    /// Order of the reorderable part of the rest layer; <see langword="null"/> means never configured (the default order applies).
-    ///
-    /// 封面与媒体文字不在这个列表里：它们的位置固定在整条媒体栏的最前面（<c>TaskbarRestLayoutPolicy.FixedOrder</c>），
-    /// 用户排不了它们，设置里因此也不存它们的顺序。
-    /// The artwork and the media text are not part of this list: they are pinned to the front of the bar
-    /// (<c>TaskbarRestLayoutPolicy.FixedOrder</c>), the user cannot move them, and their order is therefore not stored either.
+    /// 横向胶囊从左到右的完整顺序。旧版只保存封面和文字之后的部件。
+    /// The horizontal capsule's full reading order. Older versions only saved the controls after artwork and text.
     ///
     /// 列表里没有出现的已知组件由 <c>TaskbarRestLayoutPolicy.ResolveOrder</c> 按默认顺序补在后面，因此旧设置文件不会
     /// 因为新版本多了一个组件而把它丢掉；用户给定的相对顺序 MUST NOT 被重排。
@@ -892,8 +945,13 @@ public readonly record struct TaskbarExperienceSettings(
             MediaFontSizePercent = MediaFontSizePercent <= 0
                 ? defaults.MediaFontSizePercent
                 : Math.Clamp(MediaFontSizePercent, MinimumMediaFontSizePercent, MaximumMediaFontSizePercent),
+            CapsuleArtworkScalePercent = CapsuleArtworkScalePercent <= 0 ? 100 : Math.Clamp(CapsuleArtworkScalePercent, 60, 120),
             RestComponentOrder = NormalizeComponentList(RestComponentOrder),
             IdleComponents = NormalizeComponentList(IdleComponents),
+            InkMode = Enum.IsDefined(InkMode) ? InkMode : defaults.InkMode,
+            InkHex = Classes.Utils.ColorHex.TryParse(InkHex, out var ink) ? Classes.Utils.ColorHex.Format(ink) : defaults.InkHex,
+            Shape = Enum.IsDefined(Shape) ? Shape : defaults.Shape,
+            ShapeRadius = double.IsFinite(ShapeRadius) ? Math.Clamp(ShapeRadius, 0, 24) : defaults.ShapeRadius,
             CapsuleBackgroundMode = Enum.IsDefined(CapsuleBackgroundMode) ? CapsuleBackgroundMode : defaults.CapsuleBackgroundMode,
             CapsuleFrostedIntensityPercent = CapsuleFrostedIntensityPercent <= 0
                 ? DefaultCapsuleFrostedIntensityPercent
@@ -958,6 +1016,7 @@ public readonly record struct TaskbarExperienceSettings(
 }
 
 /// <summary>任务栏播放器和托盘图标共用的点击与滚轮绑定。 / Click and wheel bindings shared by the taskbar player and tray icon.</summary>
+[method: JsonConstructor]
 public readonly record struct GlobalInteractionSettings(
     PlayerClickAction ArtworkClickAction,
     PlayerClickAction TextClickAction,
@@ -984,6 +1043,15 @@ public readonly record struct GlobalInteractionSettings(
     public bool FocusKeepScreenOn { get; init; }
     public bool UseMenuOnShiftRightClick { get; init; }
 
+    // Use the primary constructor when loading old profiles. The zero value of PlayerClickAction
+    // is play/pause and must never turn previously inert gaps into playback controls.
+    public bool WholeCapsuleClick { get; init; }
+    public PlayerClickAction CapsuleAction { get; init; } = PlayerClickAction.OpenFullPanel;
+    public PlayerClickAction GapAction { get; init; } = PlayerClickAction.Disabled;
+    public PlayerClickAction SpectrumAction { get; init; } = PlayerClickAction.Disabled;
+    public bool OpenPlayerOnCoverClick { get; init; }
+    public bool CloseOnSecondClick { get; init; } = true;
+
     public static GlobalInteractionSettings Default { get; } = new(
         PlayerClickAction.OpenFullPanel,
         PlayerClickAction.OpenFullPanel,
@@ -1002,6 +1070,9 @@ public readonly record struct GlobalInteractionSettings(
         {
             ArtworkClickAction = Enum.IsDefined(ArtworkClickAction) ? ArtworkClickAction : defaults.ArtworkClickAction,
             TextClickAction = Enum.IsDefined(TextClickAction) ? TextClickAction : defaults.TextClickAction,
+            CapsuleAction = Enum.IsDefined(CapsuleAction) ? CapsuleAction : defaults.CapsuleAction,
+            GapAction = Enum.IsDefined(GapAction) ? GapAction : defaults.GapAction,
+            SpectrumAction = Enum.IsDefined(SpectrumAction) ? SpectrumAction : defaults.SpectrumAction,
             PrimaryWheelAction = Enum.IsDefined(PrimaryWheelAction) ? PrimaryWheelAction : defaults.PrimaryWheelAction,
             Modifier = Enum.IsDefined(Modifier) ? Modifier : defaults.Modifier,
             ChordWheelAction = Enum.IsDefined(ChordWheelAction) ? ChordWheelAction : defaults.ChordWheelAction,

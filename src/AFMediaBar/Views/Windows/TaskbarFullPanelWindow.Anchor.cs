@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Views.Windows;
 
@@ -52,6 +53,7 @@ public partial class TaskbarFullPanelWindow
 
     internal async Task ToggleFromClickAsync(TaskbarWindow taskbar, string monitorDeviceId, nint foreground)
     {
+        if (IsVisible && !_isClosing && !SettingsManager.Current.Interaction.CloseOnSecondClick) return;
         if (!IsVisible)
         {
             long request = ++_showRequest;
@@ -84,6 +86,7 @@ public partial class TaskbarFullPanelWindow
 
     internal void ToggleNearTaskbar(TaskbarWindow taskbar, string monitorDeviceId, bool showOnly = false)
     {
+        if (ToggleExistingMovedPanel(showOnly)) return;
         var bounds = taskbar.GetMediaBarScreenPhysicalBounds();
         if (bounds == default) return;
         SetTaskbarAnchor(taskbar);
@@ -98,8 +101,62 @@ public partial class TaskbarFullPanelWindow
         _lastAnchorRefreshTicks = Stopwatch.GetTimestamp();
     }
 
+    internal bool HasMovablePanel => IsVisible && !_isClosing && IsPanelPinned &&
+        (_pinnedPlacement.HasValue || _panelGrab.HasValue);
+
+    internal string? PinnedMonitorId => _pinnedPlacement?.DeviceId;
+
+    // Settings or a capsule on the destination screen must not retarget the
+    // return trip or create another panel. Only a host rebuild can change it.
+    private bool ToggleExistingMovedPanel(bool showOnly)
+    {
+        if (!HasMovablePanel || _anchor is not { } current || _targetMonitorDeviceId is not { } source)
+            return false;
+        ToggleNearPhysical(current, source, showOnly);
+        return true;
+    }
+
+    internal void RebindPanelAnchor(TaskbarWindow? taskbar)
+    {
+        if (taskbar is not null)
+        {
+            SetTaskbarAnchor(taskbar);
+            _targetMonitorDeviceId = taskbar.HostMonitorDeviceId;
+        }
+        else
+        {
+            _anchorTaskbar = null;
+            _anchorEdge = null;
+            _workAreaAnchor = true;
+        }
+        RestorePanelAnchor();
+    }
+
+    private void RestorePanelAnchor()
+    {
+        if (_anchorTaskbar is { CanAnchorPanel: true } taskbar)
+        {
+            try
+            {
+                var bounds = taskbar.GetMediaBarScreenPhysicalBounds().ToRect();
+                if (bounds is { Width: > 0, Height: > 0 })
+                {
+                    _anchor = bounds;
+                    _anchorEdge = taskbar.CurrentTaskbarEdge;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                _anchorTaskbar = null;
+                _workAreaAnchor = true;
+            }
+        }
+        RepositionPanelAfterResize();
+    }
+
     internal void ShowAtWorkArea(Rect work, string monitorDeviceId)
     {
+        if (ToggleExistingMovedPanel(showOnly: true)) return;
         _anchorTaskbar = null;
         _workAreaAnchor = true;
         _anchorEdge = null;

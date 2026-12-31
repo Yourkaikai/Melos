@@ -55,6 +55,7 @@ namespace AFMediaBar.Classes.Converters
                 throw new ArgumentException("Converter parameter must be an enum name string");
             }
 
+            targetType = Nullable.GetUnderlyingType(targetType) ?? targetType;
             if (!targetType.IsEnum)
             {
                 throw new ArgumentException("Target type must be an enum");

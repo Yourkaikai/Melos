@@ -222,6 +222,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
             return;
         }
 
+        _taskbarPlayer?.ResetAfterEnvironmentChange();
         _pump.Reset();
     }
 
@@ -362,6 +363,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     public void Prune(MemoryPruneLevel level)
     {
         _displaySuspended = level >= MemoryPruneLevel.DisplayOff;
+        _taskbarPlayer?.Prune(level);
         if (!_disposed && _displaySuspended)
             _pump.Reset();
     }
@@ -376,6 +378,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         // Stop 必须先于 COM 释放，否则音频引擎仍可能访问 capture client。
         // Stop before releasing COM so the audio engine no longer uses the capture client.
         _disposed = true;
+        _taskbarPlayer?.Dispose();
         _pump.Dispose();
         StopWatchingDefaultRenderDevice();
         GC.SuppressFinalize(this);

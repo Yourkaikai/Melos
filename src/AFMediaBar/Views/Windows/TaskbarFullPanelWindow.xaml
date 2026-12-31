@@ -1154,6 +1154,19 @@
                             </Grid>
                         </Button>
 
+                        <Border x:Name="PanelDragHandle" Width="28" Height="28" Margin="0,0,2,0"
+                                Background="#01000000" Visibility="Collapsed" Cursor="SizeAll"
+                                ToolTip="{DynamicResource Loc.Panel.Utility.MovePinned}"
+                                AutomationProperties.Name="{DynamicResource Loc.Panel.Utility.MovePinned}"
+                                MouseLeftButtonDown="PanelDragHandle_MouseLeftButtonDown"
+                                MouseMove="PanelDragHandle_MouseMove" MouseLeftButtonUp="PanelDragHandle_MouseLeftButtonUp"
+                                LostMouseCapture="PanelDragHandle_LostMouseCapture">
+                            <ui:SymbolIcon Symbol="ArrowMove20" FontSize="16" IsHitTestVisible="False"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{Binding Foreground, ElementName=PanelMoreButton}"
+                                           Opacity="{Binding Opacity, ElementName=PanelMoreIcon}" />
+                        </Border>
+
                         <Button x:Name="PanelFocusButton" Style="{StaticResource HiFiPanelMoreButton}"
                                 Margin="0,0,2,0"
                                 Foreground="{Binding Foreground, ElementName=PanelMoreButton}"

@@ -16,7 +16,14 @@ public sealed partial class AudioMonitorService
     private long _nextProcessProbe;
 
     /// <summary>默认输出持续无信号时，按当前播放器的唯一活动会话恢复采样。 / Recovers from a silent output using the selected player's unique active session.</summary>
-    public AudioMonitorService(ApplicationVolumeService volumes) : this() => _volumes = volumes;
+    public AudioMonitorService(ApplicationVolumeService volumes) : this()
+    {
+        _volumes = volumes;
+        // Taskbar windows share this service. Only the first request starts a
+        // capture worker. Focus has its own lifecycle and the panel keeps the mix.
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
+            _taskbarPlayer = CreatePlayerOnly(volumes);
+    }
 
     private static bool IsCurrentPlayer(string source) =>
         MediaSessionService.Current?.CurrentSnapshot is { IsConnected: true, IsPlaying: true } current &&

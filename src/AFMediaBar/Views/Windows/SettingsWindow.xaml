@@ -40,7 +40,7 @@
             <Style TargetType="ComboBoxItem" BasedOn="{StaticResource AfSettingsSelectItemStyle}" />
             <Style TargetType="ComboBox" BasedOn="{StaticResource AfSettingsSelectStyle}" />
             <Style x:Key="SettingsCategory" TargetType="ui:NavigationViewItem" BasedOn="{StaticResource {x:Type ui:NavigationViewItem}}">
-                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsCardFocusVisualStyle}" />
                 <Setter Property="Margin" Value="0,1" />
             </Style>
             <SolidColorBrush x:Key="ScrollBarThumbFill" Color="{DynamicResource AfSettingsScrollThumbColor}" />
@@ -551,9 +551,6 @@
                                 </MultiTrigger.Conditions>
                                 <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AfSettingsNavActiveHoverFillBrush}" />
                             </MultiTrigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Tab" Property="BorderBrush" Value="{DynamicResource AfSettingsFocusBrush}" />
-                            </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Tab" Property="Background" Value="{DynamicResource AfSettingsCaptionPressedBrush}" />
                                 <Setter TargetName="Tab" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />

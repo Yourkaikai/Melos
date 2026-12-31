@@ -5,7 +5,7 @@ using AFMediaBar.Classes.Settings;
 namespace AFMediaBar.Classes.Services;
 
 internal readonly record struct TaskbarPreviewDirection(
-    LayoutOrientationMode Orientation, bool WideVertical, bool NoRoom, bool TitleOnly);
+    LayoutOrientationMode Orientation, bool WideVertical, bool NoRoom, bool TitleOnly, bool Corner = false);
 
 /// <summary>
 /// 向设置页提供实际任务栏的可用长度、停靠方向和竖栏宽度类别，不持久化显示环境状态。
@@ -40,7 +40,7 @@ public sealed class TaskbarLengthConstraintsService
     // Remember the shell edge, not a forced layout override.
     internal void ReportLayout(object source, string deviceId, TaskbarEdge edge, double? verticalWidthDip,
         double availableHeightDip = double.PositiveInfinity, bool showProgress = true,
-        double primaryTextHeightDip = 0, double fullTextHeightDip = 0)
+        double primaryTextHeightDip = 0, double fullTextHeightDip = 0, bool corner = false)
     {
         var direction = edge is TaskbarEdge.Left or TaskbarEdge.Right
             ? LayoutOrientationMode.Vertical : LayoutOrientationMode.Horizontal;
@@ -50,7 +50,8 @@ public sealed class TaskbarLengthConstraintsService
             !TaskbarVerticalLayout.ResolveTextGeometry(verticalWidthDip.GetValueOrDefault(), showProgress)
                 .Fits(availableHeightDip, fullTextHeightDip);
         var next = (deviceId, new TaskbarPreviewDirection(direction, wide,
-            verticalWidthDip.HasValue && availableHeightDip < TaskbarVerticalLayout.MinimumCoverHeightDip, titleOnly));
+            verticalWidthDip.HasValue && availableHeightDip < TaskbarVerticalLayout.MinimumCoverHeightDip, titleOnly,
+            corner && edge == TaskbarEdge.Bottom));
         if (_directions.TryGetValue(source, out var previous) && previous == next) return;
         _directions[source] = next;
         DirectionChanged?.Invoke(this, EventArgs.Empty);

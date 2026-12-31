@@ -445,17 +445,32 @@
                             Title="{DynamicResource Loc.Lyrics.Folder.Title}"
                             Description="{DynamicResource Loc.Lyrics.Folder.Description}"
                             Icon="{ui:SymbolIcon FolderOpen24}">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <ui:Button x:Name="FolderButton"
-                                    Click="OnChooseFolder" Style="{StaticResource AfSettingsButtonStyle}">
-                                    <TextBlock x:Name="FolderLabel" MaxWidth="154" TextTrimming="CharacterEllipsis" />
-                                </ui:Button>
-                                <ui:Button x:Name="ForgetFolderButton" Margin="6,0,0,0"
-                                    Content="{DynamicResource Loc.Lyrics.Folder.Remove}" Visibility="Collapsed"
-                                    ToolTip="{DynamicResource Loc.Lyrics.Folder.ForgetHint}"
-                                    Click="OnForgetFolder" Style="{StaticResource AfSettingsButtonStyle}" />
-                            </StackPanel>
+                            <ui:Button x:Name="FolderButton" Content="{DynamicResource Loc.Lyrics.Folder.Select}"
+                                Click="OnChooseFolder" Style="{StaticResource AfSettingsButtonStyle}" />
                         </components:SettingsRow>
+                        <DockPanel Margin="12,0,0,0">
+                            <ui:Button x:Name="ForgetFolderButton" DockPanel.Dock="Right" Margin="12,3,0,3"
+                                Content="{DynamicResource Loc.Lyrics.Folder.Remove}" Visibility="Collapsed"
+                                ToolTip="{DynamicResource Loc.Lyrics.Folder.ForgetHint}"
+                                Click="OnForgetFolder" Style="{StaticResource AfSettingsButtonStyle}" />
+                            <TextBlock x:Name="FolderLabel" Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <ItemsControl x:Name="AdditionalFolders" Focusable="False" Margin="12,0,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel>
+                                        <ui:Button DockPanel.Dock="Right" Margin="12,3,0,3" Tag="{Binding Path}"
+                                            Content="{DynamicResource Loc.Lyrics.Folder.Remove}"
+                                            ToolTip="{DynamicResource Loc.Lyrics.Folder.ForgetHint}"
+                                            AutomationProperties.Name="{Binding AccessibleName}"
+                                            Click="OnForgetFolder" Style="{StaticResource AfSettingsButtonStyle}" />
+                                        <TextBlock Text="{Binding Path}" Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                            VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                         <TextBlock x:Name="FolderError" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive"
                             Style="{StaticResource AfSettingsRowDescriptionStyle}"
                             Text="{DynamicResource Loc.Lyrics.Folder.Error}" TextWrapping="Wrap" />
@@ -466,6 +481,57 @@
                                 AutomationProperties.Name="{DynamicResource Loc.Lyrics.Folder.Embedded.Title}"
                                 Click="OnToggleEmbeddedLyrics" />
                         </components:SettingsRow>
+                        <components:SettingsRow Title="{DynamicResource Loc.Lyrics.Spw.Title}"
+                            Description="{DynamicResource Loc.Lyrics.Spw.Description}" Icon="{ui:SymbolIcon MusicNote224}">
+                            <WrapPanel>
+                                <ui:Button x:Name="SpwSetup" Click="OpenSpw" Style="{StaticResource AfSettingsButtonStyle}"
+                                    Content="{DynamicResource Loc.Lyrics.Spw.Setup}" />
+                                <ui:Button x:Name="SpwDisconnect" Margin="6,0,0,0" Visibility="Collapsed"
+                                    ToolTip="{DynamicResource Loc.Lyrics.Spw.Forget}"
+                                    AutomationProperties.HelpText="{DynamicResource Loc.Lyrics.Spw.Forget}"
+                                    Content="{DynamicResource Loc.Lyrics.Spw.Disconnect}" Click="DisconnectSpw"
+                                    Style="{StaticResource AfSettingsButtonStyle}" />
+                            </WrapPanel>
+                        </components:SettingsRow>
+                        <TextBlock x:Name="SpwStatus" Visibility="Collapsed" TextWrapping="Wrap" Margin="12,0,0,6"
+                            Style="{StaticResource AfSettingsRowDescriptionStyle}" AutomationProperties.LiveSetting="Polite" />
+                        <Border x:Name="SpwEditor" Visibility="Collapsed" Margin="0,4,0,6" Padding="14,12" CornerRadius="10"
+                            Background="{DynamicResource AfSettingsWellBrush}">
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource Loc.Lyrics.Spw.Help}" TextWrapping="Wrap"
+                                    Style="{StaticResource AfSettingsRowDescriptionStyle}" />
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="92" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource Loc.Lyrics.Spw.Port}" TextWrapping="Wrap" />
+                                        <TextBox x:Name="SpwPort" Margin="0,4,0,0" MaxLength="32" MinHeight="34"
+                                            AutomationProperties.Name="{DynamicResource Loc.Lyrics.Spw.Port}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                                        <TextBlock Text="{DynamicResource Loc.Lyrics.Spw.Token}" TextWrapping="Wrap" />
+                                        <PasswordBox x:Name="SpwToken" Margin="0,4,0,0" MinHeight="34" MaxLength="1024"
+                                            AutomationProperties.Name="{DynamicResource Loc.Lyrics.Spw.Token}"
+                                            PasswordChar="•" Padding="10,5" VerticalContentAlignment="Center"
+                                            Background="{DynamicResource AfSettingsWellBrush}"
+                                            BorderBrush="{DynamicResource AfSettingsStrokeBrush}"
+                                            CaretBrush="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                            Foreground="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock x:Name="SpwError" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap"
+                                    Text="{DynamicResource Loc.Lyrics.Spw.Error}" Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                    AutomationProperties.LiveSetting="Assertive" />
+                                <WrapPanel HorizontalAlignment="Right" Margin="0,10,0,0">
+                                    <ui:Button Content="{DynamicResource Loc.Lyrics.Spw.Cancel}" Click="CancelSpw"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                    <ui:Button Content="{DynamicResource Loc.Lyrics.Spw.Save}" Margin="6,0,0,0" Click="SaveSpw"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
                         <!--
                             当前单曲临时取词工具：明确与长期设置区分，仅临时补救当前这一首歌，切歌后自动恢复默认匹配；
                             可直接粘贴整段带中文推广文案的分享口令（支持汽水、酷我与酷狗直链/短链）。

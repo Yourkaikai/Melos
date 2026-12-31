@@ -179,6 +179,36 @@ public sealed class TaskbarDockRequestTests
     }
 
     [STATestMethod]
+    public void Bug1448_AReplyThatAgesDuringPanelIdentityChecksCanRecoverOnTheOriginalClick()
+    {
+        using var tray = Hidden("Panel host");
+        using var owner = Hidden("Local owner");
+        using var popup = Hidden("Panel anchor", owner.Handle);
+        var service = new TaskbarDockService(new DisplayMonitorService());
+        Assert.IsTrue(service.DockAndPump(popup.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(popup.Handle, tray.Handle);
+        int replies = 0;
+        tray.AddHook((nint _, int message, nint _, nint _, ref bool handled) =>
+        {
+            if (message == 0) Interlocked.Increment(ref replies);
+            return 0;
+        });
+        bool paused = false;
+        bool Current()
+        {
+            if (!paused && Volatile.Read(ref replies) > 0)
+            {
+                paused = true;
+                Thread.Sleep(165);
+            }
+            return binding.IsCurrent;
+        }
+        Assert.IsTrue(TestTrayDocking.Pump(TaskbarWindow.CanDispatchPanelAsync(binding, Current)));
+        Assert.IsTrue(paused);
+        Assert.IsTrue(Volatile.Read(ref replies) >= 2, "The old reply cannot be reused.");
+    }
+
+    [STATestMethod]
     public void Bug558_PopupKeepsLocalOwnerAndCannotOutliveItsTray()
     {
         using var owner = Hidden("Local owner");

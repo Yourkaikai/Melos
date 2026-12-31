@@ -45,37 +45,16 @@ public readonly record struct TaskbarRestLayout(
 }
 
 /// <summary>
-/// 静置层组件的顺序、显隐与横向排布的纯策略：封面与媒体文字固定在最前面，其余组件由用户排序；宽度由各自组件决定，媒体文字吃掉剩余长度。
-/// Pure policy for the rest-layer components' order, visibility, and horizontal arrangement: the artwork and the media text are pinned to the front
-/// while the user orders the rest; every other component brings its own width and the media text absorbs whatever is left.
+/// 横向组件按用户的顺序排布，媒体文字使用可伸缩空间。
+/// Orders horizontal components while reserving the flexible slot for media text.
 /// </summary>
 public static class TaskbarRestLayoutPolicy
 {
-    /// <summary>
-    /// 固定在媒体栏最前面的组件，顺序不可更改：封面，然后是媒体文字。
-    ///
-    /// 这两个是静置层的主干（"谁在放"与"放的是什么"），把它们排到别处只会让这条媒体栏读不出来；用户报告的实际表现是
-    /// 顺序一变界面就错乱，因此它们不再参与排序，设置里也不存它们的顺序。
-    /// The components pinned to the front of the bar, in a fixed order: the artwork, then the media text.
-    ///
-    /// These two are the backbone of the rest layer ("who is playing" and "what is playing"), and moving them elsewhere only makes the bar
-    /// unreadable; the user reported that reordering them broke the layout, so they no longer take part in ordering and their order is not stored.
-    /// </summary>
-    public static IReadOnlyList<TaskbarRestComponent> FixedOrder { get; } =
+    /// <summary>横向组件的默认顺序。 / Default horizontal component order.</summary>
+    public static IReadOnlyList<TaskbarRestComponent> DefaultOrder { get; } =
     [
         TaskbarRestComponent.Artwork,
-        TaskbarRestComponent.MediaText
-    ];
-
-    /// <summary>
-    /// 可排序组件的默认顺序：频谱 → 媒体控制 → 红心 → 性能 → 输出设备 → 音量。
-    /// 设备与音量排在最后是刻意的：它们默认不显示，一旦打开就落在最右侧，与悬停层里它们的位置一致。
-    /// The default order of the reorderable components: spectrum, media controls, favorite, performance, output device, volume.
-    /// The device and volume buttons sit last on purpose: they are hidden by default, and once switched on they land on the far right, matching
-    /// where they sit in the hover layer.
-    /// </summary>
-    public static IReadOnlyList<TaskbarRestComponent> DefaultTailOrder { get; } =
-    [
+        TaskbarRestComponent.MediaText,
         TaskbarRestComponent.Spectrum,
         TaskbarRestComponent.MediaControls,
         TaskbarRestComponent.Favorite,
@@ -83,10 +62,6 @@ public static class TaskbarRestLayoutPolicy
         TaskbarRestComponent.OutputDevice,
         TaskbarRestComponent.Volume
     ];
-
-    /// <summary>默认的完整顺序（固定头 + 可排序段）。 / The full default order: the pinned head followed by the reorderable tail.</summary>
-    public static IReadOnlyList<TaskbarRestComponent> DefaultOrder { get; } =
-        [.. FixedOrder, .. DefaultTailOrder];
 
     /// <summary>
     /// 没有媒体时默认保留的组件：只有快速启动小音符。
@@ -101,22 +76,18 @@ public static class TaskbarRestLayoutPolicy
     public static IReadOnlyList<TaskbarRestComponent> DefaultIdleComponents { get; } = [TaskbarRestComponent.Artwork];
 
     /// <summary>
-    /// 解析生效的组件顺序：封面与媒体文字固定在前，其后是用户给定的可排序段（原样保留、去重），未出现的可排序组件按默认顺序补在后面。
-    ///
-    /// 补在后面而不是丢弃，是为了让"旧设置文件 + 新版本新增的组件"仍然能用上那个组件；MUST NOT 对用户给定的相对顺序做排序。
-    /// 混进列表里的固定头组件会被忽略：它们的位置不参与排序。
-    /// Resolves the effective component order: the artwork and the media text come first, followed by the reorderable part the user gave (kept
-    /// exactly, duplicates removed), and a reorderable component missing from it is appended in the default order.
-    ///
-    /// Appending rather than dropping is what lets "an older settings file plus a component a newer version added" still use that component;
-    /// the relative order the user gave MUST NOT be sorted. A pinned component appearing in the list is ignored, because its position is not
-    /// part of the ordering.
+    /// 旧设置只保存按钮顺序，新设置也保存封面和媒体文字。新加入的组件按默认顺序补到末尾。
+    /// Legacy lists contain only buttons. Full lists include the cover and text. Append missing controls in default order.
     /// </summary>
-    /// <param name="configured">设置文件里的可排序段顺序；<see langword="null"/> 或空表示默认顺序。/ Reorderable order from the settings file; null or empty means the default order.</param>
     public static IReadOnlyList<TaskbarRestComponent> ResolveOrder(IReadOnlyList<TaskbarRestComponent>? configured)
     {
         var order = new List<TaskbarRestComponent>(DefaultOrder.Count);
-        order.AddRange(FixedOrder);
+        if (configured is null || !configured.Contains(TaskbarRestComponent.Artwork) ||
+            !configured.Contains(TaskbarRestComponent.MediaText))
+        {
+            order.Add(TaskbarRestComponent.Artwork);
+            order.Add(TaskbarRestComponent.MediaText);
+        }
 
         foreach (var component in configured ?? [])
         {
@@ -126,7 +97,7 @@ public static class TaskbarRestLayoutPolicy
             }
         }
 
-        foreach (var component in DefaultTailOrder)
+        foreach (var component in DefaultOrder)
         {
             if (!order.Contains(component))
             {

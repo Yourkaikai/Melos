@@ -168,7 +168,7 @@ public sealed class SettingsContrastStateTests
         var mask = diagrams.Descendants().Single(e => e.Name.LocalName == "Style" &&
             e.Attributes().Any(a => a.Name.LocalName == "Key" && a.Value == "AfSettingsBrandMark"));
         Assert.IsTrue(mask.Descendants().Any(e => (string?)e.Attribute("Property") == "OpacityMask"));
-        Assert.AreEqual("{DynamicResource AfSettingsBrandIcon}",
+        Assert.AreEqual("{x:Static services:AppIconService.BrandMask}",
             (string?)mask.Descendants().Single(e => e.Name.LocalName == "ImageBrush").Attribute("ImageSource"));
         foreach (var view in new[] { diagrams, about })
             Assert.IsTrue(view.Descendants().Any(e => (string?)e.Attribute("Style") == "{StaticResource AfSettingsBrandMark}"));

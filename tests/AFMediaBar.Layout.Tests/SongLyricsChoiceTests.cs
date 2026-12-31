@@ -26,6 +26,13 @@ public sealed class SongLyricsChoiceTests
             .SetValue(page, new ShareLookupCancellationScope());
         page.FolderButton = new Wpf.Ui.Controls.Button();
         page.FolderLabel = new TextBlock();
+        page.AdditionalFolders = new ItemsControl();
+        page.SpwSetup = new Wpf.Ui.Controls.Button();
+        page.SpwDisconnect = new Wpf.Ui.Controls.Button();
+        page.SpwEditor = new Border();
+        page.SpwStatus = new TextBlock();
+        page.SpwError = new TextBlock();
+        page.SpwToken = new PasswordBox();
         page.ForgetFolderButton = new Wpf.Ui.Controls.Button();
         page.EmbeddedFolderRow = new AFMediaBar.Components.SettingsRow();
         page.PreferEmbeddedLyricsSwitch = new Wpf.Ui.Controls.ToggleSwitch();

@@ -30,6 +30,78 @@ public sealed class CapsuleCoverTransitionTests
     [STATestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public void Bug1427_ExplicitArtworkTintTracksTheLiveCoverEvenWithAFixedAccent(bool fixedPanelColor)
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            var settings = new AppSettings();
+            settings.Appearance = settings.Appearance with { AccentColorMode = AccentColorMode.Custom };
+            settings.TaskbarExperience = settings.TaskbarExperience with { CapsuleBackgroundMode = CapsuleBackgroundMode.AlbumColor };
+            if (fixedPanelColor)
+                settings.FullPanelPresentation = settings.FullPanelPresentation with
+                {
+                    VisualTheme = PlayerVisualTheme.Aurora,
+                    AuroraMaterial = GradFlowMaterialSettings.Aurora with { FollowArtwork = false }
+                };
+            SettingsManager.Current = settings;
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+            bar.ApplyAdaptiveForegroundDecision(new PlayerForegroundDecision(true, false));
+            var field = typeof(TaskBarMediaControl).GetField("_capsuleField",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var song = Track(0xFFE42732) with { SourceId = "QQMusic.exe", Title = "Red" };
+            bar.UpdateSongInfo(song);
+            if (SystemParameters.HighContrast)
+            {
+                Assert.IsNull(field.GetValue(bar));
+                return;
+            }
+            Color ColorAtCover() => ((PanelColorFieldPolicy.ColorFieldPalette)field.GetValue(bar)!).FieldStart;
+            var red = ColorAtCover();
+            Assert.IsTrue(red.R > red.B);
+            var blue = Track(0xFF1843F5) with { SourceId = song.SourceId, Title = "Blue" };
+            bar.UpdateSongInfo(blue with { Artwork = null });
+            Assert.IsNull(field.GetValue(bar));
+            bar.UpdateSongInfo(blue);
+            var updated = ColorAtCover();
+            Assert.IsTrue(updated.B > updated.R);
+            var preview = CapsuleAlbumPreview.Create(blue.Artwork, true, settings.TaskbarExperience.CapsuleAlbumOpacityPercent);
+            Assert.AreEqual(updated, ((RadialGradientBrush)preview.Backdrop).GradientStops[0].Color);
+            bar.SetTaskbarCorner(true);
+            Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)bar.FindName("CapsuleShellHost")).Visibility);
+            bar.UpdateSongInfo(song);
+            bar.SetTaskbarCorner(false);
+            Assert.AreEqual(red, ColorAtCover());
+            Assert.AreEqual(CapsuleBackgroundMode.AlbumColor, SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode);
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod]
+    public void Bug1426_RefittingIdleCornerThicknessDoesNotCenterTheDiscInThePresetCanvas()
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings();
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal, 100, 100);
+            bar.UpdateSongInfo(MediaSnapshot.Disconnected);
+            bar.ApplyPrimaryLength(54);
+            foreach (bool corner in new[] { true, false, true })
+            {
+                bar.SetTaskbarCorner(corner);
+                bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal, 100, corner ? 125 : 100);
+                Assert.AreEqual(54, bar.CurrentLayout!.Canvas.Width, 0.001);
+            }
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public void OnlyClearingTheCoverResetsTheRecordAngle(bool disconnect)
     {
         var saved = SettingsManager.Current;

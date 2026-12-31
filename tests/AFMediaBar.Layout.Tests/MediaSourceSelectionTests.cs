@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Audio;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -46,6 +47,160 @@ public sealed class MediaSourceSelectionTests
         Set(service, "_dispatcher", Dispatcher.CurrentDispatcher);
         Set(service, "_pendingRefresh", 2); // Leave the catalog refresh queued. No system catalog runs in this test.
         return service;
+    }
+
+    [STATestMethod]
+    public void Bug1417_BusyVolumeGateIsUnknownForAnOwnedTabAndTheNetEaseCaptionReader()
+    {
+        var audio = new ApplicationVolumeService(null!, null!, null!);
+        var gate = typeof(ApplicationVolumeService).GetField("_gate", Members)!.GetValue(audio)!;
+        var diagnostics = new RunningPlayerDiagnosticService(audio);
+        using var selection = Shell<MediaSessionSelectionService>();
+        Set(selection, "_timer", new DispatcherTimer());
+        Set(selection, "<SelectedSourceId>k__BackingField", "Chrome.exe");
+        using var probe = new PlayerPresenceProbe<IReadOnlyCollection<string>>(Dispatcher.CurrentDispatcher,
+            diagnostics.GetActiveAudioProcessNames, notifyUnavailable: true);
+        Set(selection, "_audioProbe", probe);
+        using var held = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var holder = Task.Run(() =>
+        {
+            lock (gate)
+            {
+                held.Set();
+                release.Wait(TimeSpan.FromSeconds(6));
+            }
+        });
+        try
+        {
+            Assert.IsTrue(held.Wait(TimeSpan.FromSeconds(1)));
+            var ready = new TaskCompletionSource<bool>();
+            probe.Read(() => ready.TrySetResult(true));
+            Assert.IsTrue(selection.RetainPlayingBrowserAudio("Chrome.exe", 100, out var silent));
+            Assert.IsFalse(silent);
+            Assert.IsNull(diagnostics.CheckPlayerAudio("cloudmusic"));
+            using var provider = new NetEaseMediaProvider(new LyricsService([]), Dispatcher.CurrentDispatcher,
+                diagnosticService: diagnostics);
+            object?[] args = [IntPtr.Zero, 0, false, true, "First - Artist"];
+            Assert.IsNull(typeof(NetEaseMediaProvider).GetMethod("TryReadWindowCaptionFallback", Members)!
+                .Invoke(provider, args));
+            Assert.AreEqual(true, args[2]);
+            Assert.IsTrue(TestTrayDocking.Pump(ready.Task));
+            Assert.IsFalse(probe.IsPending);
+            Assert.IsNull(probe.Read(null));
+            Assert.IsTrue(selection.RetainPlayingBrowserAudio("Chrome.exe", 2100, out silent));
+            Assert.IsFalse(silent);
+            Assert.IsFalse(selection.RetainPlayingBrowserAudio("Firefox.exe", 2100, out _));
+            Assert.IsFalse(selection.RetainPlayingBrowserAudio("Chrome.exe", 4100, out silent));
+            Assert.IsFalse(silent, "A prolonged failure retires the owner without declaring a confirmed mute.");
+            Assert.IsFalse(holder.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            holder.GetAwaiter().GetResult();
+        }
+    }
+
+    [STATestMethod]
+    [DataRow("playing", true, false)]
+    [DataRow("other", false, true)]
+    [DataRow("muted", false, true)]
+    [DataRow("partial", true, false)]
+    [DataRow("denied", false, false)]
+    public void Bug1417_AudioScanDistinguishesTheSelectedTabFromOtherOutput(string state, bool keep, bool quiet)
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        Set(selection, "_timer", new DispatcherTimer());
+        Set(selection, "<SelectedSourceId>k__BackingField", "Chrome.exe");
+        var result = new ApplicationVolumeService.ProcessActivity
+        {
+            Complete = state != "partial", AccessDenied = state == "denied"
+        };
+        if (state is "playing" or "other" or "partial") result.Add(state == "playing" ? "Chrome" : "cloudmusic");
+        if (state == "partial")
+        {
+            Assert.IsTrue(result.Check("cloudmusic"));
+            Assert.IsNull(result.Check("Chrome"));
+        }
+        using var probe = new PlayerPresenceProbe<IReadOnlyCollection<string>>(Dispatcher.CurrentDispatcher, () => result);
+        Set(selection, "_audioProbe", probe);
+        var ready = new TaskCompletionSource<bool>();
+        probe.Read(() => ready.TrySetResult(true));
+        Assert.IsTrue(TestTrayDocking.Pump(ready.Task));
+        Assert.AreEqual(keep, selection.RetainPlayingBrowserAudio("Chrome.exe", 10, out var silent));
+        Assert.AreEqual(quiet, silent);
+    }
+
+    [STATestMethod]
+    public void Bug1411_ReleasedAutoTabCanRecoverWithoutAnotherSmtcEventButNeverPollsWhileUnselected()
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings { SmtcSourceFilter = new(false, [], true, true) };
+            VerifyTabRecheck();
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    private static void VerifyTabRecheck()
+    {
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var catalog = new MediaSessionCatalog();
+        Set(selection, "_catalog", catalog);
+        Set(selection, "_timer", new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) });
+        int scans = 0, ready = 0;
+        using var probe = new PlayerPresenceProbe<IReadOnlyCollection<string>>(Dispatcher.CurrentDispatcher,
+            () => Interlocked.Increment(ref scans) < 3 ? [] : ["Chrome"]);
+        Set(selection, "_audioProbe", probe);
+        selection.AudioPresenceReady += () => ready++;
+        void AwaitScan(int expected)
+        {
+            var frame = new DispatcherFrame();
+            var end = DateTime.UtcNow.AddSeconds(3);
+            var check = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
+            check.Tick += (_, _) => frame.Continue = ready < expected && DateTime.UtcNow < end;
+            check.Start();
+            try { Dispatcher.PushFrame(frame); }
+            finally { check.Stop(); }
+            Assert.AreEqual(expected, ready);
+        }
+        probe.Read(() => ready++);
+        AwaitScan(1);
+        Assert.AreEqual(0, probe.Read(null)?.Count);
+        Invoke(selection, "StartBrowserCheck", "Chrome.exe");
+        var timer = (DispatcherTimer)typeof(MediaSessionSelectionService).GetField("_browserCheck", Members)!
+            .GetValue(selection)!;
+        Assert.AreEqual(TimeSpan.FromMilliseconds(1900), selection.BrowserRecheckDelay);
+        AwaitScan(3);
+        CollectionAssert.AreEqual(new[] { "Chrome" }, probe.Read(null)!.ToArray());
+        Assert.AreEqual(3, scans);
+        Assert.IsFalse(timer.IsEnabled);
+        Assert.AreEqual(TimeSpan.Zero, selection.BrowserRecheckDelay);
+        Assert.IsNull(selection.SelectedKey, "The audio probe cannot grant selection.");
+        Invoke(selection, "StartBrowserCheck", "Chrome.exe");
+        Set(selection, "_pendingAutoSwitchKey", "started");
+        Invoke(selection, "OnBrowserCheck", timer, EventArgs.Empty);
+        Assert.IsFalse(timer.IsEnabled);
+        Assert.IsFalse(probe.IsPending);
+        selection.ClearSelection();
+        Invoke(selection, "StartBrowserCheck", "Chrome.exe");
+        selection.Resolve([], allowOtherMediaSources: true, followBrowserWhenIdle: false);
+        Assert.IsFalse(timer.IsEnabled);
+        Invoke(selection, "StartBrowserCheck", "Chrome.exe");
+        SettingsManager.Current.SmtcSourceFilter = new(true, ["QQMusic.exe"], true, true);
+        Invoke(selection, "OnBrowserCheck", timer, EventArgs.Empty);
+        Assert.IsFalse(timer.IsEnabled);
+        Assert.IsFalse(probe.IsPending);
+        foreach (var level in new[] { MemoryPruneLevel.DisplayOff, MemoryPruneLevel.Suspended })
+        {
+            selection.Prune(MemoryPruneLevel.None);
+            Invoke(selection, "StartBrowserCheck", "Chrome.exe");
+            Assert.IsTrue(timer.IsEnabled);
+            selection.Prune(level);
+            Assert.IsFalse(timer.IsEnabled);
+        }
     }
 
     [STATestMethod]

@@ -45,6 +45,7 @@ public partial class TaskBarMediaControl
         }
 
         _updateBannerState = state ?? CapsuleUpdateBannerState.Inactive;
+        if (_updateBannerState.IsActive && IsHoldingTrackGap) FinishTrackGap();
         bool reducedMotion = !CurrentMotion.UseContinuousMotion || SystemParameters.HighContrast;
         bool hostSuspended = IsAdvancePruned;
 

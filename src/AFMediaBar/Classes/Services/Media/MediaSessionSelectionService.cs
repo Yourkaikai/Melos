@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Services.Audio;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -12,7 +13,7 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
 {
-    private static readonly TimeSpan AutoSwitchGracePeriod = TimeSpan.FromSeconds(1);
+    internal static readonly TimeSpan AutoSwitchGracePeriod = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan BrowserHandover = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan ManualBrowserReconnect = TimeSpan.FromSeconds(15);
     private bool _selectedBrowserVideo;
@@ -43,6 +44,15 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     private readonly MediaSourceProcessResolver? _processResolver;
     private readonly DispatcherTimer _timer;
     private DispatcherTimer? _browserCheck;
+    private static readonly TimeSpan BrowserCheckPeriod = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan BrowserSilenceRetry = TimeSpan.FromMilliseconds(350);
+    private const int BrowserSilenceChecks = 2;
+    private int _silenceChecksLeft;
+    private string? _recheckBrowserSource;
+    private long? _browserAudioUnavailableAt;
+    internal TimeSpan BrowserRecheckDelay => _silenceChecksLeft > 0
+        ? BrowserSilenceRetry * BrowserSilenceChecks + AutoSwitchGracePeriod + _timer.Interval
+        : TimeSpan.Zero;
     private bool _displayOff;
     private string? _pendingAutoSwitchKey;
     private static TimeSpan ElapsedSince(DateTime start)
@@ -96,20 +106,26 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         _timer.Tick += OnTimerTick;
     }
 
-    private void StartBrowserCheck()
+    private void StartBrowserCheck(string? recheckSource = null)
     {
-        if (_displayOff || _audioProbe is null) return;
+        if (_isDisposed || _displayOff || _audioProbe is null) return;
         if (_browserCheck is null)
         {
-            // Muting a browser need not trigger a media-session change. Only while
-            // following a tab automatically, refresh the existing async audio probe.
-            _browserCheck = new DispatcherTimer(DispatcherPriority.Background, _timer.Dispatcher)
-            {
-                Interval = TimeSpan.FromSeconds(2)
-            };
+            _browserCheck = new DispatcherTimer(DispatcherPriority.Background, _timer.Dispatcher);
             _browserCheck.Tick += OnBrowserCheck;
         }
+        _recheckBrowserSource = recheckSource;
+        _silenceChecksLeft = recheckSource is null ? 0 : BrowserSilenceChecks;
+        _browserCheck.Interval = recheckSource is null ? BrowserCheckPeriod : BrowserSilenceRetry;
         _browserCheck.Start();
+    }
+
+    private void StopBrowserCheck()
+    {
+        _silenceChecksLeft = 0;
+        _recheckBrowserSource = null;
+        _browserAudioUnavailableAt = null;
+        _browserCheck?.Stop();
     }
 
     /// <summary>
@@ -136,7 +152,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             try { _selectedBrowserVideo = selected.ControlSession.GetPlaybackInfo()?.PlaybackType == Windows.Media.MediaPlaybackType.Video; }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or UnauthorizedAccessException or NullReferenceException) { }
         }
-        _browserCheck?.Stop();
+        StopBrowserCheck();
         IsManualSelection = true;
         return true;
     }
@@ -153,11 +169,18 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             ? sessions.FirstOrDefault(session => MediaSessionGuard.IsUsable(session) &&
                 string.Equals(session.Id, SelectedKey, StringComparison.Ordinal))
             : FindRestoredSession(sessions);
+        if (_recheckBrowserSource is { } pending && (!allowOtherMediaSources || !followBrowserWhenIdle ||
+            !sessions.Any(s => MediaSessionGuard.IsUsable(s) &&
+                string.Equals(MediaSessionGuard.GetSourceId(s), pending, StringComparison.OrdinalIgnoreCase) &&
+                TryReadBrowser(s, DateTimeOffset.UtcNow, out _))))
+            StopBrowserCheck();
+        bool silent = false;
         if (!IsManualSelection && SelectedSourceId is { } autoId && IsBrowserSource(autoId) &&
-            (!allowOtherMediaSources || !followBrowserWhenIdle || selected is null || !RetainBrowser(selected)))
+            (!allowOtherMediaSources || !followBrowserWhenIdle || selected is null || !RetainBrowser(selected, out silent)))
         {
             // An automatic tab owns no reconnect grace. Immediately release a paused, removed or filtered tab.
             ClearSelection();
+            if (silent) StartBrowserCheck(autoId);
             selected = null;
         }
         if (selected is not null)
@@ -402,7 +425,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
                 SelectedKey = replacement!.Id;
                 SelectedSourceId = MediaSessionGuard.GetSourceId(replacement);
                 if (browserCandidate) StartBrowserCheck();
-                else _browserCheck?.Stop();
+                else StopBrowserCheck();
 
                 // 切换之后这一份是自动挑的：用户没有参与，自动跟随继续对它负责。
                 // After a switch this selection is automatic: the user took no part in it, so auto-follow keeps managing it.
@@ -464,7 +487,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     /// </summary>
     public void ClearSelection()
     {
-        _browserCheck?.Stop();
+        StopBrowserCheck();
         SelectedKey = null;
         SelectedSourceId = null;
         IsManualSelection = false;
@@ -490,8 +513,8 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             return;
         }
 
-        _displayOff = level == MemoryPruneLevel.DisplayOff;
-        if (_displayOff) _browserCheck?.Stop();
+        _displayOff = level >= MemoryPruneLevel.DisplayOff;
+        if (_displayOff) StopBrowserCheck();
         else if (!IsManualSelection && SelectedSourceId is { } source && IsBrowserSource(source))
             StartBrowserCheck();
         var interval = level == MemoryPruneLevel.None ? RefreshInterval : PrunedRefreshInterval;
@@ -516,7 +539,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         _audioProbe?.Dispose();
         _timer.Stop();
         _timer.Tick -= OnTimerTick;
-        _browserCheck?.Stop();
+        StopBrowserCheck();
         if (_browserCheck is not null) _browserCheck.Tick -= OnBrowserCheck;
     }
 
@@ -626,9 +649,30 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
 
     private void OnBrowserCheck(object? sender, EventArgs args)
     {
-        if (_isDisposed || IsManualSelection || SelectedSourceId is not { } id || !IsBrowserSource(id))
+        if (_isDisposed || _displayOff || IsManualSelection)
         {
-            _browserCheck?.Stop();
+            StopBrowserCheck();
+            return;
+        }
+        if (_recheckBrowserSource is { } source)
+        {
+            // A clip handoff may briefly lose audio without a second SMTC event.
+            // Stop as soon as admission has started. Never interrupt another
+            // owner's debounce or keep polling an unselected browser.
+            var filter = SettingsManager.Current.SmtcSourceFilter;
+            if (!filter.CanAutoFollowBrowser || !MediaSourceFilterPolicy.IsAllowed(source, filter) ||
+                _pendingAutoSwitchKey is not null || SelectedSourceId is not null)
+            {
+                StopBrowserCheck();
+                return;
+            }
+            if (--_silenceChecksLeft == 0) StopBrowserCheck();
+            _audioProbe?.Read(OnAudioPresenceReady, static _ => false);
+            return;
+        }
+        if (SelectedSourceId is not { } id || !IsBrowserSource(id))
+        {
+            StopBrowserCheck();
             return;
         }
         RefreshRequested?.Invoke();
@@ -658,12 +702,33 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             or UnauthorizedAccessException or NullReferenceException) { return false; }
     }
 
-    private bool RetainBrowser(MediaSession session)
+    private bool RetainBrowser(MediaSession session, out bool silent)
     {
+        silent = false;
         if (!TryReadBrowser(session, DateTimeOffset.UtcNow, out _)) return false;
+        return RetainPlayingBrowserAudio(MediaSessionGuard.GetSourceId(session), Environment.TickCount64, out silent);
+    }
+
+    internal bool RetainPlayingBrowserAudio(string sourceId, long now, out bool silent)
+    {
+        silent = false;
+        if (_audioProbe is null || _isDisposed || _displayOff || IsManualSelection ||
+            !string.Equals(SelectedSourceId, sourceId, StringComparison.OrdinalIgnoreCase))
+            return false;
         HashSet<string>? active = null;
-        return HasActiveAudioSessionForSource(MediaSessionGuard.GetSourceId(session), ref active) ||
-            _audioProbe?.IsPending == true;
+        bool audible = HasActiveAudioSessionForSource(sourceId, ref active);
+        if (active is ApplicationVolumeService.ProcessActivity { AccessDenied: true }) return false;
+        if (audible || active is not null and not ApplicationVolumeService.ProcessActivity { Complete: false })
+        {
+            _browserAudioUnavailableAt = null;
+            silent = !audible;
+            return audible;
+        }
+
+        // A busy/failed scan cannot admit any tab. A previously verified tab
+        // still reporting Playing may wait through one normal rescan, not forever.
+        _browserAudioUnavailableAt ??= now;
+        return now - _browserAudioUnavailableAt.Value < 2 * BrowserCheckPeriod.TotalMilliseconds;
     }
 
     private MediaSession? FindAudibleBrowser(IReadOnlyList<MediaSession> sessions, ref HashSet<string>? active)
@@ -763,9 +828,12 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             return false;
         }
 
-        activeAudioProcesses ??= new HashSet<string>(
-            _audioProbe.Read(OnAudioPresenceReady) ?? [],
-            StringComparer.OrdinalIgnoreCase);
+        if (activeAudioProcesses is null)
+        {
+            if (_audioProbe.Read(OnAudioPresenceReady) is not { } observed) return false;
+            activeAudioProcesses = observed as ApplicationVolumeService.ProcessActivity ??
+                new HashSet<string>(observed, StringComparer.OrdinalIgnoreCase);
+        }
         if (activeAudioProcesses.Count == 0)
         {
             return false;

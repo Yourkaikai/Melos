@@ -16,6 +16,7 @@ $testInputs = @(
     'website/src/components/usePreviewPlayer.ts', 'website/src/components/LyricsSection.tsx',
     'website/src/components/ArchitectureSection.tsx', 'website/src/motion/GradFlowCanvas.tsx',
     'website/scripts/build.mjs', 'website/scripts/verify-downloads.mjs',
+    'website/scripts/publish-sites.mjs', 'tools/release-melos.mjs',
     'website/src/components/MelosCapsule.tsx', 'website/src/components/PersistentTaskbar.tsx',
     'website/src/styles/horizon.css',
     'website/index.html', 'website/src/data/verifiedDownload.ts', 'website/src/components/PackageActions.tsx',
@@ -25,7 +26,8 @@ $inputs = @(
     'src', 'tests', 'installer', 'global.json', 'COPYING', 'LICENSE',
     'README.md', 'README.en-US.md', 'RELEASE_NOTES.md', 'CHANGELOG.md', 'CHANGELOG.en-US.md',
     'CONTRIBUTING.md', 'SECURITY.md', '.gitignore', '.gitattributes', 'docs/latest.json', 'docs/contributors.json', 'docs/assets',
-    'tools/verify-architecture.ps1', 'tools/relaunch-app.ps1', 'tools/LegacyMelosHost.cs'
+    'tools/verify-architecture.ps1', 'tools/relaunch-app.ps1', 'tools/LegacyMelosHost.cs',
+    'docs/PLAYER_SETTINGS.md'
 ) + $testInputs
 $paths = @(git -C $root -c core.quotepath=false ls-files --cached --others --exclude-standard -- $inputs)
 if ($LASTEXITCODE -ne 0 -or $paths -notcontains 'src/AFMediaBar/AFMediaBar.csproj') {

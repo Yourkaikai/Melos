@@ -25,17 +25,23 @@ public partial class LyricsPage
     private MediaSnapshot? _lastChoiceTrack;
     private string? _lastChoiceSource;
 
+    private sealed record ExtraFolder(string Path, string AccessibleName);
+
     private void UpdateFolderRow()
     {
-        string? path = SettingsManager.Current.LyricsFolder;
-        FolderLabel.Text = path is null ? Translations.Get("Lyrics.Folder.Select") :
-            System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path;
+        var paths = SettingsManager.Current.LyricsFolders;
+        string? path = paths.FirstOrDefault();
+        FolderLabel.Text = path ?? "";
+        FolderLabel.Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
         var choose = Translations.Get("Lyrics.Folder.Select");
-        FolderButton.ToolTip = path ?? choose;
+        FolderButton.ToolTip = choose;
         var context = path is null ? "" : " · " + Translations.Get("Lyrics.Folder.Title") + " · " + FolderLabel.Text;
         AutomationProperties.SetName(FolderButton, choose + context);
         AutomationProperties.SetName(ForgetFolderButton, Translations.Get("Lyrics.Folder.Remove") + context);
+        ForgetFolderButton.Tag = path;
         ForgetFolderButton.Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
+        AdditionalFolders.ItemsSource = paths.Skip(1).Select(p => new ExtraFolder(p,
+            Translations.Get("Lyrics.Folder.Remove") + " · " + Translations.Get("Lyrics.Folder.Title") + " · " + p)).ToArray();
         EmbeddedFolderRow.Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
         PreferEmbeddedLyricsSwitch.IsChecked = SettingsManager.Current.PreferEmbeddedLyrics;
         // FolderError uses a DynamicResource, so translation need not hide a rejected path.
@@ -43,20 +49,20 @@ public partial class LyricsPage
 
     private async void OnChooseFolder(object sender, RoutedEventArgs e)
     {
-        var picker = new Microsoft.Win32.OpenFolderDialog { Title = Translations.Get("Lyrics.Folder.Select") };
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = Translations.Get("Lyrics.Folder.Select"), Multiselect = true };
         if (picker.ShowDialog(Window.GetWindow(FolderButton)) != true) return;
-        var path = picker.FolderName;
-        var previous = SettingsManager.Current.LyricsFolder;
+        var paths = picker.FolderNames;
+        var previous = SettingsManager.Current.LyricsFolders;
         FolderButton.IsEnabled = false;
         try
         {
-            var valid = await Task.Run(() => LocalLyricsFolder.CanRead(path));
-            if (_isUnloaded || SettingsManager.Current.LyricsFolder != previous) return;
+            var valid = await Task.Run(() => paths.Length > 0 && paths.All(LocalLyricsFolder.CanRead));
+            if (_isUnloaded || SettingsManager.Current.LyricsFolders != previous) return;
             if (valid)
             {
                 _lyricsService.RefreshLocalFolder();
-                if (previous == path) SettingsManager.Current.RefreshLyricsFolder();
-                else SettingsManager.Current.LyricsFolder = path;
+                SettingsManager.Current.LyricsFolders = [.. previous, .. paths];
+                if (SettingsManager.Current.LyricsFolders == previous) SettingsManager.Current.RefreshLyricsFolder();
             }
             FolderError.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
             if (!valid && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
@@ -67,8 +73,10 @@ public partial class LyricsPage
 
     private void OnForgetFolder(object sender, RoutedEventArgs e)
     {
+        if (sender is not FrameworkElement { Tag: string path }) return;
         _lyricsService.RefreshLocalFolder();
-        SettingsManager.Current.LyricsFolder = null;
+        SettingsManager.Current.LyricsFolders = SettingsManager.Current.LyricsFolders
+            .Where(folder => !string.Equals(path, folder, StringComparison.OrdinalIgnoreCase)).ToArray();
         FolderError.Visibility = Visibility.Collapsed;
     }
 
@@ -80,15 +88,17 @@ public partial class LyricsPage
 
     private void OnChoiceSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(AppSettings.SongLyricsChoices) ||
-            !LyricsCacheInvalidationPolicy.ShouldClearCache(e.PropertyName, e.ResetScope)) return;
+        if (e.PropertyName != nameof(AppSettings.SpwLyrics) && (e.PropertyName == nameof(AppSettings.SongLyricsChoices) ||
+            !LyricsCacheInvalidationPolicy.ShouldClearCache(e.PropertyName, e.ResetScope))) return;
         if (!ChooseLyricsButton.Dispatcher.CheckAccess())
         {
             ChooseLyricsButton.Dispatcher.BeginInvoke(() => OnChoiceSettingsChanged(sender, e));
             return;
         }
         if (_isUnloaded) return;
-        if (e.PropertyName == nameof(AppSettings.LyricsFolder) ||
+        if (e.PropertyName == nameof(AppSettings.SpwLyrics) || e.PropertyName is null) UpdateSpwRow();
+        if (e.PropertyName == nameof(AppSettings.SpwLyrics)) return;
+        if (e.PropertyName is nameof(AppSettings.LyricsFolder) or nameof(AppSettings.LyricsFolders) ||
             e.ResetScope is SettingsResetScope.Lyrics or SettingsResetScope.All)
             FolderError.Visibility = Visibility.Collapsed;
         UpdateFolderRow();

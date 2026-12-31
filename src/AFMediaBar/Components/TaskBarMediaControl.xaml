@@ -255,7 +255,7 @@
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
         <Canvas x:Name="ContactLight" Width="{Binding ActualWidth, ElementName=MainBorder}"
                 Height="{Binding ActualHeight, ElementName=MainBorder}" HorizontalAlignment="Center"
-                VerticalAlignment="Center" ClipToBounds="False" IsHitTestVisible="False">
+                VerticalAlignment="Center" Clip="{Binding ShellGeometry, ElementName=CapsuleRimGlow}" IsHitTestVisible="False">
             <Path x:Name="ContactMist" Data="{Binding ShellGeometry, ElementName=CapsuleRimGlow}" StrokeThickness="7" Opacity="0" />
             <Path x:Name="ContactVeil" Data="{Binding ShellGeometry, ElementName=CapsuleRimGlow}" StrokeThickness="3" Opacity="0" />
             <Path x:Name="ContactRim" Data="{Binding ShellGeometry, ElementName=CapsuleRimGlow}" StrokeThickness="1" Opacity="0" />
@@ -715,6 +715,9 @@
                                                FontSize="{Binding ElementName=SongLyrics, Path=FontSize}"
                                                Opacity="0.68" />
                                 </Border>
+                                <!-- The rolling rows exist only for the short handoff. The real viewports retain pointer input. -->
+                                <Canvas x:Name="DualLyricRollHost" Grid.RowSpan="2" ClipToBounds="True"
+                                        IsHitTestVisible="False" Visibility="Collapsed" />
                             </Grid>
                         </Grid>
                     </StackPanel>
@@ -1001,7 +1004,7 @@
                                         Orientation="Horizontal"
                                         HorizontalAlignment="Left"
                                         VerticalAlignment="Center">
-                                <StackPanel x:Name="TaskbarTransportButtons" Orientation="Horizontal">
+                                <StackPanel x:Name="TaskbarTransportButtons" Orientation="Horizontal" Background="Transparent">
                                     <Button x:Name="TaskbarPreviousButton"
                                             Style="{StaticResource TaskbarSecondaryHoverButton}"
                                             ToolTip="{DynamicResource Loc.Common.PreviousTrack}"
@@ -1042,6 +1045,7 @@
                                 <!-- 悬停层进度只展示播放位置：没有滑块、不可拖动，与静置层共用液头线。 -->
                                 <!-- The hover-layer progress only displays playback position: it shares the pill's liquid line. -->
                                 <ProgressBar x:Name="TaskbarHoverProgress"
+                                             IsHitTestVisible="True"
                                              Width="96"
                                              Height="2"
                                              VerticalAlignment="Center"

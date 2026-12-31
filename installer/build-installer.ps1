@@ -266,7 +266,11 @@ if (-not (Test-Path -LiteralPath $publishPath)) {
     throw "Publish directory '$publishPath' does not exist. Run without -SkipPublish first."
 }
 $publishedFiles = @(Get-ChildItem -LiteralPath $publishPath -Force -File)
-$expectedFiles = @($exeName, 'COPYING', 'LICENSE', 'THIRD-PARTY-NOTICES-GradFlow.txt')
+$expectedFiles = @($exeName, 'Melos.PlayerLink.exe', 'COPYING', 'LICENSE', 'THIRD-PARTY-NOTICES-GradFlow.txt')
+$listener = Get-Item -LiteralPath (Join-Path $publishPath 'Melos.PlayerLink.exe')
+if (!$listener.Length -or [Reflection.AssemblyName]::GetAssemblyName($listener.FullName).Name -cne 'Melos.PlayerLink') {
+    throw 'Invalid Melos player listener.'
+}
 $nonDllFiles = @($publishedFiles | Where-Object { $_.Extension -ine '.dll' } | ForEach-Object Name)
 if ($nonDllFiles.Count -eq 0 -or (Compare-Object -ReferenceObject $expectedFiles -DifferenceObject $nonDllFiles)) {
     throw "Unexpected non-DLL files in '$publishPath'. Expected: $($expectedFiles -join ', '). Found: $($nonDllFiles -join ', ')."

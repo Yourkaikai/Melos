@@ -97,7 +97,8 @@ public sealed class AppSettings : INotifyPropertyChanged
     private int _lyricsUnsungOpacityPercent = LyricsUnsungOpacity.DefaultPercent;
     private bool _lyricsInfoLineFilterEnabled = true;
     private LyricsMatchStrictness _lyricsMatchStrictness = LyricsMatchStrictness.Balanced;
-    private string? _lyricsFolder;
+    private IReadOnlyList<string> _lyricsFolders = [];
+    private SpwLyricsSettings _spwLyrics = SpwLyricsSettings.Default;
     private bool _preferEmbeddedLyrics;
     private LyricsSourceSettings _lyricsSource = LyricsSourceSettings.Default;
     private ImmutableList<SongLyricsChoice> _songLyricsChoices = [];
@@ -255,23 +256,44 @@ public sealed class AppSettings : INotifyPropertyChanged
     public LyricsMatchStrictness LyricsMatchStrictness { get => _lyricsMatchStrictness; set => Set(ref _lyricsMatchStrictness, value); }
 
     internal void RefreshLyricsFolder() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LyricsFolder)));
+    // Read old files and leave their first folder visible on downgrade.
     public string? LyricsFolder
     {
-        get => _lyricsFolder;
-        set
-        {
-            string? next = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-            // Permission to inspect matching audio tags applies to the selected directory only.
-            if (_lyricsFolder != next) _preferEmbeddedLyrics = false;
-            Set(ref _lyricsFolder, next);
-        }
+        get => _lyricsFolders.FirstOrDefault();
+        set => SetLyricsFolders(string.IsNullOrWhiteSpace(value) ? [] : [value], nameof(LyricsFolder));
+    }
+
+    /// <summary>用户添加的本地歌词目录。/ Local lyric folders added by the user.</summary>
+    public IReadOnlyList<string> LyricsFolders
+    {
+        get => _lyricsFolders;
+        set => SetLyricsFolders(value, nameof(LyricsFolders));
+    }
+
+    private void SetLyricsFolders(IReadOnlyList<string>? paths, string name)
+    {
+        var next = (paths ?? []).Where(static path => !string.IsNullOrWhiteSpace(path))
+            .Select(static path => System.IO.Path.TrimEndingDirectorySeparator(path.Trim().Replace('/', '\\')))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (_lyricsFolders.SequenceEqual(next, StringComparer.OrdinalIgnoreCase)) return;
+        // Adding a folder must never silently extend permission to open audio files.
+        if (next.Length == 0 || next.Except(_lyricsFolders, StringComparer.OrdinalIgnoreCase).Any())
+            _preferEmbeddedLyrics = false;
+        Set(ref _lyricsFolders, Array.AsReadOnly(next), name);
+    }
+
+    /// <summary>仅为椒盐音乐启用的本机歌词订阅。/ Local lyric subscription for Salt Player only.</summary>
+    public SpwLyricsSettings SpwLyrics
+    {
+        get => _spwLyrics;
+        set => Set(ref _spwLyrics, value.Normalize());
     }
 
     /// <summary>在选定目录中优先匹配音频的内嵌歌词。 / Prefer embedded lyrics in the selected folder.</summary>
     public bool PreferEmbeddedLyrics
     {
         get => _preferEmbeddedLyrics;
-        set => Set(ref _preferEmbeddedLyrics, value && _lyricsFolder is not null);
+        set => Set(ref _preferEmbeddedLyrics, value && _lyricsFolders.Count != 0);
     }
 
     /// <summary>启用的歌词来源与它们的优先级顺序。/ The enabled lyric sources and their priority order.</summary>
@@ -522,7 +544,8 @@ public sealed class AppSettings : INotifyPropertyChanged
         LyricsUnsungOpacityPercent = LyricsUnsungOpacityPercent,
         LyricsInfoLineFilterEnabled = LyricsInfoLineFilterEnabled,
         LyricsMatchStrictness = LyricsMatchStrictness,
-        LyricsFolder = LyricsFolder,
+        LyricsFolders = LyricsFolders,
+        SpwLyrics = SpwLyrics,
         PreferEmbeddedLyrics = PreferEmbeddedLyrics,
         LyricsSource = LyricsSource,
         _songLyricsChoices = _songLyricsChoices,
@@ -836,6 +859,8 @@ public static class SettingsManager
             case nameof(AppSettings.LyricsMatchStrictness):
             case nameof(AppSettings.SongLyricsChoices):
             case nameof(AppSettings.LyricsFolder):
+            case nameof(AppSettings.LyricsFolders):
+            case nameof(AppSettings.SpwLyrics):
             case nameof(AppSettings.PreferEmbeddedLyrics):
             case nameof(AppSettings.LyricsSource): LyricsSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.LyricsTextAlignment): LyricsSettingsChanged?.Invoke(null, EventArgs.Empty); break;

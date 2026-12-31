@@ -15,6 +15,29 @@ internal sealed record SpotifyTrackState(string Uri, string DeviceId, long Conne
 {
     internal DateTimeOffset ObservedAt { get; init; } = DateTimeOffset.UtcNow;
     internal MediaRepeatMode NextMode { get; init; }
+
+    // The timestamp of a completed HTTP read is not a timestamp from the player.
+    // Only a verified seek may temporarily supersede a usable desktop clock.
+    internal MediaSnapshot FillMissingPlayback(MediaSnapshot desktop, SpotifyTrackState? confirmedSeek)
+    {
+        var seek = SameItem(confirmedSeek) ? confirmedSeek : null;
+        var clock = seek ?? this;
+        bool useClock = clock.DurationSeconds > 0 && clock.PositionSeconds is >= 0 &&
+            (desktop.Duration <= 0 || desktop.TimelineUpdatedAt == default || seek is not null);
+        double duration = desktop.Duration <= 0 && useClock ? clock.DurationSeconds : desktop.Duration;
+        return desktop with
+        {
+            RepeatMode = desktop.CanChangeRepeat ? desktop.RepeatMode : Mode,
+            CanChangeRepeat = desktop.CanChangeRepeat || CanChangeMode,
+            CanPlayPause = desktop.CanPlayPause || CanPlayPause,
+            CanSkipPrevious = desktop.CanSkipPrevious || CanSkipPrevious,
+            CanSkipNext = desktop.CanSkipNext || CanSkipNext,
+            CanSeek = desktop.CanSeek || CanSeek && duration > 0,
+            Duration = duration,
+            Position = useClock ? Math.Min(clock.PositionSeconds!.Value, duration) : desktop.Position,
+            TimelineUpdatedAt = useClock ? clock.ObservedAt : desktop.TimelineUpdatedAt
+        };
+    }
     internal bool SameItem(SpotifyTrackState? other) => other is not null && Uri == other.Uri &&
         DeviceId == other.DeviceId && ConnectionGeneration == other.ConnectionGeneration;
 }
@@ -86,7 +109,7 @@ internal sealed partial class SpotifyTransport
 
     internal Task<bool?> SeekAsync(MediaSnapshot snapshot, double seconds, Func<bool> stillSelected,
         SpotifyTrackState? expectedTrack = null, Action<SpotifyTrackState>? confirmed = null,
-        Func<Task<bool>>? audibleHere = null) => WithTrackLockAsync<bool?>(async () =>
+        Func<Task<bool>>? audibleHere = null, bool preferWindows = false) => WithTrackLockAsync<bool?>(async () =>
     {
         if (!IsDesktopSource(snapshot.SourceId) || _connection?.DeviceId is null) return null;
         if (!stillSelected() || !double.IsFinite(seconds)) return false;
@@ -102,6 +125,7 @@ internal sealed partial class SpotifyTransport
             await audibleHere().ConfigureAwait(false) && stillSelected())
             return LocalFallback;
         if (current is not { CanSeek: true } || expectedTrack is not null && !current.SameItem(expectedTrack)) return false;
+        if (preferWindows) return LocalFallback;
         long milliseconds = (long)Math.Clamp(seconds * 1000, 0, Math.Round(current.DurationSeconds * 1000) - 1);
         bool sent = await WriteLockedAsync(HttpMethod.Put, PlayerCommand($"seek?position_ms={milliseconds}", current),
             stillSelected).ConfigureAwait(false);

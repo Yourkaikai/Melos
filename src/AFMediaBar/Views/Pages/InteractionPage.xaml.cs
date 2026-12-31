@@ -26,8 +26,16 @@ public partial class InteractionPage : INavigableView<InteractionViewModel>
     private void ChooseClickAction(object sender, RoutedEventArgs e)
     {
         if (e.OriginalSource is not Button button) return;
+        if (button.Name == "CoverZone" && ViewModel.OpenPlayerOnCoverClick)
+        {
+            e.Handled = true;
+            CoverPlayerToggle.BringIntoView();
+            CoverPlayerToggle.Focus();
+            return;
+        }
         var choice = button.Name switch
         {
+            "CoverZone" or "TextZone" when ViewModel.WholeCapsuleClick => CapsuleClickPicker,
             "CoverZone" => ArtworkClickPicker,
             "TextZone" => TextClickPicker,
             "TrayZone" => TrayClickPicker,

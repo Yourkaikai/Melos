@@ -247,11 +247,12 @@ public static class TaskbarExperiencePolicy
 
     // SMTC can publish a real position with no end time. Keep the transport/seek contract separate.
     internal static bool HasLyricClock(MediaSnapshot snapshot) =>
-        snapshot.Duration > 0 || (snapshot is { IsConnected: true, Lyrics.Document.Lines.Count: > 0, Position: > 0 }
+        snapshot.SpwClock.HasValue || snapshot.Duration > 0 || (snapshot is { IsConnected: true, Lyrics.Document.Lines.Count: > 0, Position: > 0 }
             && double.IsFinite(snapshot.Position));
 
     internal static double GetLyricPosition(MediaSnapshot snapshot, DateTimeOffset now) =>
-        HasLyricClock(snapshot) ? ProjectPosition(snapshot, now, snapshot.Duration > 0 ? snapshot.Duration : double.MaxValue) : 0;
+        snapshot.SpwClock?.At(now) ??
+        (HasLyricClock(snapshot) ? ProjectPosition(snapshot, now, snapshot.Duration > 0 ? snapshot.Duration : double.MaxValue) : 0);
 
     private static double ProjectPosition(MediaSnapshot snapshot, DateTimeOffset now, double limit)
     {

@@ -5,6 +5,7 @@ using AFMediaBar.Classes.Settings;
 using Microsoft.Win32;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
+using UISettings = Windows.UI.ViewManagement.UISettings;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -17,8 +18,8 @@ public sealed class ApplicationThemeCoordinator : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly Action<AppearanceSettings, ApplicationTheme, AccentPalette> _updateResources;
     private DispatcherTimer? _systemThemeRefreshTimer;
-    private WindowsThemeDetector.ThemeMode _taskbarTheme = WindowsThemeDetector.ReadTaskbarTheme();
-    private bool _highContrast = SystemParameters.HighContrast;
+    private UISettings? _systemStyles;
+    internal TaskbarSystemStyle TaskbarStyle { get; private set; } = TaskbarSystemStyle.Read(null);
     internal Action? TaskbarThemeChanged { get; init; }
     private AccentPalette? _publishedAccent;
     private ApplicationTheme? _publishedTheme;
@@ -66,6 +67,17 @@ public sealed class ApplicationThemeCoordinator : IDisposable
         SettingsManager.AppearanceSettingsChanged += OnAppearanceSettingsChanged;
         ApplicationThemeManager.Changed += OnApplicationThemeChanged;
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        try
+        {
+            _systemStyles = new UISettings();
+            _systemStyles.ColorValuesChanged += OnShellStyleChanged;
+            _systemStyles.AdvancedEffectsEnabledChanged += OnShellStyleChanged;
+        }
+        catch (Exception error) when (TaskbarSystemStyle.Unavailable(error))
+        {
+            // SystemEvents and the DWM callback remain available on legacy hosts.
+        }
+        TaskbarStyle = TaskbarSystemStyle.Read(_systemStyles);
     }
 
     /// <summary>
@@ -279,36 +291,41 @@ public sealed class ApplicationThemeCoordinator : IDisposable
     private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e) =>
         QueueSystemThemeRefresh();
 
-    internal void ObserveTaskbarTheme(WindowsThemeDetector.ThemeMode theme, bool highContrast)
+    private void OnShellStyleChanged(UISettings sender, object args) => QueueSystemThemeRefresh();
+
+    internal void ObserveTaskbarTheme(WindowsThemeDetector.ThemeMode theme, bool highContrast) =>
+        ObserveTaskbarStyle(TaskbarStyle with { Theme = theme, HighContrast = highContrast });
+
+    internal void ObserveTaskbarStyle(TaskbarSystemStyle style)
     {
         if (_disposed) return;
-        if (theme == WindowsThemeDetector.ThemeMode.Unknown) theme = _taskbarTheme;
-        if (theme == _taskbarTheme && highContrast == _highContrast) return;
+        if (style.Theme == WindowsThemeDetector.ThemeMode.Unknown) style = style with { Theme = TaskbarStyle.Theme };
+        if (style == TaskbarStyle) return;
 
-        _taskbarTheme = theme;
-        _highContrast = highContrast;
+        TaskbarStyle = style;
         TaskbarThemeChanged?.Invoke();
     }
 
-    internal void RefreshSystemContrast() => QueueSystemThemeRefresh();
+    internal void RefreshSystemStyle() => QueueSystemThemeRefresh();
 
     private void QueueSystemThemeRefresh()
     {
+        if (_disposed || _dispatcher.HasShutdownStarted) return;
         if (!_dispatcher.CheckAccess())
         {
             _dispatcher.BeginInvoke(QueueSystemThemeRefresh, DispatcherPriority.DataBind);
             return;
         }
 
-        if (_disposed) return;
         _systemThemeRefreshTimer ??= new DispatcherTimer(
             TimeSpan.FromMilliseconds(180),
             DispatcherPriority.DataBind,
             (_, _) =>
             {
-                _systemThemeRefreshTimer!.Stop();
-                var changed = _highContrast != SystemParameters.HighContrast;
-                ObserveTaskbarTheme(WindowsThemeDetector.ReadTaskbarTheme(), SystemParameters.HighContrast);
+                if (_disposed) return;
+                _systemThemeRefreshTimer?.Stop();
+                var changed = TaskbarStyle.HighContrast != SystemParameters.HighContrast;
+                ObserveTaskbarStyle(TaskbarSystemStyle.Read(_systemStyles));
                 if (changed || SystemParameters.HighContrast ||
                     SettingsManager.Current.Appearance.AccentColorMode == AccentColorMode.System ||
                     SettingsManager.Current.Appearance.ApplicationThemeMode == ApplicationThemeMode.Automatic)
@@ -333,6 +350,14 @@ public sealed class ApplicationThemeCoordinator : IDisposable
         SettingsManager.AppearanceSettingsChanged -= OnAppearanceSettingsChanged;
         ApplicationThemeManager.Changed -= OnApplicationThemeChanged;
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        if (_systemStyles is { } settings)
+        {
+            _systemStyles = null;
+            try { settings.ColorValuesChanged -= OnShellStyleChanged; }
+            catch (Exception error) when (TaskbarSystemStyle.Unavailable(error)) { }
+            try { settings.AdvancedEffectsEnabledChanged -= OnShellStyleChanged; }
+            catch (Exception error) when (TaskbarSystemStyle.Unavailable(error)) { }
+        }
         _systemThemeRefreshTimer?.Stop();
         _systemThemeRefreshTimer = null;
     }

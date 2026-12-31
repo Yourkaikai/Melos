@@ -95,6 +95,18 @@ public sealed class HiFiTransportIcon : Control
     private Pen? _stroke;
     private MatrixTransform? _scaleTransform;
     private long _playbackAnimationVersion;
+    private bool _useWindowsGlyph;
+    internal bool UseWindowsGlyph
+    {
+        get => _useWindowsGlyph;
+        set
+        {
+            if (_useWindowsGlyph == value) return;
+            _useWindowsGlyph = value;
+            SettlePlaybackState();
+            InvalidateVisual();
+        }
+    }
 
     private static void OnPlayingChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
@@ -102,7 +114,7 @@ public sealed class HiFiTransportIcon : Control
         var from = icon.PlaybackProgress;
         var target = (bool)e.NewValue ? 1.0 : 0.0;
         icon.SettlePlaybackState();
-        if (!icon.IsLoaded || !MotionPolicy.ResolveCurrent().UseTransitions || GlassControlMotion.GetMotionStrength(icon) <= 0)
+        if (icon.UseWindowsGlyph || !icon.IsLoaded || !MotionPolicy.ResolveCurrent().UseTransitions || GlassControlMotion.GetMotionStrength(icon) <= 0)
             return;
 
         long version = icon._playbackAnimationVersion;
@@ -144,6 +156,12 @@ public sealed class HiFiTransportIcon : Control
         if (_scaleTransform?.Matrix != matrix)
             _scaleTransform = FrozenDrawing.Value(new MatrixTransform(matrix));
         drawing.PushTransform(_scaleTransform);
+        if (UseWindowsGlyph && SystemTransportGlyphs.Find(Glyph, IsPlaying) is { } native)
+        {
+            drawing.DrawGeometry(Foreground, null, native);
+            drawing.Pop();
+            return;
+        }
         Pen? pen = null;
         if (Glyph is not (HiFiTransportGlyph.Playback or HiFiTransportGlyph.Previous or HiFiTransportGlyph.Next))
         {

@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Windows.Media;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
@@ -353,6 +356,97 @@ public sealed class NetEaseMediaProviderTests
         Assert.IsFalse(MediaSessionService.MatchesNetEaseArtworkReadback(next, "Second", "Artist", "A"));
         Assert.IsFalse(MediaSessionService.MatchesNetEaseArtworkReadback(next, "Second", "Wrong", "B"));
         Assert.IsTrue(MediaSessionService.MatchesNetEaseArtworkReadback(next, "Second", "Artist", "B"));
+    }
+
+    [STATestMethod]
+    public void Bug1412_MissingTrackRetiresTransportButKeepsBoundedReadCadenceAndKeyedLyrics()
+    {
+        int requests = 0;
+        var lines = new LyricsResult("Netease", LyricsTextParser.Parse("[00:01.00]first"));
+        var service = new LyricsService(new Source("Netease", id =>
+        {
+            Interlocked.Increment(ref requests);
+            return Task.FromResult(id == "1" ? lines : null);
+        }));
+        using var provider = new NetEaseMediaProvider(service, Dispatcher.CurrentDispatcher);
+        // A disconnected publication trims non-displayed providers before the UI
+        // gets the event. Exercise that actual path without starting a system catalog.
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var owner = (MediaSessionService)RuntimeHelpers.GetUninitializedObject(typeof(MediaSessionService));
+        typeof(MediaSessionService).GetField("_sourceProviders", fields)!.SetValue(owner, new IMediaSourceProvider[] { provider });
+        var finalize = typeof(MediaSessionService).GetMethod("FinalizePublishDisplay", fields)!;
+        var resultType = finalize.GetParameters()[0].ParameterType;
+        var observed = new List<MediaSnapshot>();
+        owner.SnapshotChanged += (_, snapshot) => observed.Add(snapshot);
+        provider.SnapshotChanged += (_, snapshot) => finalize.Invoke(owner,
+            [Activator.CreateInstance(resultType, true, snapshot ?? MediaSnapshot.Disconnected, null, null)]);
+        var artwork = (ProviderArtworkCache)typeof(NetEaseMediaProvider).GetField("_artworkCache", fields)!.GetValue(provider)!;
+        var cover = new DrawingImage();
+        cover.Freeze();
+        var track = new PlayerInfo
+        {
+            Identity = "1", Title = "First", Artists = "Artist", Album = "", Cover = "", Url = "",
+            Duration = 200, Schedule = 10, Pause = false
+        };
+        void Sample(PlayerInfo info) => provider.PublishPlayerInfo(info, DateTimeOffset.UtcNow, CancellationToken.None);
+        var key = NetEaseMediaProvider.TrackCacheKey(track);
+        artwork.Record(key, cover);
+        Sample(track);
+        PumpUntil(() => observed.LastOrDefault()?.Lyrics == lines);
+        artwork.Record("unrelated", null);
+        var firstDelay = provider.PublishMissingTrack(sameReader: true, awaitingMetadata: false);
+        Assert.IsTrue(firstDelay is >= 233 and < 750);
+        PumpUntil(() => !observed[^1].IsConnected);
+        Assert.AreEqual(1, provider.CachedArtworkCount, "Publication should trim to the one pending recording.");
+        Assert.AreEqual(firstDelay, provider.PublishMissingTrack(true, false));
+        Assert.AreEqual(1, provider.CachedArtworkCount);
+        Assert.IsTrue(NetEaseMediaProvider.TrackReadWindow.TotalMilliseconds > 2 * firstDelay);
+        Sample(track with { Schedule = 11 });
+        PumpUntil(() => observed[^1].Position == 11);
+        Assert.AreSame(cover, observed[^1].Artwork);
+        Assert.AreSame(lines, observed[^1].Lyrics);
+        Assert.AreEqual(1, requests);
+
+        Assert.AreEqual(firstDelay, provider.PublishMissingTrack(true, false));
+        PumpUntil(() => !observed[^1].IsConnected);
+        var other = track with { Identity = "2" };
+        var otherKey = NetEaseMediaProvider.TrackCacheKey(other);
+        Assert.IsTrue(artwork.TryBeginLoad(otherKey)); // Keep the fixture offline.
+        try
+        {
+            Sample(other);
+            PumpUntil(() => observed[^1].NetEaseRecordingId == "2");
+            Assert.IsNull(observed[^1].Artwork);
+            Assert.IsNull(observed[^1].Lyrics);
+            Assert.IsNull(artwork.Get(key));
+        }
+        finally { artwork.EndLoad(otherKey); }
+
+        artwork.Record(key, cover);
+        Sample(track);
+        Assert.AreEqual(firstDelay, provider.PublishMissingTrack(true, false));
+        Assert.AreEqual(firstDelay, provider.PublishMissingTrack(true, false));
+        Assert.AreEqual(2000, provider.PublishMissingTrack(true, false));
+        Assert.AreEqual(0, provider.CachedArtworkCount);
+        Assert.AreEqual(firstDelay, provider.PublishMissingTrack(true, true));
+        artwork.Record(key, cover);
+        Sample(track with { Pause = true });
+        Assert.AreEqual(2000, provider.PublishMissingTrack(true, false));
+        Assert.AreEqual(0, provider.CachedArtworkCount);
+        artwork.Record(key, cover);
+        Sample(track);
+        Assert.AreEqual(2000, provider.PublishMissingTrack(false, false));
+        Assert.AreEqual(0, provider.CachedArtworkCount);
+        artwork.Record(key, cover);
+        Sample(track);
+        Assert.AreEqual(firstDelay, provider.PublishMissingTrack(true, false));
+        Assert.AreEqual(2000, provider.PublishMissingTrack(false, false));
+        Assert.AreEqual(0, provider.CachedArtworkCount);
+        artwork.Record(key, cover);
+        Sample(track);
+        Assert.AreEqual(firstDelay, provider.PublishMissingTrack(true, false));
+        provider.Prune(MemoryPruneLevel.DisplayOff);
+        Assert.AreEqual(0, provider.CachedArtworkCount);
     }
 
     [STATestMethod]

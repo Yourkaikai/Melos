@@ -7,7 +7,8 @@ $focus = @('focus.html', 'interface-text.js', 'viewer.js', 'stage.css', 'sea\wat
 $project = 'src\AFMediaBar\AFMediaBar.csproj'
 [xml]$xml = Get-Content -LiteralPath (Join-Path $root $project) -Raw -Encoding UTF8
 $native = @($xml.SelectNodes('/Project/ItemGroup/MelosNativeRuntime') | ForEach-Object { $_.Include })
-$files = @('AFMediaBar.exe') + $native + @($focus | ForEach-Object { "Assets\Focus\$_" })
+$listener = 'Melos.PlayerLink.exe'
+$files = @('AFMediaBar.exe', $listener) + $native + @($focus | ForEach-Object { "Assets\Focus\$_" })
 $failures = [System.Collections.Generic.List[string]]::new()
 
 function Write-Fixture([string]$path, [string]$content) {
@@ -22,10 +23,24 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
     $published = Join-Path $env:LOCALAPPDATA 'publish'
     $expectedExe = Join-Path $installed 'AFMediaBar.exe'
     $existing = $case -ne 'empty-install'
-    $success = $case -in @('success','graceful','retired-runtime','unrelated-runtime')
+    $success = $case -in @('success','graceful','retired-runtime','unrelated-runtime','legacy-rollback')
     foreach ($name in $files) {
-        Write-Fixture (Join-Path $published $name) "new $name"
+        if ($name -ne $listener -or $case -notin @('no-listener','legacy-rollback')) {
+            Write-Fixture (Join-Path $published $name) "new $name"
+        }
         if ($existing -and !($case -eq 'mixed-install' -and $name -eq $native[0])) { Write-Fixture (Join-Path $installed $name) "old $name" }
+    }
+    # BUG-1437. Only a verified older rollback may omit the companion executable.
+    if ($case -eq 'empty-listener') { Write-Fixture (Join-Path $published $listener) '' }
+    $options = @{}
+    if ($case -eq 'legacy-rollback') {
+        $options.RollbackManifest = Join-Path $env:LOCALAPPDATA 'integrity.json'
+        Get-ChildItem -LiteralPath $published -File -Recurse | ForEach-Object {
+            [pscustomobject]@{
+                Relative = [IO.Path]::GetRelativePath($published, $_.FullName)
+                SHA256 = (Get-FileHash -LiteralPath $_.FullName).Hash
+            }
+        } | ConvertTo-Json | Set-Content -LiteralPath $options.RollbackManifest
     }
     Write-Fixture (Join-Path $installed 'settings.json') 'user preferences'
     Write-Fixture (Join-Path $installed 'unrelated.dll') 'unmanaged by this installer'
@@ -91,7 +106,7 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
             $folder = if ($case -eq 'source') { $published } else { $installed }
             $held = [IO.File]::Open((Join-Path $folder $lockedRelative), 'Open', 'Read', 'None')
         }
-        try { & (Join-Path $fixtures.FullName 'tools\relaunch-app.ps1') -SkipPublish -PublishPath $published *> $null }
+        try { & (Join-Path $fixtures.FullName 'tools\relaunch-app.ps1') -SkipPublish -PublishPath $published @options *> $null }
         catch { $failure = $_.Exception.Message }
     } finally {
         if ($trace.Signal) { $trace.Signal.Dispose() }
@@ -113,6 +128,9 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
         throw 'Unknown DLL with the same name was touched'
     }
     if ($case -eq 'unsaved' -and $failure -notmatch 'unsaved preferences') { throw "Wrong response to veto $failure" }
+    if ($case -in @('no-listener','empty-listener') -and $failure -notmatch 'player listener') {
+        throw "Expected rejection of an incomplete player listener. $failure"
+    }
     if ($success -ne ($null -eq $failure)) { throw "Unexpected update outcome $failure" }
     $bad = @()
     foreach ($name in $files) {
@@ -122,7 +140,7 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
             continue
         }
         if ($case -eq 'recovery-lock' -and $name -eq $native[0]) { continue }
-        $want = if ($success) { "new $name" } else { "old $name" }
+        $want = if ($success -and !($case -eq 'legacy-rollback' -and $name -eq $listener)) { "new $name" } else { "old $name" }
         if (![IO.File]::Exists($path) -or [IO.File]::ReadAllText($path) -ne $want) { $bad += $name }
     }
     if ($bad.Count) { throw "Wrong file versions ($($bad.Count)): $($bad -join ', ')" }
@@ -137,8 +155,9 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
             throw 'Failed rollback must preserve and identify the previous file'
         }
     } elseif ($recovery.Count) { throw 'Staging directory survived a completed transaction' }
-    $closes = if ($case -in @('source','empty-install','unsaved','stale-runtime')) {0} else {1}
-    $launches = if ($case -in @('source','unsaved','stale-runtime')) {0} elseif ($case -in @('launch','early-exit')) {2} else {1}
+    $blocked = $case -in @('source','unsaved','stale-runtime','no-listener','empty-listener')
+    $closes = if ($blocked -or $case -eq 'empty-install') {0} else {1}
+    $launches = if ($blocked) {0} elseif ($case -in @('launch','early-exit')) {2} else {1}
     if ($trace.Closed -ne $closes -or $trace.Launched -ne $launches) {
         throw "Expected close + launch $closes + $launches, saw $($trace.Closed) + $($trace.Launched). $failure"
     }
@@ -164,6 +183,7 @@ try {
     $cases = [ordered]@{
         'source' = $native[-1]; 'asset' = 'Assets\Focus\viewer.js'; 'runtime' = $native[-1]
         'executable' = 'AFMediaBar.exe'; 'mixed-install' = 'AFMediaBar.exe'
+        'no-listener' = ''; 'empty-listener' = ''; 'listener-lock' = $listener; 'legacy-rollback' = ''
         'launch' = ''; 'early-exit' = ''; 'empty-install' = ''; 'recovery-lock' = ''; 'success' = ''
         'graceful' = ''; 'unsaved' = ''; 'stale-runtime' = ''; 'retired-runtime' = ''; 'unrelated-runtime' = ''
     }

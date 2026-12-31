@@ -168,6 +168,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#PublishDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PublishDir}\Melos.PlayerLink.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\Assets\Focus\*"; DestDir: "{app}\Assets\Focus"; Flags: ignoreversion recursesubdirs
 Source: "{#PublishDir}\Assets\Melos-Shortcut.ico"; DestDir: "{app}\Assets"; Flags: ignoreversion
@@ -536,10 +537,14 @@ begin
   end;
 end;
 
+procedure ReleasePlayerListener; forward;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssInstall then
-    CleanDotNetExtractCache
+  if CurStep = ssInstall then begin
+    ReleasePlayerListener;
+    CleanDotNetExtractCache;
+  end
   else if CurStep = ssPostInstall then
     InstallPrerequisitesAfterExtract
   else if CurStep = ssDone then
@@ -755,12 +760,40 @@ begin
   Result := (Tail = '') or (Tail = ' ') or (Tail = #9);
 end;
 
+procedure ReleasePlayerListener;
+var
+  Command, Listener: String;
+  Stop, Target: THandle;
+  I: Integer;
+begin
+  Listener := ExpandConstant('{app}\Melos.PlayerLink.exe');
+  if not RegQueryStringValue(HKCU, RunKey, 'AFMediaBar', Command) then Exit;
+  if not StartupTargetsInstall(Command, Listener) then Exit;
+  Stop := OpenReadyEvent(2, False, 'Local\Melos.PlayerLink.Stop');
+  if Stop = 0 then Exit;
+  try
+    if not SignalReadyEvent(Stop) then Exit;
+  finally
+    CloseHandle(Stop);
+  end;
+  { Wait only for our listener. Never close a music player or another install. }
+  for I := 1 to 30 do begin
+    Target := OpenExistingTarget(Listener, 2, 7, 0, 3, 0, 0);
+    if Target <> THandle(-1) then begin
+      CloseHandle(Target);
+      Exit;
+    end;
+    Sleep(50);
+  end;
+end;
+
 procedure RemoveMatchingStartup(Root: Integer; Key: String);
 var
   Command, Current: String;
 begin
   if not RegQueryStringValue(Root, Key, 'AFMediaBar', Command) then Exit;
-  if not StartupTargetsInstall(Command, ExpandConstant('{app}\{#MyAppExeName}')) then Exit;
+  if not StartupTargetsInstall(Command, ExpandConstant('{app}\{#MyAppExeName}')) and
+     not StartupTargetsInstall(Command, ExpandConstant('{app}\Melos.PlayerLink.exe')) then Exit;
   { Another copy may have taken over the shared value during uninstall. }
   if not RegQueryStringValue(Root, Key, 'AFMediaBar', Current) then Exit;
   if Current <> Command then Exit;
@@ -773,6 +806,7 @@ var
   Profiles: TArrayOfString;
   I: Integer;
 begin
+  if CurUninstallStep = usUninstall then ReleasePlayerListener;
   if CurUninstallStep <> usPostUninstall then Exit;
   if not IsAdminInstallMode then begin
     RemoveMatchingStartup(HKCU, RunKey);

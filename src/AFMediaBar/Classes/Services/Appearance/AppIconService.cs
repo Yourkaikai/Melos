@@ -25,6 +25,10 @@ namespace AFMediaBar.Classes.Services;
 public sealed class AppIconService : IDisposable
 {
     private readonly Dictionary<string, ImageSource> _imageCache = new(StringComparer.Ordinal);
+    private static readonly Lazy<ImageSource?> BrandArtwork = new(() => DecodeArtwork(AppIconPolicy.LightArtworkUri));
+
+    /// <summary>供 XAML 透明度蒙版使用的最大图标帧，颜色由界面画刷决定。 / Largest icon frame for XAML opacity masks. The host brush supplies the colour.</summary>
+    public static ImageSource? BrandMask => BrandArtwork.Value;
     private string? _publishedTrayArtwork;
     private string _windowArtwork = AppIconPolicy.ResolveArtworkUri(ApplicationThemeManager.GetAppTheme(), SystemColors.WindowColor);
     private bool _disposed;
@@ -58,11 +62,19 @@ public sealed class AppIconService : IDisposable
     public ImageSource? ResolveImageSource()
     {
         var uri = AppIconPolicy.ResolveArtworkUri(ApplicationThemeManager.GetAppTheme(), SystemColors.WindowColor);
+        if (uri == AppIconPolicy.LightArtworkUri) return BrandMask;
         if (_imageCache.TryGetValue(uri, out var cached))
         {
             return cached;
         }
 
+        var frame = DecodeArtwork(uri);
+        if (frame is not null) _imageCache[uri] = frame;
+        return frame;
+    }
+
+    private static ImageSource? DecodeArtwork(string uri)
+    {
         try
         {
             // BitmapCacheOption.OnLoad：解码在构造时完成，之后不再持有任何文件或流句柄。
@@ -71,7 +83,6 @@ public sealed class AppIconService : IDisposable
             var decoder = new IconBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
             var frame = decoder.Frames.OrderByDescending(candidate => candidate.PixelWidth).First();
             frame.Freeze();
-            _imageCache[uri] = frame;
             return frame;
         }
         catch (Exception exception)

@@ -94,6 +94,69 @@ public sealed class MediaSourceActivationService
         NativeMethods.SetForegroundWindow(window);
     }
 
+    internal static string? CoverPlayerProcess(string? sourceId)
+    {
+        if (SpotifyTransport.IsDesktopSource(sourceId)) return "Spotify";
+        if (string.IsNullOrEmpty(sourceId) || !NetEaseTransport.IsSource(sourceId)) return null;
+        return Path.GetFileName(sourceId) == sourceId || Path.IsPathFullyQualified(sourceId) ? "cloudmusic" : null;
+    }
+
+    internal static bool IsCoverSelectionCurrent(string source, int requestedVersion, int currentVersion,
+        string? selectedSource, MediaSnapshot? current) =>
+        requestedVersion == currentVersion && source == selectedSource &&
+        current is { IsConnected: true } && current.SourceId == source;
+
+    // A cover shortcut may only restore the current desktop client. Never use aliases,
+    // AppsFolder, the browser or a second process as a fallback for this gesture.
+    internal static async Task ActivateCoverPlayerAsync(string sourceId, Func<bool> stillSelected)
+    {
+        if (CoverPlayerProcess(sourceId) is not { } player || !stillSelected()) return;
+        var foreground = NativeMethods.GetForegroundWindow();
+        try
+        {
+            var (window, pid) = await Task.Run(() => FindCoverPlayer(player));
+            if (window == 0 || !stillSelected() || NativeMethods.GetForegroundWindow() != foreground ||
+                !BackgroundPlayerWindow.Owns(window, pid)) return;
+
+            bool minimized = NativeMethods.IsIconic(window);
+            bool hidden = !NativeMethods.IsWindowVisible(window);
+            bool restored = (minimized || hidden) &&
+                NativeMethods.ShowWindowAsync(window, minimized ? NativeMethods.SW_RESTORE : 5);
+            bool activated = NativeMethods.SetForegroundWindow(window);
+            AppLogService.Current?.Info("PlayerWindow",
+                $"player={player} minimized={minimized} hidden={hidden} restoreQueued={restored} foreground={activated}");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            AppLogService.Current?.Warn("PlayerWindow", $"player={player} activation failed: {ex.GetType().Name}");
+        }
+    }
+
+    private static (nint Window, int Pid) FindCoverPlayer(string player)
+    {
+        using var owner = Process.GetCurrentProcess();
+        int session = owner.SessionId;
+        var processes = Process.GetProcessesByName(player);
+        try
+        {
+            (nint Window, int Pid) candidate = default;
+            foreach (var process in processes)
+            {
+                if (process.SessionId != session) continue;
+                var window = FindPlayerWindow(process);
+                if (window == 0) continue;
+                // Multiple browser-style helper processes are normal, multiple main windows are not.
+                if (candidate.Window != 0 || !PlayerWindowAccess.CanControl(process.Id)) return default;
+                candidate = (window, process.Id);
+            }
+            return candidate;
+        }
+        finally
+        {
+            foreach (var process in processes) process.Dispose();
+        }
+    }
+
     internal void Activate(string sourceId, nint knownWindow)
     {
         if (string.IsNullOrWhiteSpace(sourceId))

@@ -23,8 +23,8 @@
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
     <Description>Music controls, synchronized lyrics and audio visualization for the Windows taskbar.</Description>
-    <Version>2.0.29</Version>
-    <ReleaseDisplayVersion>V2.0.29</ReleaseDisplayVersion>
+    <Version>2.0.30</Version>
+    <ReleaseDisplayVersion>V2.0.30</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>Yourkaikai</Authors>
@@ -197,4 +197,26 @@
            Text="Melos must use the local Windows conversion adapter. Check the project reference." />
   </Target>
 
+  <!-- The opt-in listener uses the CLR included with Windows, without a second
+       self-contained runtime or loading the WPF application at sign-in. -->
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">
+    <PlayerLinkOutput>$(BaseIntermediateOutputPath)$(Configuration)\player-link\$(RuntimeIdentifier)\Melos.PlayerLink.exe</PlayerLinkOutput>
+    <PlayerLinkFramework>$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319</PlayerLinkFramework>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+    <PlayerLinkSource Include="..\Melos.PlayerLink\Program.cs;Classes\Services\Startup\PlayerLink.cs" />
+    <PlayerLinkReference Include="$(PlayerLinkFramework)\mscorlib.dll;$(PlayerLinkFramework)\System.dll;$(PlayerLinkFramework)\System.Core.dll" />
+    <Content Include="$(PlayerLinkOutput)" TargetPath="Melos.PlayerLink.exe" Link="Melos.PlayerLink.exe"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <Target Name="BuildPlayerLink" BeforeTargets="PrepareForBuild" Condition="'$(OS)' == 'Windows_NT'"
+          Inputs="@(PlayerLinkSource);$(MSBuildProjectFullPath);$(ApplicationIcon)" Outputs="$(PlayerLinkOutput)">
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(PlayerLinkOutput)'))" />
+    <Csc Sources="@(PlayerLinkSource)" References="@(PlayerLinkReference)" Win32Icon="$(ApplicationIcon)"
+         OutputAssembly="$(PlayerLinkOutput)" TargetType="winexe" NoConfig="true" NoStandardLib="true"
+         LangVersion="latest" Nullable="enable" Optimize="true" Deterministic="true" Platform="x64" />
+    <ItemGroup>
+      <FileWrites Include="$(PlayerLinkOutput)" />
+    </ItemGroup>
+  </Target>
 </Project>

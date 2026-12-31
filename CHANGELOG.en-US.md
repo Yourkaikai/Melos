@@ -2,6 +2,28 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.30
+
+- Improved capsule visibility on Windows 10 after clicking an empty area of the taskbar or opening an app from the notification area.
+- Improved recovery after closing Start, Search, Wi-Fi or volume controls. The capsule could stay hidden or stop opening the expanded card.
+- Fixed an idle record jumping toward Start and back when opening or closing windows.
+- Album tint no longer keeps a fixed accent in place of the cover color. Choose Show corner background to restore your material without moving the capsule.
+- Brief audio gaps between videos now keep the previous frame visible for a moment to reduce flicker.
+- Reduced unexpected switches to the small record during NetEase Cloud Music playback. Lyrics can keep scrolling when the playback position is available even if the track duration is missing.
+- Improved the pause button in the fullscreen capsule for games where scrolling to change the volume worked but clicking Pause did nothing.
+- Follow Windows style or customize corners, text color, alignment and spectrum spacing. Corner placement, full height, background and width have separate controls.
+- Move the cover to the right of the text, reorder components, adjust artwork size, shape and rotation, or italicize just the lyrics.
+- Choose one click action for the capsule or assign actions by area. An optional cover shortcut restores the running Spotify or NetEase Cloud Music desktop window.
+- Drag the four-arrow handle to move a pinned expanded player. Unpin it to return to the capsule.
+- Choose Start with a player in App settings. If you quit Melos, it waits for the player to restart. This option is off by default.
+- Add multiple local lyrics folders. On a horizontal capsule, lyrics scroll up when the second line shows the next line.
+- Salt Player users can opt in to local SPW Lyrics text and timing offsets. Other enabled sources take over if no lyrics match.
+- Improved local playback controls after linking Spotify Connect, resuming after long pauses, and brief flashes of missing art or text when skipping.
+- The taskbar spectrum follows the current player only. It stays still while paused or when Windows cannot isolate the player's audio.
+- Fixed the unclickable app theme button, an invisible About logo in light mode, a white outline after clicking navigation, and clipped light around the capsule.
+- Opening Other display modes from search preserves your selection. Retrying an update checks the latest version first.
+- Thanks to 22Goose, BAKUMAN-0704, Kyloren-Sweet, s17765152890-gif and GaBoron for contributions, integration support and testing.
+
 ## V2.0.29
 
 - Settings has a new blue-gray glass background. Open Application theme in the top right to switch between light and dark, follow the system, or turn off Glass effects for a solid background.

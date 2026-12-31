@@ -11,6 +11,7 @@ using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
+using AFMediaBar.Resources;
 using AFMediaBar.Components;
 using AFMediaBar.ViewModels.Pages;
 using AFMediaBar.ViewModels.Windows;
@@ -52,7 +53,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     private (ImageSource? Cover, FullPanelPresentationSettings Preferences, bool Contrast)? _sampleInput;
     private bool _syncingDesktopCardControls;
     private bool? _lastPreviewLightSurface;
-    private (ImageSource? Artwork, bool Dark, FullPanelPresentationSettings Presentation, PlayerForegroundMode Ink, int Opacity)? _albumInput;
+    private (ImageSource? Artwork, bool Dark, FullPanelPresentationSettings Presentation, PlayerForegroundMode Ink, int Opacity, bool Follow)? _albumInput;
     private (Brush Backdrop, Brush Border, Brush Ink, Brush Bar, bool IsLightSurface, double Opacity) _albumSample;
     private (bool Dark, int Frost, string Solid, int Opacity, bool Contrast, PlayerForegroundMode Ink)? _materialInput;
 
@@ -136,6 +137,20 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         _modeSections = [TaskbarModeSection, FullPanelModeSection, DesktopCardModeSection];
     }
 
+    private TaskBarMediaControl? _inkSource;
+
+    private void RefreshInkReason(object? sender, EventArgs e)
+    {
+        if (_inkSource?.CurrentInk is not { } ink)
+        {
+            InkModeRow.SetResourceReference(SettingsRow.DescriptionProperty, "Loc.DisplayModes.Bar.NoPlayer");
+            return;
+        }
+        InkModeRow.Description = Translations.Format("DisplayModes.Bar.Reason",
+            Translations.Get(ink.Light ? "DisplayModes.Bar.Light" : "DisplayModes.Bar.Dark"),
+            ColorHex.Format(ink.Color), Translations.Get("DisplayModes.Bar." + ink.Basis));
+    }
+
     /// <summary>
     /// 页面首次加载时执行入场揭示，并跟随页面内模式的切换。
     ///
@@ -157,6 +172,10 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         if (!_isSubscribed)
         {
             SetResourceReference(PreviewHighContrastProperty, SystemParameters.HighContrastKey);
+            _inkSource = Application.Current?.Windows.OfType<Windows.TaskbarWindow>()
+                .FirstOrDefault(window => window.IsVisible)?.MediaControl;
+            if (_inkSource != null) _inkSource.InkChanged += RefreshInkReason;
+            RefreshInkReason(null, EventArgs.Empty);
             History.Edited += UpdateEditorActions;
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             Preview.PropertyChanged += OnPreviewPropertyChanged;
@@ -190,6 +209,8 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
 
         StopWheelEdit();
         ViewModel.DiscardSolidDraft();
+        if (_inkSource != null) _inkSource.InkChanged -= RefreshInkReason;
+        _inkSource = null;
         History.Edited -= UpdateEditorActions;
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         Preview.PropertyChanged -= OnPreviewPropertyChanged;
@@ -247,10 +268,17 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             UpdateEditorActions();
         }
 
+        // RaiseExperience notifies the preview sizes once for the whole group.
+        // Let a radius or color change reuse that pass rather than rebuilding per binding.
         if (e.PropertyName is nameof(DisplayModesViewModel.TaskbarWidthPreviewDip) or nameof(DisplayModesViewModel.PreviewTitleSize))
             RefreshPreviewParts();
         if (string.IsNullOrEmpty(e.PropertyName) ||
             e.PropertyName is nameof(DisplayModesViewModel.CapsuleBackgroundMode)
+                or nameof(DisplayModesViewModel.UseSystemCapsuleStyle)
+                or nameof(DisplayModesViewModel.CornerHidesBackground)
+                or nameof(DisplayModesViewModel.TaskbarCornerEnabled)
+                or nameof(DisplayModesViewModel.PreviewDirection)
+                or nameof(DisplayModesViewModel.AutomaticInk)
                 or nameof(DisplayModesViewModel.CapsuleFrostedIntensityPercent)
                 or nameof(DisplayModesViewModel.CapsuleAlbumOpacityPercent)
                 or nameof(DisplayModesViewModel.CapsuleSolidColorHex)
@@ -491,8 +519,9 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     // Use the same material rules as the large preview. Do not resample the album on slider or layout changes.
     private void RefreshMaterialSamples(bool dark, bool lightText)
     {
+        var effectiveInk = SettingsManager.Current.TaskbarExperience.ResolveInkMode(SettingsManager.Current.Appearance.PlayerForegroundMode);
         var next = (dark, ViewModel.CapsuleFrostedIntensityPercent, CapsuleSolidColorHex: ViewModel.EffectiveSolidHex,
-            ViewModel.CapsuleSolidOpacityPercent, HighContrast: PreviewHighContrast, SettingsManager.Current.Appearance.PlayerForegroundMode);
+            ViewModel.CapsuleSolidOpacityPercent, HighContrast: PreviewHighContrast, PlayerForegroundMode: effectiveInk);
         if (next != _materialInput)
         {
             if (_materialInput?.Dark != dark || _materialInput?.Contrast != next.HighContrast)
@@ -518,7 +547,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         }
 
         var album = (Preview.PreviewArtwork, dark, SettingsManager.Current.FullPanelPresentation,
-            SettingsManager.Current.Appearance.PlayerForegroundMode, ViewModel.CapsuleAlbumOpacityPercent);
+            effectiveInk, ViewModel.CapsuleAlbumOpacityPercent, ViewModel.FollowAlbumInk);
         if (album != _albumInput)
         {
             _albumInput = album;
@@ -535,6 +564,18 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     private void ChooseSampleBackdrop(object sender, RoutedEventArgs e)
     {
         if (_isSubscribed) UpdateCapsuleBackgroundPreview(animate: false);
+    }
+
+    private void ShowSelectedMaterial_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.CanShowCornerMaterial) return;
+        if (sender is FrameworkElement { IsKeyboardFocused: true })
+        {
+            var selected = new[] { CapsuleBackgroundFrostedOption, CapsuleBackgroundAlbumColorOption,
+                CapsuleBackgroundSolidColorOption, CapsuleBackgroundTransparentOption };
+            selected.FirstOrDefault(item => item.IsChecked == true)?.Focus();
+        }
+        ViewModel.ShowSelectedCapsuleMaterial();
     }
 
     private void OpenInk_Click(object sender, RoutedEventArgs e)
@@ -584,7 +625,9 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         PreviewHint.Visibility = enabled && !warn && jump == null ? Visibility.Visible : Visibility.Collapsed;
         RestoreCapsule.Visibility = !enabled ? Visibility.Visible : Visibility.Collapsed;
         string key = _previewHintKey;
-        if (key == "Loc.Settings.Edit.Hint" && ViewModel.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor &&
+        if (key == "Loc.Settings.Edit.Hint" && ViewModel.CanShowCornerMaterial && !PreviewHighContrast)
+            key = "Loc.Settings.Preview.Corner";
+        else if (key == "Loc.Settings.Edit.Hint" && ViewModel.IsAlbumCapsuleBackground &&
             Preview.PreviewArtwork is null && !PreviewHighContrast)
             key = Preview.PreviewTitle is null ? "Loc.Settings.Preview.DemoCover" : "Loc.Settings.Preview.WaitCover";
         PreviewHint.SetResourceReference(TextBlock.TextProperty, key);
@@ -607,6 +650,26 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         if (artwork is null) record.ApplyAppearance(highContrast);
     }
 
+    internal void RefreshSystemStylePreview()
+    {
+        if (_isSubscribed && ViewModel.UseSystemCapsuleStyle)
+            UpdateCapsuleBackgroundPreview(animate: false);
+    }
+
+    private void SetPreviewShape(bool tall, bool system)
+    {
+        var bar = SettingsManager.Current.TaskbarExperience;
+        bool docked = ViewModel.TaskbarCornerActive;
+        var edges = new CapsuleOutline(docked, false, false, docked && bar.FillCornerHeight);
+        var previewBar = bar with { ShapeRadius = bar.ShapeRadius * 70 / 36 };
+        WidthPreview.CornerRadius = system ? new CornerRadius(10) :
+            IdleSample.IsChecked == true || bar.Shape == CapsuleShape.Pill
+                ? new CornerRadius(tall ? 16 : 35)
+                : edges.Resolve(previewBar, tall ? 94 : 360, tall ? 146 : 70);
+        WidthPreviewAlbumBackdrop.CornerRadius = WidthPreviewFrostedSheen.CornerRadius =
+            WidthPreviewFrostedGrain.CornerRadius = CapsuleGlowPolicy.ResolveInnerCornerRadius(WidthPreview.CornerRadius);
+    }
+
     /// <summary>
     /// 预览底色独立于应用主题，仅在本次设置窗口里生效。
     /// The simulated taskbar is independent of the application theme and scoped to this settings window.
@@ -618,15 +681,22 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         bool dark = PreviewDark.IsChecked == true;
         bool idle = IdleSample.IsChecked == true;
         bool hovered = HoverSample.IsChecked == true;
-        var mode = SettingsManager.Current.Appearance.PlayerForegroundMode;
+        var mode = SettingsManager.Current.TaskbarExperience.ResolveInkMode(SettingsManager.Current.Appearance.PlayerForegroundMode);
         bool lightText = mode switch
         {
             PlayerForegroundMode.DarkText => false,
             PlayerForegroundMode.LightText => true,
             _ => dark
         };
-        var bgMode = CapsulePreviewLayout.ResolveBackground(ViewModel.CapsuleBackgroundMode, idle, highContrast,
-            hasSong: Preview.PreviewTitle is not null, hasArtwork: Preview.PreviewArtwork is not null);
+        // A saved preference alone cannot prove the target monitor has room.
+        bool corner = ViewModel.CornerHidesBackground;
+        bool system = ViewModel.UseSystemCapsuleStyle && !corner && !idle;
+        SetPreviewShape(VerticalTrackPart.Visibility == Visibility.Visible, system);
+        if (system) PreviewTrackTitle.FontFamily = TaskBarMediaControl.SystemTaskbarFont;
+        else if (ReferenceEquals(PreviewTrackTitle.FontFamily, TaskBarMediaControl.SystemTaskbarFont))
+            PreviewTrackTitle.SetResourceReference(TextBlock.FontFamilyProperty, "AppPlayerTextFontFamily");
+        var bgMode = CapsulePreviewLayout.ResolveBackground(system ? CapsuleBackgroundMode.SolidColor : ViewModel.CapsuleBackgroundMode, idle, highContrast,
+            hasSong: Preview.PreviewTitle is not null, hasArtwork: Preview.PreviewArtwork is not null, corner: corner);
         var surface = CapsuleContrastPolicy.ReferenceTaskbar(dark);
         // Move before collapsing the focused button, or WPF falls back to the page presenter.
         if (highContrast && (PreviewLight.IsKeyboardFocused || PreviewDark.IsKeyboardFocused))
@@ -666,6 +736,20 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
                 opacity = 1;
                 break;
 
+            case CapsuleBackgroundMode.SolidColor when system:
+                // Keep the light/dark simulator usable, independent of the active Windows mode.
+                var style = App.CurrentTaskbarStyle with
+                {
+                    Theme = dark ? WindowsThemeDetector.ThemeMode.Dark : WindowsThemeDetector.ThemeMode.Light
+                };
+                fill = PreviewBrush(style.Fill(hovered));
+                edge = PreviewBrush(style.Edge);
+                text = PreviewBrush(style.Ink);
+                bars = PreviewBrush(style.Progress);
+                lightText = dark;
+                opacity = 1;
+                break;
+
             case CapsuleBackgroundMode.SolidColor:
                 if (hovered)
                 {
@@ -691,7 +775,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
                 break;
 
             default:
-                if (!highContrast && !idle)
+                if (!highContrast && !idle && !corner)
                 {
                     var stroke = CapsuleGlowPolicy.ResolveBorderGradientStops(true, true, hovered, dark).Mid;
                     edge = PreviewBrush(stroke);
@@ -706,11 +790,15 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
                 break;
         }
 
+        if (!system && !highContrast && ViewModel.CustomInk && ColorHex.TryParse(ViewModel.InkHex, out var custom))
+            text = PreviewBrush(custom);
         // Solid and album surfaces can reverse the simulated taskbar's foreground.
         if (idle)
             ApplyPreviewCover(PreviewVinylRim, PreviewVinyl, null, lightText, highContrast);
+        // Artwork can arrive later than the title without another layout notification.
+        SetPreviewCoverRadius();
         ApplyPreviewCover(PreviewCover, TrackVinyl, Preview.PreviewArtwork, lightText, highContrast);
-        if (bgMode != CapsuleBackgroundMode.AlbumColor && text is SolidColorBrush ink)
+        if (!system && bgMode != CapsuleBackgroundMode.AlbumColor && text is SolidColorBrush ink)
             bars = highContrast ? text : PreviewBrush(PlayerForegroundPolicy.ToSpectrumForeground(ink.Color));
         WidthPreviewAlbumBackdrop.Background = fill;
         WidthPreview.BorderBrush = edge;
@@ -721,7 +809,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
                        _lastPreviewLightSurface == !lightText;
         _lastPreviewLightSurface = !lightText;
         AnimatePreviewBackdropOpacity(opacity, canFade);
-        _previewNeedsContrast = !idle && !highContrast && mode != PlayerForegroundMode.Automatic &&
+        _previewNeedsContrast = !system && !idle && !highContrast && mode != PlayerForegroundMode.Automatic &&
             text is SolidColorBrush manual && NeedsContrastHint(manual.Color, fill, opacity, surface);
         UpdatePreviewGuidance();
     }
@@ -772,6 +860,12 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         Dispatcher.InvokeAsync(() => { if (_isSubscribed) FitPreview(); }, System.Windows.Threading.DispatcherPriority.Loaded);
         SettingsRevealAnimator.Replay(visible);
         PageScroll.ScrollToVerticalOffset(_scrollBySection.GetValueOrDefault(visible.Name));
+    }
+
+    internal void RevealSurfacePicker()
+    {
+        if (EditorSurfacePicker.Children.OfType<RadioButton>().FirstOrDefault(x => x.IsChecked == true) is { } selected)
+            Strip.RevealPicker(EditorSurfacePicker, selected);
     }
 
     /// <summary>
@@ -896,6 +990,13 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         };
     }
 
+    private void SetPreviewCoverRadius()
+    {
+        double radius = ViewModel.RoundedCapsuleArtwork && Preview.PreviewArtwork is not null
+            ? CapsuleOutline.ArtworkRadius * 70 / 36 : PreviewCover.Width / 2;
+        if (double.IsFinite(radius)) PreviewCover.CornerRadius = new CornerRadius(radius);
+    }
+
     private void RefreshPreviewParts()
     {
         var settings = SettingsManager.Current;
@@ -911,23 +1012,22 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             ? CapsulePreviewLayout.MaximumDisplayWidthDip + 22 : 0);
         double gap = TaskbarExperiencePolicy.ResolveSectionGap(bar.Density, bar.ComponentSpacingDip);
         bool hasText = sample.Parts.Contains(TaskbarRestComponent.MediaText);
-        bool hasWidgets = sample.Parts.Count > (showDisc ? 1 : 0) + (hasText ? 1 : 0);
+        var orderedParts = sample.Parts.ToList();
+        int textIndex = orderedParts.IndexOf(TaskbarRestComponent.MediaText);
+        int coverIndex = orderedParts.IndexOf(TaskbarRestComponent.Artwork);
+        bool beforeText = textIndex > 0;
+        bool afterText = textIndex >= 0 && textIndex < sample.Parts.Count - 1;
 
         WidthPreview.Visibility = Show(sample.Parts.Count > 0);
         EmptyPreview.Visibility = Show(sample.Parts.Count == 0);
         bool tall = sample.Vertical && hasText;
+        SetPreviewShape(tall, bar.UseSystemCapsuleStyle && !sample.Idle && !ViewModel.CornerHidesBackground);
         if (tall != (VerticalTrackPart.Visibility == Visibility.Visible))
         {
             VerticalTrackPart.Visibility = Show(tall);
             WidthPreview.Height = tall ? 146 : 70;
-            ArtPart.Margin = new Thickness(0, tall ? 10 : 0, 0, 0);
-            WidthPreview.CornerRadius = new CornerRadius(tall ? 16 : 35);
-            WidthPreviewAlbumBackdrop.CornerRadius = WidthPreviewFrostedSheen.CornerRadius =
-                WidthPreviewFrostedGrain.CornerRadius = new CornerRadius(tall ? 15 : 34);
-            Grid.SetColumnSpan(ArtPart, tall ? 3 : 1);
-            Grid.SetColumn(HoverEntryPart, tall ? 0 : 1);
-            Grid.SetColumnSpan(HoverEntryPart, tall ? 3 : 1);
-            ProgressPart.Margin = new Thickness(tall ? 10 : 48, 0, tall ? 10 : 48, 0);
+            Grid.SetColumnSpan(ArtPart, tall ? 7 : 1);
+            Grid.SetColumnSpan(HoverEntryPart, tall ? 7 : 1);
             SizePreviewTrack();
         }
         if (tall)
@@ -941,7 +1041,13 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         WidthPreview.Width = tall ? 94 : sample.Vertical || (sample.Idle && single) ? 74 : sample.DisplayWidthDip;
         WidthPreview.MinWidth = sample.Idle || sample.Vertical ? 70 : fixedWidth ? 0 : sample.Trimmed ? 208 : 296;
         WidthPreview.MaxWidth = CapsulePreviewLayout.MaximumDisplayWidthDip;
-        PreviewContent.Margin = tall || (!hasText && !sample.Idle) || single ? new Thickness(0) : new Thickness(showDisc ? 8 : 18, 0, 18, 0);
+        bool coverFirst = sample.Parts is [TaskbarRestComponent.Artwork, ..];
+        bool coverLast = sample.Parts is [.., TaskbarRestComponent.Artwork];
+        PreviewContent.Margin = tall || (!hasText && !sample.Idle) || single ? new Thickness(0)
+            : new Thickness(coverFirst ? 8 : 18, 0, coverLast ? 8 : 18, 0);
+        double disc = sample.Vertical || sample.Idle ? 54 : Math.Min(64, 54 * bar.CapsuleArtworkScalePercent / 100d);
+        PreviewCover.Width = PreviewCover.Height = disc;
+        SetPreviewCoverRadius();
         PreviewContent.HorizontalAlignment = !hasText ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         ArtPart.Visibility = Show(showDisc && !sample.Idle);
         NotePart.Visibility = Show(showDisc && sample.Idle);
@@ -955,17 +1061,21 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         bool reveal = _hoverState == CapsulePreviewLayout.HoverState.Ready;
         bool progress = sample.ShowProgress && Preview.PreviewHasTimeline && !reveal;
         TextPart.Visibility = reveal ? Visibility.Hidden : Show(hasText && !tall);
-        TextPart.Margin = new Thickness(0, 0, 0, progress ? 9 : 0);
         ProgressPart.Visibility = Show(progress);
+        int railStart = tall ? 0 : Math.Max(0, textIndex);
+        int railEnd = !tall && coverIndex > railStart ? coverIndex : PreviewContent.ColumnDefinitions.Count;
+        Grid.SetColumn(ProgressPart, railStart);
+        Grid.SetColumnSpan(ProgressPart, railEnd - railStart);
+        ProgressPart.Margin = tall ? new Thickness(10, 0, 10, 0) : new Thickness(4, 0, 4, 0);
         HoverPreview.Visibility = reveal ? Visibility.Visible : hover == CapsulePreviewLayout.HoverState.Ready
             ? Visibility.Hidden : Visibility.Collapsed;
-        HoverPreview.Margin = new Thickness(showDisc ? gap : 2, 0, hasWidgets ? gap : 2, 0);
+        HoverPreview.Margin = new Thickness(beforeText ? gap : 2, 0, afterText ? gap : 2, 0);
         var entry = ResolvePanelEntry(settings, sample, _hoverState != null);
         HoverEntryPart.Visibility = Show(entry.Visible);
         FullPanelEntryRow.SetResourceReference(SettingsRow.DescriptionProperty, "Loc." + entry.Description);
         if (hover == CapsulePreviewLayout.HoverState.Ready) ShowHoverParts(bar.HoverControls, gap);
         PreviewPrevious.Visibility = PreviewNext.Visibility = Show(!sample.PlayOnly);
-        PreviewTrackTitle.Margin = new Thickness(showDisc && hasText ? gap + 3 : 2, 0, hasWidgets ? gap + 3 : 2, 0);
+        PreviewTrackTitle.Margin = new Thickness(beforeText ? gap + 3 : 2, 0, afterText ? gap + 3 : 2, 0);
         bool noRoom = sample.Trimmed && sample.Parts.Count == 0;
         _previewHintKey = sample switch
         {
@@ -987,11 +1097,19 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         DevicePart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.OutputDevice));
         VolumePart.Visibility = Show(sample.Parts.Contains(TaskbarRestComponent.Volume));
         UpdatePreviewGuidance();
-        int slot = 0;
-        foreach (var part in sample.Parts)
+        // The cover, text and optional buttons share one row. The hover layer
+        // always replaces the text slot, wherever the listener placed it.
+        for (int i = 0; i < PreviewContent.ColumnDefinitions.Count; i++)
+            PreviewContent.ColumnDefinitions[i].Width = !sample.Vertical && i == textIndex
+                ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        Grid.SetColumn(HoverEntryPart, tall ? 0 : Math.Max(0, textIndex));
+        Grid.SetColumn(HoverPreview, Math.Max(0, textIndex));
+        for (int slot = 0; slot < sample.Parts.Count; slot++)
         {
-            var control = part switch
+            Button? control = sample.Parts[slot] switch
             {
+                TaskbarRestComponent.Artwork => sample.Idle ? NotePart : ArtPart,
+                TaskbarRestComponent.MediaText => TextPart,
                 TaskbarRestComponent.Spectrum => SpectrumPart,
                 TaskbarRestComponent.MediaControls => PlaybackPart,
                 TaskbarRestComponent.Favorite => FavoritePart,
@@ -1000,10 +1118,11 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
                 _ => null
             };
             if (control is null) continue;
-            bool afterIcon = slot > 0 || (!hasText && showDisc);
-            control.Margin = new Thickness(afterIcon ? gap : 0, 0, 0, 0);
+            bool afterIcon = slot > 0 && slot != textIndex && slot - 1 != textIndex;
+            control.Margin = new Thickness(afterIcon ? gap : 0, tall && control == ArtPart ? 10 : 0,
+                0, control == TextPart && progress ? 9 : 0);
             Grid.SetColumn(control, slot);
-            KeyboardNavigation.SetTabIndex(control, slot++);
+            KeyboardNavigation.SetTabIndex(control, slot);
         }
     }
 

@@ -42,6 +42,75 @@ public sealed class LocalLyricsFolderTests
     }
 
     [TestMethod]
+    public void MultipleFoldersRoundTripWithoutGrantingNewAudioAccessOrLosingLegacyFiles()
+    {
+        var old = JsonSerializer.Deserialize<AppSettings>("""{"LyricsFolder":"C:\\Old","PreferEmbeddedLyrics":true}""")!;
+        CollectionAssert.AreEqual(new[] { @"C:\Old" }, old.LyricsFolders.ToArray());
+        Assert.IsTrue(old.PreferEmbeddedLyrics);
+        old.LyricsFolders = [@"C:\Old", @"D:\Second", @"d:\SECOND\", "", "   "];
+        Assert.IsFalse(old.PreferEmbeddedLyrics);
+        old.PreferEmbeddedLyrics = true;
+        var settings = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(old.Normalize()))!;
+        Assert.AreEqual(@"C:\Old", settings.LyricsFolder);
+        Assert.IsTrue(settings.PreferEmbeddedLyrics);
+        CollectionAssert.AreEqual(new[] { @"C:\Old", @"D:\Second" }, settings.LyricsFolders.ToArray());
+        var defaults = SettingsResetPolicy.WithPersonalDataFrom(settings, new AppSettings());
+        Assert.AreEqual(0, defaults.LyricsFolders.Count);
+        var restored = SettingsResetPolicy.WithPersonalDataFrom(defaults, settings);
+        Assert.AreEqual(2, restored.LyricsFolders.Count);
+        Assert.IsTrue(restored.PreferEmbeddedLyrics);
+        restored.LyricsFolders = [@"D:\Second"];
+        Assert.IsTrue(restored.PreferEmbeddedLyrics);
+        Assert.AreEqual(@"D:\Second", restored.LyricsFolder);
+        restored.LyricsFolder = null;
+        Assert.AreEqual(0, restored.LyricsFolders.Count);
+        Assert.IsFalse(restored.PreferEmbeddedLyrics);
+    }
+
+    [TestMethod]
+    public async Task MultipleFoldersSkipMissingAndDuplicateFilesButKeepSeparateEditionsSelectable()
+    {
+        string a = Directory.CreateDirectory(Path.Combine(_folder.FullName, "Main")).FullName;
+        string b = Directory.CreateDirectory(Path.Combine(_folder.FullName, "More")).FullName;
+        string nested = Directory.CreateDirectory(Path.Combine(b, "Nested")).FullName;
+        var settings = SettingsManager.Current;
+        settings.LyricsFolders = [Path.Combine(a, "missing"), a, b, nested];
+        settings.LyricsSource = new([]);
+        Add(@"Main\测试样本.lrc", "[ar:不同歌手]\n" + Text);
+        Add(@"More\Nested\测试员 - 测试样本.lrc", Text);
+        var service = new LyricsService();
+        Assert.AreEqual("本地样本一", (await service.GetLyricsAsync(Track, default))?.Document.Lines[0].Text);
+        Assert.AreEqual(1, (await service.FindAlternativesAsync(Track, default)).Count);
+        Add(@"Main\测试员 - 测试样本.lrc", "[00:01.00]另一版本");
+        var options = await service.FindAlternativesAsync(Track, default);
+        Assert.AreEqual(2, options.Count);
+        Assert.IsNull(await service.GetLyricsAsync(Track, default));
+        var selected = options.Single(o => o.LocalName!.StartsWith("More", StringComparison.Ordinal));
+        Assert.IsTrue(SongLyricsChoice.Remember(settings, Track, selected));
+        Assert.AreEqual("本地样本一", (await service.GetLyricsAsync(Track, default))?.Document.Lines[0].Text);
+        settings.LyricsFolders = [a];
+        Assert.AreEqual("另一版本", (await service.GetLyricsAsync(Track, default))?.Document.Lines[0].Text);
+        Assert.IsTrue(File.Exists(Path.Combine(nested, "测试员 - 测试样本.lrc")));
+    }
+
+    [TestMethod]
+    public async Task MultipleFoldersRequireRenewedConsentToReadEmbeddedTags()
+    {
+        string a = Directory.CreateDirectory(Path.Combine(_folder.FullName, "First")).FullName;
+        string b = Directory.CreateDirectory(Path.Combine(_folder.FullName, "Second")).FullName;
+        AddRecording(@"Second\测试员 - 测试样本.mp3");
+        var settings = SettingsManager.Current;
+        settings.LyricsSource = new([]);
+        settings.LyricsFolders = [a];
+        settings.PreferEmbeddedLyrics = true;
+        settings.LyricsFolders = [a, b];
+        var service = new LyricsService();
+        Assert.IsNull(await service.GetLyricsAsync(Track, default));
+        settings.PreferEmbeddedLyrics = true;
+        Assert.AreEqual("LocalEmbedded", (await service.GetLyricsAsync(Track, default))?.Source);
+    }
+
+    [TestMethod]
     [DataRow("cloudmusic.exe", "测试员 - 测试样本.lrc")]
     [DataRow("Spotify.exe", "测试样本 - 测试员.LRC")]
     [DataRow("QQMusic.exe", "测试样本.lrc")]
