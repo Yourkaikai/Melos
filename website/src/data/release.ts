@@ -34,7 +34,7 @@ export const MELOS_RELEASES_URL = `https://github.com/Yourkaikai/Melos/releases/
  * enabled only for the version verified in that folder).
  */
 export const MELOS_MIRRORS = {
-  quarkVersion: 'V2.0.30' as string,
+  quarkVersion: 'V2.0.31' as string,
   quarkShareUrl: 'https://pan.quark.cn/s/2d22fe9c3d2a' as string,
 } as const;
 
