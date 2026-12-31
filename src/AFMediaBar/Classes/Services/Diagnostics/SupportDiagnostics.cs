@@ -24,6 +24,9 @@ internal static class SupportDiagnostics
     private static readonly Regex DockHide = new(
         @"\ADock hide: (flyoutHide|flyoutCloak|foregroundHide|foregroundCloak) ms=([0-9]{1,5}) checkMs=([0-9]{1,5}) band=([0-9]{1,2})\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex DockMenu = new(
+        @"\ADock menu: band=([0-9]{1,2}) hit=(Unknown|Capsule|Tray|Other) preview=(Shown|Original|NoSpace|Unavailable|Hidden)\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex DockSurface = new(
         @"\ADock surface: (waiting|check|retry) band=([0-9]{1,2}) ms=([0-9]{1,5}) cycles=([0-9]{1,3}) order=(True|False) clip=(True|False) hit=(Unknown|Capsule|Tray|Other)(?: fg=(Unknown|Tray|Desktop|Melos|Shell|Other) trayTop=(True|False) childTop=(True|False))?\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -126,6 +129,12 @@ internal static class SupportDiagnostics
                     var f = hidden.Groups;
                     records.Add(("dock.hide", $"{time:MM-dd HH:mm:ss}  dock.hide  signal={f[1].Value} " +
                         $"ms={f[2].Value} checkMs={f[3].Value} band={f[4].Value}"));
+                }
+                else if (DockMenu.Match(body) is { Success: true } menu)
+                {
+                    // BUG-1451: short menu openings must not consume the return or fault history.
+                    var f = menu.Groups;
+                    records.Add(("dock.menu", $"{time:MM-dd HH:mm:ss}  dock.menu  band={f[1].Value} hit={f[2].Value} preview={f[3].Value}"));
                 }
                 else if (DockSurface.Match(body) is { Success: true } surface)
                 {

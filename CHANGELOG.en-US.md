@@ -6,6 +6,7 @@
 
 - Improved capsule visibility on Windows 10 after clicking an empty area of the taskbar or opening an app from the notification area.
 - Improved recovery after closing Start, Search, Wi-Fi or volume controls. The capsule could stay hidden or stop opening the expanded card.
+- When Start, Search or Quick Settings covers the capsule, a temporary view appears beside the taskbar if space allows. Clicks pass through it. Close the menu to use the controls in their usual place.
 - Fixed an idle record jumping toward Start and back when opening or closing windows.
 - Album tint no longer keeps a fixed accent in place of the cover color. Choose Show corner background to restore your material without moving the capsule.
 - Brief audio gaps between videos now keep the previous frame visible for a moment to reduce flicker.

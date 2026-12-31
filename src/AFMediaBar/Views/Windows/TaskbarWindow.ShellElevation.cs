@@ -152,7 +152,11 @@ public partial class TaskbarWindow
     // WinEvent, the size getter or CompositionTarget.Rendering.
     private bool HoldForSystemMenu(Dock dock)
     {
-        if (_fullscreenCoversTaskbar || !dock.IsCurrent) return false;
+        if (_fullscreenCoversTaskbar || !dock.IsCurrent)
+        {
+            if (_shellBand.Holds(dock)) ResetShellWatch();
+            return false;
+        }
         if (_shellBand.TakeHide(dock) is { } hint)
         {
             // Measure callback receipt separately from the first subsequent band read.
@@ -160,6 +164,7 @@ public partial class TaskbarWindow
                 $"checkMs={Math.Clamp(Environment.TickCount64 - hint.At, 0, 99999)} band={TaskbarDockService.ObservedBand(dock.Tray)}");
         }
         var change = _shellBand.Observe(dock, TaskbarDockService.IsTrayElevatedBand(dock.Tray, dock.Child));
+        if (change is BandChange.None or BandChange.Returned) ResetMenuPreview();
         if (change == BandChange.None) return false;
         if (change == BandChange.Entered)
         {
@@ -178,6 +183,7 @@ public partial class TaskbarWindow
         }
         if (change != BandChange.Returned)
         {
+            CheckMenuPreview(dock, change == BandChange.Entered);
             // Use existing checks only. A long-open menu gets at most three
             // samples, even when the user keeps switching foreground windows.
             long held = Environment.TickCount64 - _enteredShellAt;

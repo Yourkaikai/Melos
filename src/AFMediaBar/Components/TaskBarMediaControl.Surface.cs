@@ -41,6 +41,18 @@ public partial class TaskBarMediaControl
 
     internal bool CornerHidesBackground => IsTaskbarCorner && !SettingsManager.Current.TaskbarExperience.ShowCornerBackground;
 
+    internal Color? MenuPreviewBacking
+    {
+        get
+        {
+            if (CurrentInk is not { } ink) return null;
+            var mode = SurfaceExperience.CapsuleBackgroundMode;
+            if (mode != CapsuleBackgroundMode.Transparent &&
+                !(mode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is null)) return null;
+            return CapsuleContrastPolicy.ReferenceTaskbar(PanelArtworkPalettePolicy.Luminance(ink.Color) > 0.18);
+        }
+    }
+
     private TaskbarExperienceSettings SurfaceExperience => CornerHidesBackground
         ? SettingsManager.Current.TaskbarExperience with
         {

@@ -20,7 +20,7 @@ public partial class TaskbarWindow
     {
         _coldProbeCheck.Cancel();
         _shellProbeCheck.Cancel();
-        _shellBand.Reset();
+        ResetShellWatch();
         _expansionConfirmTimer.Stop();
         _confirmedTaskbarViewport = null;
         _lostPaintLimit = null;

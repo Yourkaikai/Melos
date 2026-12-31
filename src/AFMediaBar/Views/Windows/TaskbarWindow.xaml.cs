@@ -1049,6 +1049,8 @@ public partial class TaskbarWindow : Window
 
     private void RecheckAfterShellChange(TaskbarDockService.DockBinding dock)
     {
+        // A click or a foreground change can replace an open flyout in the same band.
+        if (_shellBand.Holds(dock)) _nextMenuCheck = 0;
         // Never acquire the occupancy service lock inside the WinEvent callback.
         if (_independentDock == dock && (_nativePlacement.AwaitingOrder == dock ||
             _blockedDock == dock || _dockOrderDeferred))
@@ -1329,7 +1331,7 @@ public partial class TaskbarWindow : Window
     {
         StopClosingFlyoutWatch();
         WatchForegroundBounds(IntPtr.Zero, 0, detaching: true);
-        _shellBand.Reset();
+        ResetShellWatch();
         _foregroundWatchRefresh?.Abort();
         _foregroundWatchRefresh = null;
         _expansionConfirmTimer.Stop();
@@ -1616,7 +1618,7 @@ public partial class TaskbarWindow : Window
         if (IsTaskbarPresentationSuspended)
         {
             if (MediaControl.IsHoldingTrackGap) CommitTaskbarTrackGap();
-            _shellBand.Reset();
+            ResetShellWatch();
             _expansionConfirmTimer.Stop();
             // 运动开始后旧几何不再有资格恢复可见；必须等稳定矩形重新完成一次 PositionBar 才能显示。
             // Once motion starts the old geometry is no longer eligible for presentation; a stable rectangle must complete PositionBar once before reveal.
@@ -3086,6 +3088,7 @@ public partial class TaskbarWindow : Window
         var target = _independentDock.HasValue && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true }
             ? Visibility.Visible
             : Visibility.Collapsed;
+        if (target != Visibility.Visible) DismissMenuPreview();
         var hwnd = _windowHandle;
         bool repair = Visibility == target && target == Visibility.Visible && verifyNative &&
             !IsWindowVisible(hwnd);
@@ -4157,7 +4160,11 @@ public partial class TaskbarWindow : Window
 
     private void OnAudioPresentationChanged(object? sender, EventArgs e) => UpdateAudioSampling();
 
-    private void OnAudioHostVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateAudioSampling();
+    private void OnAudioHostVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible) DismissMenuPreview();
+        UpdateAudioSampling();
+    }
 
     private static int ResolveEffectiveSpectrumHz()
     {
@@ -5516,7 +5523,7 @@ public partial class TaskbarWindow : Window
             if (covered)
             {
                 if (MediaControl.IsHoldingTrackGap) CommitTaskbarTrackGap();
-                _shellBand.Reset();
+                ResetShellWatch();
                 _expansionConfirmTimer.Stop();
                 ApplyMediaBarVisibility(); // collapse and release the native hit region
             }
@@ -5623,6 +5630,7 @@ public partial class TaskbarWindow : Window
 
     private void SetSafePlacement(bool hasPlacement)
     {
+        if (!hasPlacement) DismissMenuPreview();
         if (_hasSafePlacement == hasPlacement) return;
         _hasSafePlacement = hasPlacement;
         SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());

@@ -8,6 +8,12 @@
 
 打开「跟随 Windows 系统风格」后，任务栏胶囊会使用系统明暗、强调色和透明效果。关闭即可恢复之前的外观。设置窗口右上角的「应用主题」单独调整窗口外观。
 
+## 打开开始菜单时，胶囊为什么会显示在旁边？
+
+如果开始菜单、搜索或控制中心挡住了任务栏上的胶囊，Melos 会在同一块屏幕上找空位，临时显示正在播放的内容。整条胶囊放不下时只显示封面。如果你已隐藏封面，或连封面也放不下，Melos 会给系统菜单让位。
+
+临时显示的内容会跟着播放进度更新。点击会落到下方的窗口，要切歌或暂停，请先收起菜单，再用原位置的胶囊。这个过程不会改动你设置的位置和宽度。
+
 ## 如何把封面放到右边，或让歌词向上滚动？
 
 - 在「胶囊组件顺序」里，用向下箭头把封面移到文字后面。列表从上到下对应横向胶囊从左到右。可以调封面大小，改成圆角方形，或让唱片停止旋转。「歌词斜体」只影响歌词。
@@ -42,6 +48,12 @@
 ## Color and placement
 
 In Taskbar capsule, select Album tint. If the preview says the corner background is hidden, choose Show corner background to keep the capsule in place. Corner placement, height, background and fixed width are independent. The preview uses sample colors until artwork is available. Follow Windows style uses the system theme, accent and transparency. Turn it off to restore your choices. The app theme button changes the settings window separately.
+
+## Why does the capsule move when I open Start?
+
+If Start, Search or Quick Settings covers the capsule, Melos looks for space beside the taskbar on the same screen. When the full capsule won't fit, the temporary view shows just the cover. If the cover is hidden or won't fit either, Melos leaves the space to the system panel.
+
+Clicks pass through the temporary view to the window underneath. Close the menu to use the controls at their usual location. Your saved position and width stay the same.
 
 ## Layout and clicks
 
