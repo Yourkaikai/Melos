@@ -31,6 +31,15 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         ExtraFeaturesViewModel viewModel,
         QQMusicQrLoginService qqMusicQrLogin,
         NetEaseQrLoginService netEaseQrLogin)
+        : this(viewModel, qqMusicQrLogin, netEaseQrLogin, initialResources: null)
+    {
+    }
+
+    internal ExtraFeaturesPage(
+        ExtraFeaturesViewModel viewModel,
+        QQMusicQrLoginService qqMusicQrLogin,
+        NetEaseQrLoginService netEaseQrLogin,
+        ResourceDictionary? initialResources)
     {
         _qqMusicQrLogin = qqMusicQrLogin;
         _netEaseQrLogin = netEaseQrLogin;
@@ -59,6 +68,8 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
             OpenNetEaseQrLoginCommand.Cancel();
             ViewModel.CancelQQMusicVerification();
         };
+        if (initialResources is not null)
+            Resources.MergedDictionaries.Add(initialResources);
         DataContext = this;
         InitializeComponent();
     }

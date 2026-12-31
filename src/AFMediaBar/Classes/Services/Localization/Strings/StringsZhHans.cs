@@ -23,7 +23,7 @@ internal static class StringsZhHans
         table.Add("Media.Spotify.RedirectUri", "Redirect URI");
         table.Add("Media.Spotify.ClientId", "Client ID");
         table.Add("Media.Spotify.ClientIdLocked", "已授权，Client ID 只能复制。如需更换，请先断开连接。");
-        table.Add("Media.Spotify.Busy", "正在处理 Spotify 连接，暂时无法更改。");
+        table.Add("Media.Spotify.Busy", "操作期间无法更改 Client ID。");
         table.Add("Media.Spotify.NotAuthorized", "尚未授权 Spotify。");
         table.Add("Media.Spotify.Authorized", "Spotify 已授权。");
         table.Add("Media.Spotify.Setup", "连接 Spotify Premium");
@@ -44,11 +44,37 @@ internal static class StringsZhHans
         table.Add("Media.Spotify.Bound", "已绑定 {0}。在此电脑播放 Spotify 时可使用官方控制。");
         table.Add("Media.Spotify.InvalidId", "请填写开发者后台显示的 32 位 Client ID。");
         table.Add("Media.Spotify.Waiting", "请在浏览器完成 Spotify 授权，再返回此页。");
+        table.Add("Media.Spotify.FinishingSignIn", "已收到授权，正在连接 Spotify。可以先关闭设置，稍后查看结果。");
+        table.Add("Media.Spotify.Summary.FinishingSignIn", "正在连接 Spotify…");
         table.Add("Media.Spotify.Checking", "正在查找这台电脑的 Spotify 播放设备…");
         table.Add("Media.Spotify.DeviceMissing", "未能绑定。请让授权账号在 {0} 的 Spotify 桌面端播放，确认 Connect 中只有一台电脑使用此名称，然后重试。");
-        table.Add("Media.Spotify.Cancelled", "本次操作已取消或超时，可以重试。");
+        table.Add("Media.Spotify.Cancelled", "本次操作已取消，可以随时重试。");
         table.Add("Media.Spotify.PortBusy", "无法打开本机授权回调端口 43821。请关闭占用该端口的程序，再试一次。");
+        table.Add("Media.Spotify.BrowserUnavailable", "未能打开浏览器进行授权。请检查系统默认浏览器设置，再重试。");
+        table.Add("Media.Spotify.AccessDenied", "已在浏览器取消 Spotify 授权。如需连接，请重新授权并同意权限。");
+        table.Add("Media.Spotify.AuthorizeTimeout", "等待浏览器授权超时。请重新点击「授权 Spotify」并在浏览器中完成登录。");
+        table.Add("Media.Spotify.Timeout", "连接 Spotify 超时。请检查网络后重试，使用代理时请确认它也适用于桌面应用。");
+        table.Add("Media.Spotify.Network", "无法连接 Spotify。请检查网络，使用代理时请确认它也适用于桌面应用。");
+        table.Add("Media.Spotify.HttpError", "Spotify 拒绝了此次连接请求。请检查 Client ID、Redirect URI、Premium 资格及开发者后台允许的账号，再重试。");
+        table.Add("Media.Spotify.IncompleteScope", "Spotify 返回的授权权限不完整。请重新授权并在浏览器中同意全部所需权限。");
+        table.Add("Media.Spotify.ProtectedStorage", "无法在当前 Windows 账号下安全加密保存 Spotify 登录状态。请重启电脑或以当前用户正常登录后重试。");
+        table.Add("Media.Spotify.RedirectedPath", "检测到 Melos 本地数据目录或其上级目录指向了其他位置，出于安全原因未能保存 Spotify 登录状态。请恢复默认用户目录后再试。");
+        table.Add("Media.Spotify.DisconnectBlocked", "本次已断开，但登录信息未删除，重启后可能重新连接。请检查文件是否被占用或受保护，再点「断开连接」。");
+        table.Add("Media.Spotify.Summary.DisconnectBlocked", "登录信息未删除，请再次断开连接");
+        table.Add("Media.Spotify.StorageIo", "无法写入 Spotify 登录状态文件。请检查本地数据目录权限、磁盘空间或安全软件拦截后重试。");
         table.Add("Media.Spotify.Error", "操作未完成。请检查网络、Premium 资格、应用允许的账号及 Redirect URI，再重试。");
+        table.Add("Media.Spotify.Summary.Waiting", "正在等待浏览器完成授权…");
+        table.Add("Media.Spotify.Summary.Checking", "正在查找这台电脑的 Spotify 设备…");
+        table.Add("Media.Spotify.Summary.Disconnecting", "正在断开连接…");
+        table.Add("Media.Spotify.Summary.Failed", "上次操作未完成");
+        table.Add("Media.Spotify.Summary.Timeout", "连接超时，请重试");
+        table.Add("Media.Spotify.Summary.Network", "暂时无法连接 Spotify");
+        table.Add("Media.Spotify.Summary.Cancelled", "本次操作已取消");
+        table.Add("Media.Spotify.Summary.DeviceMissing", "未找到这台电脑");
+        table.Add("Media.Spotify.Summary.StorageBlocked", "未能保存登录状态");
+        table.Add("Media.Spotify.Summary.NeedsConsent", "需要重新授权以同步已点赞歌曲");
+        table.Add("Media.Spotify.Summary.NeedsBinding", "已授权，等待绑定本机");
+        table.Add("Media.Spotify.Summary.Bound", "已绑定 {0}");
 
         // ---- Expanded player ----
         table.Add("Panel.Preferences.Title", "展开面板偏好");

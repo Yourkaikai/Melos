@@ -172,7 +172,8 @@ internal sealed partial class SpotifyTransport
         request.Content = new ByteArrayContent([]);
         try
         {
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            using var requestTimeout = CreateRequestTimeout(_controlTimeout);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token).ConfigureAwait(false);
             Observe(response);
             return response.IsSuccessStatusCode;
         }

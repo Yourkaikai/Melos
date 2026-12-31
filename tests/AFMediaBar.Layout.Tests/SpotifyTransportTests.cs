@@ -235,6 +235,90 @@ public sealed partial class SpotifyTransportTests
         Assert.AreEqual(1, reads);
     }
 
+    [DataTestMethod]
+    [DataRow(401)]
+    [DataRow(429)]
+    [DataRow(200)]
+    public async Task Bug1455_FailedReauthorizationCannotStallOrRevokeExistingPlayback(int status)
+    {
+        Seed(scope: "user-read-playback-state user-modify-playback-state");
+        var oldFile = File.ReadAllBytes(PathName);
+        int refreshes = 0, skips = 0;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = new HttpClient(new Handler(async request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/token")
+            {
+                var form = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync());
+                if (form["grant_type"] == "refresh_token")
+                {
+                    Interlocked.Increment(ref refreshes);
+                    return Json(new { access_token = "working", expires_in = 3600 });
+                }
+                entered.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                if (status != 200) return Json(new { error = "invalid_client" }, (HttpStatusCode)status);
+                var html = new StringContent("<p>gateway</p>", Encoding.UTF8, "text/html");
+                html.Headers.ContentType!.CharSet = "not-an-encoding";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = html };
+            }
+            Assert.AreEqual("working", request.Headers.Authorization?.Parameter);
+            if (request.Method == HttpMethod.Get) return Json(new { device = Local });
+            Assert.AreEqual("/v1/me/player/next", request.RequestUri.AbsolutePath);
+            Interlocked.Increment(ref skips);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }));
+        var transport = Create(http);
+        using var browser = new HttpClient(new HttpClientHandler { UseProxy = false });
+        Task<HttpResponseMessage>? callback = null;
+        using var coordinator = new SpotifyConnectionCoordinator(transport, url =>
+        {
+            var state = HttpUtility.ParseQueryString(new Uri(url).Query)["state"];
+            callback = browser.GetAsync(SpotifyAuthorization.RedirectUri + "?state=" + state + "&code=reauth");
+            return true;
+        });
+        var attempt = coordinator.ConnectAsync(ClientId);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
+        var click = transport.SendAsync("next", () => true);
+        bool timely;
+        try { timely = await Task.WhenAny(click, Task.Delay(TimeSpan.FromSeconds(2))) == click; }
+        finally { release.TrySetResult(); }
+        var result = await attempt;
+        using var reply = await callback!;
+        var played = await click;
+        Assert.IsTrue(timely, "A separate authorization must not block the playback queue.");
+        Assert.AreEqual(SpotifyAuthStage.TokenExchange, result.LastFailureStage);
+        Assert.AreEqual(status == 200 ? SpotifyAuthFailureKind.Unexpected : SpotifyAuthFailureKind.HttpError, result.LastFailure);
+        Assert.IsTrue(result.IsBound && result.CanConnect);
+        Assert.AreEqual(true, played);
+        Assert.AreEqual(true, await transport.SendAsync("next", () => true));
+        Assert.AreEqual(1, refreshes);
+        Assert.AreEqual(2, skips);
+        CollectionAssert.AreEqual(oldFile, File.ReadAllBytes(PathName));
+    }
+
+    [DataTestMethod]
+    [DataRow(400, " INVALID_GRANT ")]
+    [DataRow(400, "Invalid_Grant")]
+    [DataRow(400, "invalid_grant ")]
+    [DataRow(400, "server_error")]
+    [DataRow(503, "invalid_grant")]
+    public async Task Bug1453_OnlyAnExactRevocationCanRemoveASavedConnection(int status, string error)
+    {
+        Seed();
+        var before = File.ReadAllBytes(PathName);
+        using var http = new HttpClient(new Handler(request =>
+        {
+            Assert.AreEqual("/api/token", request.RequestUri!.AbsolutePath);
+            return Task.FromResult(Json(new { error }, (HttpStatusCode)status));
+        }));
+        var service = Create(http);
+        Assert.IsNull(await service.SendAsync("previous", () => true));
+        Assert.IsNotNull(service.Connection);
+        CollectionAssert.AreEqual(before, File.ReadAllBytes(PathName));
+    }
+
     [TestMethod]
     public async Task ExpiredRefreshGrant_DisconnectsAndFallsBackBeforeAnyPlayerRequests()
     {

@@ -280,6 +280,8 @@ namespace AFMediaBar
             AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
             TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
             log.LogSessionStart();
+            if (InstanceActivation?.FallbackDiagnostic is { } activationDiagnostic)
+                log.Warn("SingleInstanceActivation", activationDiagnostic);
             LyricsMatchPolicy.InitializeConversion();
 
             // 必须先加载用户设置，再执行一次性硬件能力探测与性能分级，最后把分级上限写入 WPF 全局动画帧率默认值，
@@ -499,6 +501,8 @@ namespace AFMediaBar
 
             MemoryPruneCoordinator.Current?.BeginExit();
             InstanceActivation?.BeginExit();
+            try { SpotifyConnectionCoordinator.ShutdownIfCreated(); }
+            catch (Exception error) { Debug.WriteLine(error.GetType().Name); }
             System.Windows.Input.InputManager.Current.PreProcessInput -= OnLocalInput;
             SessionEnding -= OnSessionEnding;
             try { Services.GetRequiredService<UiFreezeWatchdog>().Dispose(); }

@@ -310,4 +310,28 @@ public sealed class SupportDiagnosticsTests
         StringAssert.Contains(events[2], "lastPanel=PreparedHostRejected ageMs=77 operation=Panel.Settings");
         Assert.AreEqual("12-19 11:00:03  panel.preparedBlocked  waitMs=391", events[3]);
     }
+
+    [TestMethod]
+    public void Bug057_SpotifyAuthDiagnosticsExportsOnlyAllowlistedTokensWithoutSecrets()
+    {
+        var events = SupportDiagnostics.RecentEvents([
+            "2026-12-19 11:00:00.000 [WRN] [Spotify] auth stage=TokenExchange outcome=Timeout",
+            "2026-12-19 11:00:01.000 [WRN] [Spotify] auth stage=TokenExchange outcome=HttpError status=400 error=invalid_grant",
+            "2026-12-19 11:00:02.000 [WRN] [Spotify] auth stage=CredentialStore outcome=RedirectedPath",
+            "2026-12-19 11:00:03.000 [INF] [Spotify] auth stage=TokenExchange outcome=Ok",
+            "2026-12-19 11:00:04.000 [WRN] [Spotify] auth stage=TokenExchange outcome=Timeout code=secret",
+            "2026-12-19 11:00:05.000 [WRN] [Spotify] auth stage=TokenExchange outcome=HttpError status=400 error=custom_secret",
+            "2026-12-19 11:00:06.000 [WRN] [Spotify] auth stage=Unknown outcome=Timeout",
+            "2026-12-19 11:00:07.000 [WRN] [Spotify] Auth.TokenExchange · HttpRequestException (0x80131500)",
+            @"2026-12-19 11:00:08.000 [WRN] [Spotify] auth stage=CredentialStore outcome=RedirectedPath C:\Users\Private",
+            "2026-12-19 11:00:09.000 [WRN] [Spotify] auth stage=TokenExchange outcome=Network\nprivate"
+        ], Now);
+        CollectionAssert.AreEqual(new[]
+        {
+            "12-19 11:00:00  spotify.auth  stage=TokenExchange outcome=Timeout",
+            "12-19 11:00:01  spotify.auth  stage=TokenExchange outcome=HttpError status=400 error=invalid_grant",
+            "12-19 11:00:02  spotify.auth  stage=CredentialStore outcome=RedirectedPath",
+            "12-19 11:00:03  spotify.auth  stage=TokenExchange outcome=Ok"
+        }, events);
+    }
 }

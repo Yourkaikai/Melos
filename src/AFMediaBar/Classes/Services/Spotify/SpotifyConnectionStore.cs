@@ -7,9 +7,14 @@ namespace AFMediaBar.Classes.Services;
 // Account credentials live outside settings exports and user-default snapshots.
 internal sealed record SpotifyConnection(string ClientId, string ProtectedRefreshToken, string? DeviceId, string? Scope = null)
 {
+    public override string ToString() => nameof(SpotifyConnection);
+
     internal bool HasLibraryScopes => Scope?.Split(' ') is { } scopes &&
         scopes.Contains("user-library-read") && scopes.Contains("user-library-modify");
 }
+
+/// <summary>凭据文件或其祖先目录包含重解析点/目录联接时抛出的安全异常。 / Security exception thrown when the credential file or an ancestor directory contains a reparse point or junction.</summary>
+internal sealed class SpotifyRedirectedPathException(string message) : IOException(message);
 
 internal sealed class SpotifyConnectionStore(string path)
 {
@@ -31,7 +36,7 @@ internal sealed class SpotifyConnectionStore(string path)
             try
             {
                 if ((File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("Refusing a redirected Spotify connection path.");
+                    throw new SpotifyRedirectedPathException("Refusing a redirected Spotify connection path.");
             }
             catch (FileNotFoundException) { return; }
             catch (DirectoryNotFoundException) { return; }

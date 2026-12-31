@@ -23,7 +23,7 @@ internal static class StringsEn
         table.Add("Media.Spotify.RedirectUri", "Redirect URI");
         table.Add("Media.Spotify.ClientId", "Client ID");
         table.Add("Media.Spotify.ClientIdLocked", "You can copy the client ID. Disconnect Spotify to change it.");
-        table.Add("Media.Spotify.Busy", "Spotify is busy. Wait for the current operation to finish.");
+        table.Add("Media.Spotify.Busy", "The Client ID is locked while this action runs.");
         table.Add("Media.Spotify.NotAuthorized", "Spotify is not authorized yet.");
         table.Add("Media.Spotify.Authorized", "Spotify is already authorized.");
         table.Add("Media.Spotify.Setup", "Connect Spotify Premium");
@@ -44,11 +44,37 @@ internal static class StringsEn
         table.Add("Media.Spotify.Bound", "Bound to {0}. Spotify playback on this PC can now use the Web API.");
         table.Add("Media.Spotify.InvalidId", "Enter the 32-character client ID from the developer dashboard.");
         table.Add("Media.Spotify.Waiting", "Authorize Spotify in your browser, then return here.");
+        table.Add("Media.Spotify.FinishingSignIn", "Browser sign-in is complete. You can close Settings for now.");
+        table.Add("Media.Spotify.Summary.FinishingSignIn", "Connecting to Spotify…");
         table.Add("Media.Spotify.Checking", "Looking for this PC in Spotify Connect…");
         table.Add("Media.Spotify.DeviceMissing", "Could not bind. Play Spotify on {0} with the authorized account. Check that only one computer in Connect has this name, then try again.");
-        table.Add("Media.Spotify.Cancelled", "The operation was canceled or timed out. You can try again.");
+        table.Add("Media.Spotify.Cancelled", "The operation was canceled. You can try again anytime.");
         table.Add("Media.Spotify.PortBusy", "Could not open local callback port 43821. Close the app using that port, then try again.");
+        table.Add("Media.Spotify.BrowserUnavailable", "Could not open your browser to sign in. Check your default browser setting and try again.");
+        table.Add("Media.Spotify.AccessDenied", "Spotify sign-in was declined in your browser. Try again and approve access to connect.");
+        table.Add("Media.Spotify.AuthorizeTimeout", "Timed out waiting for browser sign-in. Choose Authorize Spotify and finish signing in.");
+        table.Add("Media.Spotify.Timeout", "Check your connection and try again. If you use a proxy or VPN, make sure desktop apps can reach Spotify.");
+        table.Add("Media.Spotify.Network", "Check your internet connection. If you use a proxy or VPN, make sure desktop apps can reach Spotify too.");
+        table.Add("Media.Spotify.HttpError", "Spotify rejected the request. Check the client ID, redirect URI, Premium status, and allowed users in the developer dashboard, then try again.");
+        table.Add("Media.Spotify.IncompleteScope", "Spotify returned incomplete permissions. Authorize again and approve all requested access.");
+        table.Add("Media.Spotify.ProtectedStorage", "Could not securely save the Spotify sign-in under this Windows account. Restart Windows or sign in normally and try again.");
+        table.Add("Media.Spotify.RedirectedPath", "Melos could not save the Spotify sign-in because its local data folder or a parent folder points to another location. Use a standard local user folder and try again.");
+        table.Add("Media.Spotify.DisconnectBlocked", "Melos disconnected but could not remove the saved sign-in. It may reconnect on restart. Check if the file is in use or protected, then select Disconnect again.");
+        table.Add("Media.Spotify.Summary.DisconnectBlocked", "Saved sign-in still present. Try Disconnect again.");
+        table.Add("Media.Spotify.StorageIo", "Could not write the Spotify sign-in file. Check folder permissions, disk space, or security software and try again.");
         table.Add("Media.Spotify.Error", "Could not complete the request. Check your network, Premium access, the app’s allowed users and redirect URI, then try again.");
+        table.Add("Media.Spotify.Summary.Waiting", "Waiting for browser sign-in…");
+        table.Add("Media.Spotify.Summary.Checking", "Looking for this PC in Spotify…");
+        table.Add("Media.Spotify.Summary.Disconnecting", "Disconnecting…");
+        table.Add("Media.Spotify.Summary.Failed", "Could not complete the last action");
+        table.Add("Media.Spotify.Summary.Timeout", "Connection timed out. Please try again.");
+        table.Add("Media.Spotify.Summary.Network", "Could not reach Spotify");
+        table.Add("Media.Spotify.Summary.Cancelled", "Action canceled");
+        table.Add("Media.Spotify.Summary.DeviceMissing", "This PC was not found");
+        table.Add("Media.Spotify.Summary.StorageBlocked", "Could not save sign-in");
+        table.Add("Media.Spotify.Summary.NeedsConsent", "Re-authorize to sync Liked Songs");
+        table.Add("Media.Spotify.Summary.NeedsBinding", "Authorized — bind this PC next");
+        table.Add("Media.Spotify.Summary.Bound", "Bound to {0}");
 
         // ---- Expanded player ----
         table.Add("Panel.Preferences.Title", "Expanded player preferences");

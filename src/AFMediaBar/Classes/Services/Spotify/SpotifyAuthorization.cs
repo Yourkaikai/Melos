@@ -24,10 +24,13 @@ internal static class SpotifyAuthorization
         return IsClientId(id) ? id : null;
     }
 
+    internal static readonly TimeSpan DefaultAuthorizeTimeout = TimeSpan.FromMinutes(3);
+
     internal static async Task<(string Code, string Verifier)> AuthorizeAsync(string clientId, CancellationToken cancellation,
-        Func<string, bool>? openBrowser = null)
+        Func<string, bool>? openBrowser = null, TimeSpan? authorizeTimeout = null)
     {
-        cancellation.ThrowIfCancellationRequested();
+        if (cancellation.IsCancellationRequested)
+            throw new SpotifyAuthCanceledException(SpotifyAuthStage.Authorize, "Spotify authorization canceled");
         var state = Base64Url(RandomNumberGenerator.GetBytes(32));
         var verifier = Base64Url(RandomNumberGenerator.GetBytes(48));
         var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
@@ -36,12 +39,12 @@ internal static class SpotifyAuthorization
         listener.ExclusiveAddressUse = true;
         listener.Start();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timeout.CancelAfter(TimeSpan.FromMinutes(3));
+        timeout.CancelAfter(authorizeTimeout ?? DefaultAuthorizeTimeout);
         var url = "https://accounts.spotify.com/authorize?response_type=code&code_challenge_method=S256&show_dialog=true" +
                   $"&client_id={Uri.EscapeDataString(clientId)}&redirect_uri={Uri.EscapeDataString(RedirectUri)}" +
                   $"&scope={Uri.EscapeDataString(Scope)}&state={state}&code_challenge={challenge}";
         if (!(openBrowser ?? ExternalLinkLauncher.TryOpen)(url))
-            throw new InvalidOperationException("Browser unavailable");
+            throw new SpotifyAuthException(SpotifyAuthStage.Authorize, SpotifyAuthFailureKind.BrowserUnavailable, "Browser unavailable");
 
         // Chromium may preconnect and leave a socket idle before redirecting.
         // Keep a bounded number of independent readers and drain them on exit.
@@ -50,6 +53,15 @@ internal static class SpotifyAuthorization
         {
             var first = await Task.WhenAny(readers).ConfigureAwait(false);
             return (await first.ConfigureAwait(false), verifier);
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !cancellation.IsCancellationRequested)
+        {
+            throw new SpotifyAuthException(SpotifyAuthStage.Authorize, SpotifyAuthFailureKind.Timeout,
+                "Spotify authorization timed out", innerException: ex);
+        }
+        catch (OperationCanceledException ex) when (cancellation.IsCancellationRequested)
+        {
+            throw new SpotifyAuthCanceledException(SpotifyAuthStage.Authorize, "Spotify authorization canceled", ex);
         }
         finally
         {
@@ -89,8 +101,11 @@ internal static class SpotifyAuthorization
             catch (IOException) { }
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { }
             cancellation.ThrowIfCancellationRequested();
-            if (callbackError == "access_denied") throw new OperationCanceledException("Spotify access declined");
-            if (callbackError is not null) throw new InvalidOperationException("Spotify authorization failed");
+            if (callbackError == "access_denied")
+                throw new SpotifyAuthException(SpotifyAuthStage.Authorize, SpotifyAuthFailureKind.AccessDenied, "Spotify access declined");
+            if (callbackError is not null)
+                throw new SpotifyAuthException(SpotifyAuthStage.Authorize, SpotifyAuthFailureKind.HttpError,
+                    "Spotify authorization failed", oauthError: SpotifyAuthDiagnostics.SanitizeOAuthError(callbackError));
             if (!string.IsNullOrWhiteSpace(code)) return code;
         }
     }

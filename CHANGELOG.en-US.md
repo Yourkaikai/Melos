@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.31
+
+- Spotify sign-in now continues when you switch pages or close Settings. Reopen Settings to check progress and see the result.
+- Melos now allows more time to finish connecting after you return from the browser. If the connection fails, Settings shows what happened and what to try next.
+- You can still skip tracks and pause playback on your current device while signing in to Spotify again. If you cancel or sign-in fails, your existing connection stays active.
+- Fixed an issue where clicking Cancel could disconnect a device you had just linked. If the sign-in file is in use, you can click Disconnect again once the file is available.
+- Improved reliability when reopening Melos immediately after quitting. If the previous instance keeps the app locked, Melos now records diagnostics without personal file paths.
+
 ## V2.0.30
 
 - Improved capsule visibility on Windows 10 after clicking an empty area of the taskbar or opening an app from the notification area.

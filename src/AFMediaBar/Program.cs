@@ -12,10 +12,8 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        // 在任何 WPF / DI / XAML 类型初始化之前安装进程级崩溃落盘守卫，
-        // 确保旧版 Win10 或缺失运行库导致的早期启动失败也会留下可排查的 crash.log。
-        // Install the process-wide crash log guard before any WPF, DI, or XAML type loads,
-        // ensuring early startup failures on legacy Win10 or stripped runtimes always leave a crash.log.
+        // 尽早记录进入 Main 后、界面初始化前的异常。运行时在 Main 之前退出时，这里无法写日志。
+        // Install the managed guard before WPF loads. Failures before Main cannot reach this logger.
         StartupCrashLogWriter.InstallGlobalHandlers();
 
         try
@@ -154,6 +152,79 @@ internal static class StartupCrashLogWriter
     }
 
     /// <summary>
+    /// 将早期启动失败或锁竞争中止格式化为结构化脱敏诊断文本（不含原始路径、用户名或异常消息正文）。
+    /// Formats an early startup abort diagnostic into a structured sanitized entry without raw paths, user names, or raw exception messages.
+    /// </summary>
+    internal static string FormatStartupDiagnostic(
+        string source,
+        string stage,
+        string outcome,
+        string detail,
+        string? baseDirectoryOverride = null,
+        DateTimeOffset? timestampUtc = null)
+    {
+        var utcNow = timestampUtc?.ToUniversalTime() ?? DateTimeOffset.UtcNow;
+        var localNow = utcNow.ToLocalTime();
+        var assembly = typeof(Program).Assembly;
+        var numericVersion = assembly.GetName().Version?.ToString() ?? "unknown";
+        var displayVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+                             ?? numericVersion;
+        var baseDir = string.IsNullOrWhiteSpace(baseDirectoryOverride)
+            ? AppContext.BaseDirectory
+            : baseDirectoryOverride;
+
+        var (deploymentMode, presentDlls, missingDlls) = InspectNativeDllLayout(baseDir);
+
+        var sb = new StringBuilder(512);
+        sb.AppendLine("========================================================================");
+        sb.AppendLine($"[STARTUP] Source={SingleLine(source)} | Stage={SingleLine(stage)} | Outcome={SingleLine(outcome)}");
+        sb.AppendLine(FormattableString.Invariant($"TimestampUtc:   {utcNow:yyyy-MM-ddTHH:mm:ss.fffZ}"));
+        sb.AppendLine(FormattableString.Invariant($"TimestampLocal: {localNow:yyyy-MM-dd HH:mm:ss.fff zzz}"));
+        sb.AppendLine($"MelosVersion:   {displayVersion} ({numericVersion})");
+        sb.AppendLine($"OSVersion:      {Environment.OSVersion.VersionString} (Build {Environment.OSVersion.Version})");
+        sb.AppendLine($"OSDescription:  {RuntimeInformation.OSDescription} (OS64Bit={Environment.Is64BitOperatingSystem}, Process64Bit={Environment.Is64BitProcess})");
+        sb.AppendLine($"DotNetRuntime:  {RuntimeInformation.FrameworkDescription} (CLR {Environment.Version})");
+        sb.AppendLine($"NativeLayout:   Mode={deploymentMode}; Present=[{string.Join(", ", presentDlls)}]; Missing=[{string.Join(", ", missingDlls)}]");
+        sb.AppendLine($"Detail:         {SingleLine(detail)}");
+        sb.AppendLine();
+        return AppLogService.Sanitize(sb.ToString());
+    }
+
+    /// <summary>
+    /// 在 <see cref="AppLogService"/> 初始化之前将结构化脱敏启动诊断追加写入 <c>crash.log</c>（共用容量轮转；任何 IO 异常静默返回 false）。
+    /// Appends a structured sanitized pre-AppLog startup diagnostic to <c>crash.log</c> (sharing size-cap rotation; swallows any I/O failure).
+    /// </summary>
+    internal static bool WriteStartupDiagnostic(
+        string source,
+        string stage,
+        string outcome,
+        string detail,
+        string? dataDirectoryOverride = null,
+        long maxFileBytes = DefaultMaxLogFileBytes,
+        string? baseDirectoryOverride = null,
+        DateTimeOffset? timestampUtc = null)
+    {
+        try
+        {
+            lock (WriteGate)
+            {
+                var report = FormatStartupDiagnostic(
+                    source,
+                    stage,
+                    outcome,
+                    detail,
+                    baseDirectoryOverride,
+                    timestampUtc);
+                return AppendFormattedReportLocked(report, dataDirectoryOverride, maxFileBytes);
+            }
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 将崩溃诊断安全追加写入 <c>crash.log</c>（超出容量上限时自动轮转至 <c>crash.log.prev</c>）；任何 IO 异常一律静默吞掉，绝不掩盖原始崩溃。
     /// Safely appends a crash report to <c>crash.log</c> (rotating to <c>crash.log.prev</c> when capped); swallows any I/O failure so the original crash is never masked.
     /// </summary>
@@ -178,15 +249,6 @@ internal static class StartupCrashLogWriter
                     return true;
                 }
 
-                var logPath = ResolveCrashLogPath(dataDirectoryOverride);
-                var logDir = Path.GetDirectoryName(logPath);
-                if (string.IsNullOrWhiteSpace(logDir))
-                {
-                    return false;
-                }
-
-                Directory.CreateDirectory(logDir);
-
                 var report = FormatCrashReport(
                     source,
                     exception,
@@ -194,33 +256,9 @@ internal static class StartupCrashLogWriter
                     nonExceptionPayload,
                     baseDirectoryOverride,
                     timestampUtc);
-                var payloadBytes = Utf8NoBom.GetBytes(report);
-                var effectiveMaxBytes = Math.Max(256L, maxFileBytes);
-                var fileMode = FileMode.Append;
-
-                if (File.Exists(logPath))
+                if (!AppendFormattedReportLocked(report, dataDirectoryOverride, maxFileBytes))
                 {
-                    var existingLength = new FileInfo(logPath).Length;
-                    if (existingLength > 0 && existingLength + payloadBytes.Length > effectiveMaxBytes)
-                    {
-                        var rotatedPath = logPath + ".prev";
-                        try
-                        {
-                            File.Move(logPath, rotatedPath, overwrite: true);
-                        }
-                        catch (Exception)
-                        {
-                            // 若旧备份文件被占用，则直接覆写当前 crash.log 以保证容量上限与最新现场不丢。
-                            // If the backup file is locked by a viewer, truncate crash.log directly to preserve the size cap and latest crash.
-                            fileMode = FileMode.Create;
-                        }
-                    }
-                }
-
-                using (var stream = new FileStream(logPath, fileMode, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough))
-                {
-                    stream.Write(payloadBytes, 0, payloadBytes.Length);
-                    stream.Flush(flushToDisk: true);
+                    return false;
                 }
 
                 if (isProductionCall && isTerminating && exception is not null)
@@ -236,6 +274,51 @@ internal static class StartupCrashLogWriter
             return false;
         }
     }
+
+    private static bool AppendFormattedReportLocked(string report, string? dataDirectoryOverride, long maxFileBytes)
+    {
+        var logPath = ResolveCrashLogPath(dataDirectoryOverride);
+        var logDir = Path.GetDirectoryName(logPath);
+        if (string.IsNullOrWhiteSpace(logDir))
+        {
+            return false;
+        }
+
+        Directory.CreateDirectory(logDir);
+
+        var payloadBytes = Utf8NoBom.GetBytes(report);
+        var effectiveMaxBytes = Math.Max(256L, maxFileBytes);
+        var fileMode = FileMode.Append;
+
+        if (File.Exists(logPath))
+        {
+            var existingLength = new FileInfo(logPath).Length;
+            if (existingLength > 0 && existingLength + payloadBytes.Length > effectiveMaxBytes)
+            {
+                var rotatedPath = logPath + ".prev";
+                try
+                {
+                    File.Move(logPath, rotatedPath, overwrite: true);
+                }
+                catch (Exception)
+                {
+                    // 若旧备份文件被占用，则直接覆写当前 crash.log 以保证容量上限与最新现场不丢。
+                    // If the backup file is locked by a viewer, truncate crash.log directly to preserve the size cap and latest crash.
+                    fileMode = FileMode.Create;
+                }
+            }
+        }
+
+        using (var stream = new FileStream(logPath, fileMode, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough))
+        {
+            stream.Write(payloadBytes, 0, payloadBytes.Length);
+            stream.Flush(flushToDisk: true);
+        }
+
+        return true;
+    }
+
+    private static string SingleLine(string? text) => (text ?? string.Empty).ReplaceLineEndings(" ");
 
     private static void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
     {

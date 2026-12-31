@@ -5285,3 +5285,27 @@
 - **触发与证据**　[#51](https://github.com/Yourkaikai/Melos/issues/51) 报告 Win11 26300 打开开始菜单或控制中心时胶囊消失。系统把任务栏提到桌面窗口上方时，即使原位置、裁剪和可见标志都正常，封面处仍可能命中任务栏。关菜单后恢复是另一段时序。隔离窗口重放还发现控件相对父元素的偏移会裁掉画面，快速切换菜单时最后一次避让检查可能被跳过。
 - **处理**　只在确认同屏系统面板、原处被遮挡和有效绘制范围后，在任务栏旁显示同一控件的实时内容。临时窗口不激活、不拦截点击，不更改原窗口和已保存的设置。避开同时存在的面板和置顶窗，空间不足时只显示完整封面或让位。合并频繁通知时保留最后一次检查。面板先关、任务栏仍遮挡时只保留已验证的空位。原位恢复、全屏、挂起或停靠失效时移除。诊断单列菜单状态，不记录窗口标题、坐标或标识。
 - **回归锚点**　ShellCapsulePlacementTests、ShellCapsulePreviewTests、ShellMenuDiagnosticsTests 的 Bug1451_*。覆盖混合缩放、负坐标、四边任务栏、无焦点面板、窗口释放和诊断过滤。Win11 22631 隔离实窗以受控菜单身份、层级和时序重放，待机、播放、暂停各测三个菜单，另测连续开关、菜单直切、全屏和延迟归位。尚未在反馈者的 26300 环境验证。
+
+### BUG-1452｜单实例启动失败缺少记录，最后一次清理旧锁后未能接管
+
+- **触发与证据**　其他实例正在退出、会话文件一直被占用或备用通知通道不可用时，启动过程可能在常规日志初始化前结束。将重试次数设为一次并留下旧锁，前台和后台启动都能复现清理旧锁后直接退出。另有 Windows 事件指向运行时的 CET 检查，发生于进入 Main 之前，应用内的日志无法覆盖这一阶段。
+- **处理**　正常唤醒已有实例保持安静。重试耗尽或备用通道也失败时，在 crash.log 记录阶段、次数和脱敏异常分类。仅在使用备用通道成功启动后写入普通日志。最后一次成功清理旧锁时再尝试一次独占创建，保留原有通知、权限校验与文件释放规则。保留运行时默认保护，启动帮助补充系统更新和无日志时的反馈方法。
+- **回归锚点**　SingleInstanceActivationTests.Bug1452_ReclaimAtLastAttemptStillElectsAnOwnerWithoutFalseCrash、HotLockRetryExhaustionWritesSanitizedStartupDiagnosticWithoutLeakingPaths、NormalHandoffWritesNoStartupDiagnosticForInteractiveOrBackgroundLaunches、StartupDiagnosticRotatesSanitizesControlCharactersAndSwallowsUnwritablePaths。覆盖通知、重试、日志轮转和写入受阻。进入 Main 前的退出仍需在反馈设备验证。
+
+### BUG-1453｜Spotify 在浏览器授权后仍未连接，切换设置页会中断操作并丢失结果
+
+- **触发与证据**　浏览器回到本机后仍需向 Spotify 完成授权。原流程与日常播控共用短时限，页面卸载还会取消请求。设置页重开后无法区分正在连接、用户取消、超时或登录信息保存失败。测试还发现，若把用于日志展示的规范化错误码直接用来判定授权失效，带空格或大小写异常的响应也会误删已有连接。
+- **处理**　浏览器返回后的请求独立限时 20 秒，日常请求保留 5 秒。连接状态随应用保存，切页只移除监听，退出应用才释放等待中的回调。设置页分开提示浏览器授权、连接、保存、绑定及重试。输入无效时不跨页面保存原文。界面状态不含刷新凭据和设备标识，诊断只保留白名单字段。保留目录重定向检查，刷新时仅接受 HTTP 400 的原始精确错误码 invalid_grant 作为撤销依据。
+- **回归锚点**　SpotifyConnectDiagnosticsTests、SpotifySettingsUiTests、SupportDiagnosticsTests、SpotifyTransportTests.Bug1453_OnlyAnExactRevocationCanRemoveASavedConnection。覆盖本机回调、关闭和重开、取消、端口释放、超时、权限、存储受阻、诊断过滤及三语显示。远端服务使用模拟响应。
+
+### BUG-1454｜Spotify 的取消点击可能误断开刚绑定的设备，删除登录信息失败后无法重试
+
+- **触发与证据**　绑定完成但界面仍显示「取消」时点击，同一个按钮按后台的新状态执行了断开操作。另一次测试占用登录文件，内存里的连接已清空，文件仍然存在，界面却无法再次断开。此时再次发起连接，输入无效或浏览器打开失败都能覆盖原错误，导致重试入口消失。
+- **处理**　按钮按当前显示的操作响应。取消已完成的操作不会断开连接。文件删除受阻时停止本次连接，保留断开重试入口，明确提示重启后可能重新连接。删除成功前，新的登录请求和清除普通错误的操作都不会覆盖重试提示。诊断区分文件占用和目录重定向。
+- **回归锚点**　SpotifySettingsUiTests.Bug1454_StaleCancelButtonCannotDisconnectAFinishedBinding、SpotifyConnectDiagnosticsTests.Bug1454_DisconnectWithALockedFileStopsPlaybackAndOffersRetry、Bug1454_IncompleteDisconnectKeepsRetryUntilSavedAccountIsRemoved。验证完成消息尚未刷新时点击、明确断开、文件占用期间再次连接与释放后重试。
+
+### BUG-1455｜重新授权 Spotify 时会拖住当前设备的播控
+
+- **触发与证据**　已有设备继续播放时，新授权请求在整个等待期间占用播控锁。测试暂停新请求后，原连接的切歌操作也无法完成。新登录遭拒或受限还可能让原连接的访问凭据或请求频率受到影响。
+- **处理**　独立完成新授权请求，成功后才串行替换连接。新授权失败不会更改现有设备、访问凭据或播控限速。异常响应标注在实际发生的授权阶段。
+- **回归锚点**　SpotifyTransportTests.Bug1455_FailedReauthorizationCannotStallOrRevokeExistingPlayback。模拟新登录返回 401、429 或异常网页，验证等待中和失败后各能切歌一次，旧登录文件逐字节不变。

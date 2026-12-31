@@ -904,7 +904,8 @@
                     </StackPanel>
                 </components:SettingsGroup>
 
-                <components:SettingsGroup Header="{DynamicResource Loc.Media.Spotify.Title}" Icon="{ui:SymbolIcon MusicNote220}"
+                <components:SettingsGroup x:Name="SpotifyGroup"
+                                          Header="{DynamicResource Loc.Media.Spotify.Title}" Icon="{ui:SymbolIcon MusicNote220}"
                                           Description="{DynamicResource Loc.Media.Spotify.Setup}"
                                           Style="{StaticResource AfSettingsFoldoutStyle}">
                     <StackPanel Loaded="SpotifySettings_Loaded" Unloaded="SpotifySettings_Unloaded">
@@ -931,8 +932,21 @@
                             <ui:Button x:Name="SpotifyDisconnect" Click="SpotifyDisconnect_Click" Style="{StaticResource AfSettingsButtonStyle}"
                                        Content="{DynamicResource Loc.Media.Spotify.Disconnect}" Margin="0,0,0,6" />
                         </WrapPanel>
-                        <TextBlock x:Name="SpotifyStatus" Style="{StaticResource AfSettingsRowDescriptionStyle}" TextWrapping="Wrap"
-                                   AutomationProperties.LiveSetting="Polite" />
+                        <Border x:Name="SpotifyStatusBanner" Margin="0,6,0,0" Padding="11,8" CornerRadius="12" BorderThickness="1"
+                                Background="{DynamicResource AfSettingsBadgeNeutralBgBrush}"
+                                BorderBrush="{DynamicResource AfSettingsDividerBrush}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Ellipse x:Name="SpotifyStatusDot" Width="7" Height="7" Margin="0,6,9,0" VerticalAlignment="Top"
+                                         Fill="{DynamicResource AfSettingsSubtleTextBrush}" Opacity="0.85" />
+                                <TextBlock x:Name="SpotifyStatus" Grid.Column="1" Margin="0"
+                                           Style="{StaticResource AfSettingsRowDescriptionStyle}" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite" />
+                            </Grid>
+                        </Border>
                     </StackPanel>
                 </components:SettingsGroup>
 

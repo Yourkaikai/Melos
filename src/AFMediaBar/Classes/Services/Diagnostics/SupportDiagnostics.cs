@@ -13,7 +13,7 @@ namespace AFMediaBar.Classes.Services;
 internal static class SupportDiagnostics
 {
     private static readonly Regex Entry = new(
-        @"^(?<time>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]{3} \[(?:INF|WRN|ERR)\] \[(?<tag>App|Watchdog|PanelOpen|QQSeek|Transport|Artwork|Perf|Prune|iTunes|Audio|LyricsLookup|Taskbar)\] (?<body>.+)\z",
+        @"^(?<time>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]{3} \[(?:INF|WRN|ERR)\] \[(?<tag>App|Watchdog|PanelOpen|QQSeek|Transport|Artwork|Perf|Prune|iTunes|Audio|LyricsLookup|Taskbar|Spotify)\] (?<body>.+)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex DockBlock = new(
         @"\ADock reorder blocked: sameBand=(True|False) visible=(True|False) safe=(True|False) awaiting=(True|False)(?: band=([0-9]{1,2}) trayTop=(True|False) childTop=(True|False))?\.\z",
@@ -177,6 +177,12 @@ internal static class SupportDiagnostics
                     var lookup = "lyrics." + body[..split];
                     records.Add((lookup, $"{time:MM-dd HH:mm:ss}  {lookup}  {body[(split + 1)..]}"));
                 }
+                continue;
+            }
+            if (tag == "Spotify")
+            {
+                if (SpotifyAuthDiagnostics.TryFormatSafeReport(body, out var authReport))
+                    records.Add(("spotify.auth", $"{time:MM-dd HH:mm:ss}  spotify.auth  {authReport}"));
                 continue;
             }
             string? kind = tag switch

@@ -11,6 +11,9 @@ namespace AFMediaBar.Classes.Services;
 /// <summary>One host per user, session and settings directory. Manual launches ask that host to show settings.</summary>
 internal sealed class SingleInstanceActivation : IDisposable
 {
+    private const int DefaultMaxAttempts = 25;
+    private const int DefaultRetryDelayMs = 30;
+
     private readonly EventWaitHandle _activation;
     private readonly FileStream? _owner;
     private int _disposed;
@@ -18,10 +21,14 @@ internal sealed class SingleInstanceActivation : IDisposable
     private EventWaitHandle? _updateExit;
     private RegisteredWaitHandle? _updateListener;
 
-    private SingleInstanceActivation(EventWaitHandle activation, FileStream? owner)
+    /// <summary>主会话锁不可用且已退回内核事件宿主时的脱敏诊断摘要。 / Sanitized diagnostic summary when the primary lease failed and startup fell back to a kernel event host.</summary>
+    internal string? FallbackDiagnostic { get; }
+
+    private SingleInstanceActivation(EventWaitHandle activation, FileStream? owner, string? fallbackDiagnostic = null)
     {
         _activation = activation;
         _owner = owner;
+        FallbackDiagnostic = fallbackDiagnostic;
     }
 
     public static SingleInstanceActivation? StartOrNotify(bool interactive)
@@ -33,30 +40,59 @@ internal sealed class SingleInstanceActivation : IDisposable
         return StartOrNotify($@"Local\Melos.{identity.User!.Value}.{profile}", interactive);
     }
 
-    internal static SingleInstanceActivation? StartOrNotify(string name, bool interactive)
+    internal static SingleInstanceActivation? StartOrNotify(string name, bool interactive) =>
+        StartOrNotify(name, interactive, sessionDirectory: null, diagnosticDataDirectory: null);
+
+    internal static SingleInstanceActivation? StartOrNotify(
+        string name,
+        bool interactive,
+        string? sessionDirectory,
+        string? diagnosticDataDirectory = null,
+        int maxAttempts = DefaultMaxAttempts,
+        int retryDelayMs = DefaultRetryDelayMs,
+        Func<string, (EventWaitHandle Signal, bool Created)>? openFallbackEvent = null)
     {
         // The event remembers a click during cold startup, and coalesces rapid clicks before the UI is ready.
         // Elect in the user's profile, not via a predictable, writable kernel object.
         // The session file is held until exit. Only its creator chooses the actual event.
+        int attemptsLimit = Math.Max(1, maxAttempts);
+        int delayMs = Math.Max(0, retryDelayMs);
         using var process = Process.GetCurrentProcess();
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)));
-        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Melos", "Sessions");
+        var directory = string.IsNullOrWhiteSpace(sessionDirectory)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Melos", "Sessions")
+            : sessionDirectory;
         var path = Path.Combine(directory, $"{process.SessionId}-{key}.lock");
+        string primaryStage = "PrepareSessionDirectory";
+        string? lastLockStage = null;
+        Exception? lastLockError = null;
+        string? lastProbeStage = null;
+        Exception? lastProbeError = null;
+        bool sawReparsePoint = false;
+        bool retriedReclaimedLease = false;
         try
         {
             Directory.CreateDirectory(directory);
-            for (int attempt = 0; attempt < 25; ++attempt)
+            for (int attempt = 0; attempt < attemptsLimit; ++attempt)
             {
                 FileStream? owner = null;
                 EventWaitHandle? signal = null;
                 try
                 {
+                    primaryStage = "CreateSessionLease";
                     owner = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read,
                         20, FileOptions.DeleteOnClose);
+                    primaryStage = "CreateActivationChannel";
                     var channel = Guid.NewGuid();
                     signal = new EventWaitHandle(false, EventResetMode.AutoReset, ChannelName(channel),
                         new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = true }, out bool created);
-                    if (!created) continue;
+                    if (!created)
+                    {
+                        lastLockStage = "CreateActivationChannel.Collision";
+                        lastLockError = null;
+                        continue;
+                    }
+                    primaryStage = "WriteSessionLease";
                     owner.Write(channel.ToByteArray());
                     owner.Write(BitConverter.GetBytes(Environment.ProcessId));
                     owner.Flush();
@@ -65,35 +101,100 @@ internal sealed class SingleInstanceActivation : IDisposable
                     owner = null;
                     return host;
                 }
-                catch (IOException error) when ((error.HResult & 0xffff) is 80 or 183 or 32)
+                catch (IOException error) when (owner is null && (error.HResult & 0xffff) is 80 or 183 or 32)
                 {
-                    if (ReclaimAbandonedLease(path)) continue;
-                    if (!interactive || Notify(path, process.SessionId)) return null;
-                    Thread.Sleep(30);
+                    lastLockStage = "CreateSessionLease";
+                    lastLockError = error;
+                    if (ReclaimAbandonedLease(path, out bool reparsePoint))
+                    {
+                        // Deletion alone does not elect us. If the old host finally exited on the last
+                        // probe, allow exactly one immediate CreateNew, even under repeated contention.
+                        if (!retriedReclaimedLease && attempt + 1 == attemptsLimit && attemptsLimit < int.MaxValue)
+                        {
+                            retriedReclaimedLease = true;
+                            attemptsLimit++;
+                        }
+                        continue;
+                    }
+                    sawReparsePoint |= reparsePoint;
+                    if (!reparsePoint)
+                    {
+                        if (ProbeOrNotifyExistingHost(path, process.SessionId, interactive, out var probeStage, out var probeError))
+                            return null;
+                        lastProbeStage = probeStage;
+                        lastProbeError = probeError;
+                    }
+                    if (attempt + 1 < attemptsLimit && delayMs > 0) Thread.Sleep(delayMs);
                 }
-                catch (UnauthorizedAccessException) when (File.Exists(path))
+                catch (UnauthorizedAccessException error) when (owner is null && File.Exists(path))
                 {
                     // A reader can keep the old file pending deletion for a few more ticks.
-                    Thread.Sleep(30);
+                    lastLockStage = "CreateSessionLease";
+                    lastLockError = error;
+                    if (ProbeOrNotifyExistingHost(path, process.SessionId, interactive, out var probeStage, out var probeError))
+                        return null;
+                    lastProbeStage = probeStage;
+                    lastProbeError = probeError;
+                    if (attempt + 1 < attemptsLimit && delayMs > 0) Thread.Sleep(delayMs);
                 }
                 finally { signal?.Dispose(); owner?.Dispose(); }
             }
+
+            var lockSummary = FormatStage(lastLockStage ?? "CreateSessionLease", lastLockError);
+            var probeSummary = sawReparsePoint
+                ? "ReclaimSessionLease · ReparsePoint"
+                : FormatStage(lastProbeStage ?? "None", lastProbeError);
+            var detail = $"Interactive={interactive}; Attempts={attemptsLimit}; Lock={lockSummary}; Probe={probeSummary}";
+            RecordAbortedStartup("LockRetryExhausted", detail, lastLockError ?? lastProbeError, diagnosticDataDirectory);
             return null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
         {
             // If the profile is read-only, retain the ordinary per-session activation path.
+            var primarySummary = ServiceFailureLog.Describe(primaryStage, error, null);
             ServiceFailureLog.Report("SingleInstanceActivation", error);
             try
             {
-                var signal = new EventWaitHandle(false, EventResetMode.AutoReset, name, out bool created);
-                if (created) return new SingleInstanceActivation(signal, null);
+                var (signal, created) = openFallbackEvent is not null
+                    ? openFallbackEvent(name)
+                    : OpenDefaultFallbackEvent(name);
+                if (created)
+                    return new SingleInstanceActivation(signal, null, fallbackDiagnostic: $"PrimaryLockFallback | {primarySummary}");
                 using (signal) { if (interactive) signal.Set(); }
+                return null;
             }
             catch (Exception unavailable) when (unavailable is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
-            { ServiceFailureLog.Report("SingleInstanceActivation", unavailable); }
-            return null;
+            {
+                var fallbackSummary = ServiceFailureLog.Describe("FallbackEvent", unavailable, null);
+                var detail = $"Interactive={interactive}; Primary={primarySummary}; Fallback={fallbackSummary}";
+                RecordAbortedStartup("FallbackEventFailed", detail, unavailable, diagnosticDataDirectory);
+                return null;
+            }
         }
+    }
+
+    private static (EventWaitHandle Signal, bool Created) OpenDefaultFallbackEvent(string name)
+    {
+        var signal = new EventWaitHandle(false, EventResetMode.AutoReset, name, out bool created);
+        return (signal, created);
+    }
+
+    private static string FormatStage(string stage, Exception? error) =>
+        error is not null ? ServiceFailureLog.Describe(stage, error, null) : stage;
+
+    private static void RecordAbortedStartup(
+        string stage,
+        string detail,
+        Exception? error,
+        string? diagnosticDataDirectory)
+    {
+        ServiceFailureLog.Report("SingleInstanceActivation", error);
+        StartupCrashLogWriter.WriteStartupDiagnostic(
+            source: "SingleInstanceActivation",
+            stage: stage,
+            outcome: "Aborted",
+            detail: detail,
+            dataDirectoryOverride: diagnosticDataDirectory);
     }
 
     internal void BeginExit()
@@ -104,12 +205,17 @@ internal sealed class SingleInstanceActivation : IDisposable
         { Debug.WriteLine(e.GetType().Name); }
     }
 
-    private static bool ReclaimAbandonedLease(string path)
+    private static bool ReclaimAbandonedLease(string path, out bool isReparsePoint)
     {
+        isReparsePoint = false;
         try
         {
             // The former writer must be gone. Never delete by path after closing this handle.
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return false;
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            {
+                isReparsePoint = true;
+                return false;
+            }
             using var orphan = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 1,
                 FileOptions.DeleteOnClose);
             return true;
@@ -120,25 +226,52 @@ internal sealed class SingleInstanceActivation : IDisposable
 
     private static string ChannelName(Guid channel) => $@"Local\Melos.Activate.{channel:N}";
 
-    private static bool Notify(string path, int session)
+    private static bool ProbeOrNotifyExistingHost(
+        string path,
+        int session,
+        bool signalHost,
+        out string? failureStage,
+        out Exception? failureError)
     {
+        failureStage = null;
+        failureError = null;
+        string stage = "OpenSessionLease";
         try
         {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            {
+                failureStage = "OpenSessionLease.ReparsePoint";
+                return false;
+            }
             using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            stage = "ReadSessionLease";
             Span<byte> entry = stackalloc byte[20];
             input.ReadExactly(entry);
             var channel = new Guid(entry[..16]);
+            stage = "OpenActivationChannel";
             if (!EventWaitHandle.TryOpenExisting(ChannelName(channel),
-                new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = true }, out var signal)) return false;
+                new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = true }, out var signal))
+            {
+                failureStage = "OpenActivationChannel.NotFound";
+                return false;
+            }
             using (signal)
             {
-                GrantForeground(BitConverter.ToInt32(entry[16..]), session);
-                signal.Set();
+                if (signalHost)
+                {
+                    stage = "SignalActivationChannel";
+                    GrantForeground(BitConverter.ToInt32(entry[16..]), session);
+                    signal.Set();
+                }
             }
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
-        { return false; }
+        {
+            failureStage = stage;
+            failureError = ex;
+            return false;
+        }
     }
 
     private static void GrantForeground(int pid, int session)

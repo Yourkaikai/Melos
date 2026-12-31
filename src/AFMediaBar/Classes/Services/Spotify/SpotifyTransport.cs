@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Utils;
@@ -11,14 +12,26 @@ using AFMediaBar.Classes.Utils;
 namespace AFMediaBar.Classes.Services;
 
 internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectionStore store, string computerName,
-    string? playerLanguage = null)
+    string? playerLanguage = null, TimeSpan? controlTimeout = null, TimeSpan? tokenExchangeTimeout = null,
+    TimeSpan? authorizeTimeout = null, Func<string, string?>? protect = null)
 {
     private const string Player = "https://api.spotify.com/v1/me/player";
+    internal static readonly TimeSpan DefaultControlTimeout = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan DefaultTokenExchangeTimeout = TimeSpan.FromSeconds(20);
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private static readonly Lazy<SpotifyTransport> Shared = new(() => new(
-        new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 4 * 1024 * 1024 },
+        new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+            MaxResponseContentBufferSize = 4 * 1024 * 1024
+        },
         new SpotifyConnectionStore(SpotifyConnectionStore.DefaultPath), Environment.MachineName));
     internal static SpotifyTransport Current => Shared.Value;
+
+    private readonly TimeSpan _controlTimeout = controlTimeout ?? DefaultControlTimeout;
+    private readonly TimeSpan _tokenExchangeTimeout = tokenExchangeTimeout ?? DefaultTokenExchangeTimeout;
+    private readonly TimeSpan? _authorizeTimeout = authorizeTimeout;
+    private readonly Func<string, string?> _protect = protect ?? WindowsDataProtector.Protect;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile SpotifyConnection? _connection = store.Load();
@@ -127,13 +140,20 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
         return (togglesShuffle ? shuffle : repeat) ? target : null;
     }
 
-    internal async Task ConnectAsync(string clientId, CancellationToken cancellation, Func<string, bool>? openBrowser = null)
+    internal async Task ConnectAsync(string clientId, CancellationToken cancellation, Func<string, bool>? openBrowser = null,
+        Action? onBrowserAuthorized = null)
     {
         if (!SpotifyAuthorization.IsClientId(clientId)) throw new ArgumentException("Invalid client ID");
-        var grant = await SpotifyAuthorization.AuthorizeAsync(clientId, cancellation, openBrowser).ConfigureAwait(false);
-        await _gate.WaitAsync(cancellation).ConfigureAwait(false);
+        var stage = SpotifyAuthStage.Authorize;
+        bool gateAcquired = false;
         try
         {
+            var grant = await SpotifyAuthorization.AuthorizeAsync(clientId, cancellation, openBrowser, _authorizeTimeout).ConfigureAwait(false);
+            // This code belongs to a new grant. Keep the existing account responsive while the
+            // browser's authorization is exchanged. Serialize only the successful account swap.
+            stage = SpotifyAuthStage.TokenExchange;
+            onBrowserAuthorized?.Invoke();
+            cancellation.ThrowIfCancellationRequested();
             var token = await RequestTokenAsync(new()
             {
                 ["grant_type"] = "authorization_code", ["redirect_uri"] = SpotifyAuthorization.RedirectUri,
@@ -141,20 +161,92 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             }, cancellation).ConfigureAwait(false);
             if (token?.RefreshToken is not { Length: > 0 } refresh || token.AccessToken is not { Length: > 0 }
                 || !SpotifyAuthorization.Scope.Split(' ').All(s => (token.Scope ?? "").Split(' ').Contains(s)))
-                throw new InvalidOperationException("Spotify authorization was incomplete");
+                throw new SpotifyAuthException(SpotifyAuthStage.TokenExchange, SpotifyAuthFailureKind.IncompleteScope,
+                    "Spotify authorization was incomplete");
+            await _gate.WaitAsync(cancellation).ConfigureAwait(false);
+            gateAcquired = true;
             cancellation.ThrowIfCancellationRequested();
+            stage = SpotifyAuthStage.CredentialStore;
             string? boundDevice = null; // An OAuth client ID does not identify the signed-in account.
             SetConnection(new SpotifyConnection(clientId, Protect(refresh), boundDevice, token.Scope));
             Cache(token);
             _rateLimitUntil = default;
+            SpotifyAuthDiagnostics.ReportSuccess(SpotifyAuthStage.TokenExchange);
         }
-        finally { _gate.Release(); }
+        catch (SpotifyAuthCanceledException canceled)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(canceled.Stage, SpotifyAuthFailureKind.Cancelled);
+            throw;
+        }
+        catch (OperationCanceledException ex) when (cancellation.IsCancellationRequested)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(stage, SpotifyAuthFailureKind.Cancelled);
+            throw new SpotifyAuthCanceledException(stage, "Spotify connection canceled", ex);
+        }
+        catch (OperationCanceledException ex)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(stage, SpotifyAuthFailureKind.Timeout, error: ex);
+            throw new SpotifyAuthException(stage, SpotifyAuthFailureKind.Timeout, "Spotify connection timed out", innerException: ex);
+        }
+        catch (SpotifyAuthException authError)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(authError.Stage, authError.FailureKind,
+                authError.HttpStatus, authError.OAuthError, authError.InnerException);
+            throw;
+        }
+        catch (SocketException ex) when (stage == SpotifyAuthStage.Authorize)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(SpotifyAuthStage.Authorize, SpotifyAuthFailureKind.PortBusy, error: ex);
+            throw;
+        }
+        catch (SpotifyRedirectedPathException ex)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(SpotifyAuthStage.CredentialStore, SpotifyAuthFailureKind.RedirectedPath, error: ex);
+            throw new SpotifyAuthException(SpotifyAuthStage.CredentialStore, SpotifyAuthFailureKind.RedirectedPath,
+                "Refusing a redirected Spotify connection path.", innerException: ex);
+        }
+        catch (Exception ex) when (stage == SpotifyAuthStage.TokenExchange && ex is HttpRequestException or IOException)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(SpotifyAuthStage.TokenExchange, SpotifyAuthFailureKind.Network, error: ex);
+            throw new SpotifyAuthException(SpotifyAuthStage.TokenExchange, SpotifyAuthFailureKind.Network,
+                "Spotify token exchange failed.", innerException: ex);
+        }
+        catch (Exception ex) when (stage == SpotifyAuthStage.CredentialStore && ex is IOException or UnauthorizedAccessException)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(SpotifyAuthStage.CredentialStore, SpotifyAuthFailureKind.StorageIo, error: ex);
+            throw new SpotifyAuthException(SpotifyAuthStage.CredentialStore, SpotifyAuthFailureKind.StorageIo,
+                "Could not store Spotify connection.", innerException: ex);
+        }
+        catch (Exception ex) when (stage == SpotifyAuthStage.TokenExchange &&
+            ex is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(stage, SpotifyAuthFailureKind.Unexpected, error: ex);
+            throw new SpotifyAuthException(stage, SpotifyAuthFailureKind.Unexpected,
+                "Spotify token response was invalid.", innerException: ex);
+        }
+        finally
+        {
+            if (gateAcquired) _gate.Release();
+        }
     }
 
     internal async Task DisconnectAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
-        try { SetConnection(null); }
+        try
+        {
+            SetConnection(null);
+            SpotifyAuthDiagnostics.ReportSuccess(SpotifyAuthStage.Disconnect);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The in-memory grant is already gone. Keep the delete action available for the saved copy.
+            var failure = ex is SpotifyRedirectedPathException
+                ? SpotifyAuthFailureKind.RedirectedPath : SpotifyAuthFailureKind.StorageIo;
+            SpotifyAuthDiagnostics.ReportFailure(SpotifyAuthStage.Disconnect, failure, error: ex);
+            throw new SpotifyAuthException(SpotifyAuthStage.Disconnect, failure,
+                "Could not clear the saved Spotify connection.", innerException: ex);
+        }
         finally { _gate.Release(); }
     }
 
@@ -162,21 +254,83 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     // Windows computer name is required. Never bind to whichever Connect device happens to be active.
     internal async Task<bool> BindThisComputerAsync(CancellationToken cancellation)
     {
-        await _gate.WaitAsync(cancellation).ConfigureAwait(false);
+        var stage = SpotifyAuthStage.BindDevice;
+        bool gateAcquired = false;
         try
         {
+            await _gate.WaitAsync(cancellation).ConfigureAwait(false);
+            gateAcquired = true;
             using var response = await ReadAuthorizedAsync(Player + "/devices", false, cancellation).ConfigureAwait(false);
-            if (response is null) throw new InvalidOperationException("Spotify authorization unavailable");
-            response.EnsureSuccessStatusCode();
-            var devices = await response.Content.ReadFromJsonAsync<DeviceList>(Json, cancellation).ConfigureAwait(false);
+            if (response is null)
+                throw new SpotifyAuthException(SpotifyAuthStage.BindDevice, SpotifyAuthFailureKind.HttpError,
+                    "Spotify authorization unavailable");
+            if (!response.IsSuccessStatusCode)
+                throw new SpotifyAuthException(SpotifyAuthStage.BindDevice, SpotifyAuthFailureKind.HttpError,
+                    $"Spotify device lookup failed ({(int)response.StatusCode})", response.StatusCode);
+            using var readTimeout = CreateRequestTimeout(_controlTimeout, cancellation);
+            var devices = await response.Content.ReadFromJsonAsync<DeviceList>(Json, readTimeout.Token).ConfigureAwait(false);
             var matches = devices?.Devices?.Where(IsThisComputer).Take(2).ToArray();
-            if (matches is not [{ Id: { Length: > 0 } id, IsActive: true, IsRestricted: false }]) return false;
+            if (matches is not [{ Id: { Length: > 0 } id, IsActive: true, IsRestricted: false }])
+            {
+                SpotifyAuthDiagnostics.ReportFailure(SpotifyAuthStage.BindDevice, SpotifyAuthFailureKind.DeviceMissing);
+                return false;
+            }
             cancellation.ThrowIfCancellationRequested();
+            stage = SpotifyAuthStage.CredentialStore;
             SetConnection(_connection! with { DeviceId = id });
             _knownRemote = false;
+            SpotifyAuthDiagnostics.ReportSuccess(SpotifyAuthStage.BindDevice);
             return true;
         }
-        finally { _gate.Release(); }
+        catch (SpotifyAuthCanceledException canceled)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(canceled.Stage, SpotifyAuthFailureKind.Cancelled);
+            throw;
+        }
+        catch (OperationCanceledException ex) when (cancellation.IsCancellationRequested)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(stage, SpotifyAuthFailureKind.Cancelled);
+            throw new SpotifyAuthCanceledException(stage, "Spotify device binding canceled", ex);
+        }
+        catch (OperationCanceledException ex)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(stage, SpotifyAuthFailureKind.Timeout, error: ex);
+            throw new SpotifyAuthException(stage, SpotifyAuthFailureKind.Timeout, "Spotify device lookup timed out", innerException: ex);
+        }
+        catch (SpotifyAuthException authError)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(authError.Stage, authError.FailureKind,
+                authError.HttpStatus, authError.OAuthError, authError.InnerException);
+            throw;
+        }
+        catch (SpotifyRedirectedPathException ex)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(SpotifyAuthStage.CredentialStore, SpotifyAuthFailureKind.RedirectedPath, error: ex);
+            throw new SpotifyAuthException(SpotifyAuthStage.CredentialStore, SpotifyAuthFailureKind.RedirectedPath,
+                "Refusing a redirected Spotify connection path.", innerException: ex);
+        }
+        catch (Exception ex) when (stage == SpotifyAuthStage.BindDevice && ex is HttpRequestException or IOException)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(SpotifyAuthStage.BindDevice, SpotifyAuthFailureKind.Network, error: ex);
+            throw new SpotifyAuthException(SpotifyAuthStage.BindDevice, SpotifyAuthFailureKind.Network,
+                "Spotify device lookup failed.", innerException: ex);
+        }
+        catch (Exception ex) when (stage == SpotifyAuthStage.CredentialStore && ex is IOException or UnauthorizedAccessException)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(SpotifyAuthStage.CredentialStore, SpotifyAuthFailureKind.StorageIo, error: ex);
+            throw new SpotifyAuthException(SpotifyAuthStage.CredentialStore, SpotifyAuthFailureKind.StorageIo,
+                "Could not store Spotify device binding.", innerException: ex);
+        }
+        catch (JsonException ex)
+        {
+            SpotifyAuthDiagnostics.ReportFailure(stage, SpotifyAuthFailureKind.Unexpected, error: ex);
+            throw new SpotifyAuthException(stage, SpotifyAuthFailureKind.Unexpected,
+                "Spotify device list response was invalid.", innerException: ex);
+        }
+        finally
+        {
+            if (gateAcquired) _gate.Release();
+        }
     }
 
     // null means Windows can safely handle this click. After dispatch, only explicit rejections
@@ -251,7 +405,8 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             if (!stillSelected()) return false;
             dispatched = true;
             _trackCacheUntil = default;
-            using var reply = await http.SendAsync(command, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            using var requestTimeout = CreateRequestTimeout(_controlTimeout);
+            using var reply = await http.SendAsync(command, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token).ConfigureAwait(false);
             Observe(reply);
             if (reply.IsSuccessStatusCode) return true;
             return reply.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized
@@ -309,7 +464,8 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
                     return new(null, null, Unavailable: retryUri is null && _connection?.DeviceId == pinned);
                 using var read = ApiRequest(HttpMethod.Get, Player + "?additional_types=episode", token);
                 if (language.Length != 0) read.Headers.AcceptLanguage.TryParseAdd(language);
-                status = await http.SendAsync(read).ConfigureAwait(false);
+                using var requestTimeout = CreateRequestTimeout(_controlTimeout);
+                status = await http.SendAsync(read, requestTimeout.Token).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
             {
@@ -431,21 +587,71 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
 
     private async Task<Token?> RequestTokenAsync(Dictionary<string, string> fields, CancellationToken cancellation)
     {
+        bool isAuthorizationCode = fields["grant_type"] == "authorization_code";
         using var body = new FormUrlEncodedContent(fields);
-        using var response = await http.PostAsync("https://accounts.spotify.com/api/token", body, cancellation).ConfigureAwait(false);
-        if (response.IsSuccessStatusCode)
-            return await response.Content.ReadFromJsonAsync<Token>(Json, cancellation).ConfigureAwait(false);
-        if (fields["grant_type"] == "refresh_token" && response.StatusCode == HttpStatusCode.BadRequest)
+        using var requestTimeout = CreateRequestTimeout(isAuthorizationCode ? _tokenExchangeTimeout : _controlTimeout, cancellation);
+        HttpResponseMessage response;
+        try
         {
-            try
-            {
-                if ((await response.Content.ReadFromJsonAsync<TokenError>(Json, cancellation).ConfigureAwait(false))?.Error == "invalid_grant")
-                    SetConnection(null);
-            }
-            catch (JsonException) { /* not an authoritative revocation */ }
+            response = await http.PostAsync("https://accounts.spotify.com/api/token", body, requestTimeout.Token).ConfigureAwait(false);
         }
-        Observe(response);
-        return null;
+        catch (OperationCanceledException ex) when (isAuthorizationCode && cancellation.IsCancellationRequested)
+        {
+            throw new SpotifyAuthCanceledException(SpotifyAuthStage.TokenExchange, "Spotify token exchange canceled", ex);
+        }
+        catch (OperationCanceledException ex) when (isAuthorizationCode)
+        {
+            throw new SpotifyAuthException(SpotifyAuthStage.TokenExchange, SpotifyAuthFailureKind.Timeout,
+                "Spotify token exchange timed out", innerException: ex);
+        }
+
+        using (response)
+        {
+            if (response.IsSuccessStatusCode)
+            {
+                try
+                {
+                    return await response.Content.ReadFromJsonAsync<Token>(Json, requestTimeout.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException ex) when (isAuthorizationCode && cancellation.IsCancellationRequested)
+                {
+                    throw new SpotifyAuthCanceledException(SpotifyAuthStage.TokenExchange, "Spotify token exchange canceled", ex);
+                }
+                catch (OperationCanceledException ex) when (isAuthorizationCode)
+                {
+                    throw new SpotifyAuthException(SpotifyAuthStage.TokenExchange, SpotifyAuthFailureKind.Timeout,
+                        "Spotify token exchange timed out", innerException: ex);
+                }
+            }
+
+            string? oauthError = null;
+            if (isAuthorizationCode || (fields["grant_type"] == "refresh_token" && response.StatusCode == HttpStatusCode.BadRequest))
+            {
+                try
+                {
+                    var rawError = (await response.Content.ReadFromJsonAsync<TokenError>(Json, requestTimeout.Token).ConfigureAwait(false))?.Error;
+                    oauthError = SpotifyAuthDiagnostics.SanitizeOAuthError(rawError);
+                    // Normalization is for diagnostics only. Never remove a stored grant on an ambiguous reply.
+                    if (fields["grant_type"] == "refresh_token" && response.StatusCode == HttpStatusCode.BadRequest && rawError == "invalid_grant")
+                        SetConnection(null);
+                }
+                catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException ||
+                    (ex is OperationCanceledException && !cancellation.IsCancellationRequested))
+                {
+                    /* not an authoritative JSON error payload */
+                }
+            }
+
+            if (isAuthorizationCode)
+            {
+                // A failed new login must not clear a working access token or throttle the old session.
+                cancellation.ThrowIfCancellationRequested();
+                throw new SpotifyAuthException(SpotifyAuthStage.TokenExchange, SpotifyAuthFailureKind.HttpError,
+                    $"Spotify token exchange failed ({(int)response.StatusCode})", response.StatusCode, oauthError);
+            }
+            Observe(response);
+            return null;
+        }
     }
 
     private void Cache(Token token)
@@ -499,7 +705,8 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             if (await AccessTokenAsync(cancellation).ConfigureAwait(false) is not { } token ||
                 requireLibrary && _connection?.HasLibraryScopes != true) return null;
             using var request = ApiRequest(HttpMethod.Get, url, token);
-            var response = await http.SendAsync(request, cancellation).ConfigureAwait(false);
+            using var requestTimeout = CreateRequestTimeout(_controlTimeout, cancellation);
+            var response = await http.SendAsync(request, requestTimeout.Token).ConfigureAwait(false);
             Observe(response);
             if (response.StatusCode != HttpStatusCode.Unauthorized) return response;
             response.Dispose();
@@ -518,8 +725,18 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
         _rateLimitUntil = Environment.TickCount64 + (long)Math.Clamp(delay.TotalMilliseconds, 1000, 300_000);
     }
 
-    private static string Protect(string token) =>
-        WindowsDataProtector.Protect(token) ?? throw new InvalidOperationException("Windows credential encryption failed");
+    private string Protect(string token) =>
+        _protect(token) ?? throw new SpotifyAuthException(
+            SpotifyAuthStage.CredentialStore, SpotifyAuthFailureKind.ProtectedStorage, "Windows credential encryption failed");
+
+    private static CancellationTokenSource CreateRequestTimeout(TimeSpan timeout, CancellationToken cancellation = default)
+    {
+        var cts = cancellation.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellation)
+            : new CancellationTokenSource();
+        cts.CancelAfter(timeout);
+        return cts;
+    }
 
     private static HttpRequestMessage ApiRequest(HttpMethod method, string url, string token) =>
         new(method, url) { Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) } };
