@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   realpathSync, rmSync, writeFileSync, copyFileSync, constants } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { releaseFiles, verifyMirror } from '../installer/cnb-release.mjs';
 import { websiteRelease } from '../website/scripts/publish-sites.mjs';
@@ -148,8 +148,10 @@ function preflight(tag) {
     const run = (bin, ...args) => command(bin, args, cwd);
     const ps = (...args) => run('pwsh', '-NoProfile', '-File', ...args);
     run('dotnet', 'restore', 'src/AFMediaBar.slnx', '-r', 'win-x64');
+    // checkout-index omits .git. Reproduce the CI compiler's virtual source root in this export.
     run('dotnet', 'build', 'src/AFMediaBar.slnx', '-c', 'Release', '--no-restore',
-      '-p:ContinuousIntegrationBuild=true', '-p:BuildInParallel=false', '-warnaserror');
+      '-p:ContinuousIntegrationBuild=true', '-p:BuildInParallel=false', '-warnaserror',
+      `-p:PathMap=${cwd}${sep}=/_/`);
     run('dotnet', 'test', 'tests/AFMediaBar.Layout.Tests/AFMediaBar.Layout.Tests.csproj',
       '-c', 'Release', '--no-build', '--no-restore');
     ps('tools/verify-architecture.ps1');

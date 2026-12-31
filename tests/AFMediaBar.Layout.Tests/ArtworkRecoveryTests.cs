@@ -468,6 +468,31 @@ public sealed class ArtworkRecoveryTests
     }
 
     [STATestMethod]
+    public void Bug1450_SmtcCompletionObserverSeesTheFinishedReadAndCommittedArtwork()
+    {
+        var bytes = CreateSolidPngBytes(256, 256, Color.FromRgb(186, 87, 90));
+        var thumbnail = CreateWinRtThumbnail(bytes, out var stream);
+        var builder = new MediaSnapshotBuilder((_, _, _, _) => Task.FromResult<BitmapImage?>(null), new LyricsService());
+        var observed = new TaskCompletionSource<(bool Reading, int Hash)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        builder.EnrichmentCompleted += () => observed.TrySetResult((builder.HasInFlightSmtcArtworkRead, ArtworkLoader.CurrentThumbnailHash));
+        try
+        {
+            ArtworkLoader.SetCurrentHash(0);
+            _ = builder.UpdateSmtcArtworkAndResolve(false, true, false, true, new object(), thumbnail,
+                "chrome.exe", "Song", "Artist", "Album", deferOnline: true);
+            var state = observed.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            Assert.IsFalse(state.Reading);
+            Assert.AreNotEqual(0, state.Hash);
+            Assert.AreEqual(ReadGlobalThumbnailHash(), state.Hash);
+        }
+        finally
+        {
+            builder.DisposeStandaloneLyrics();
+            stream.Dispose();
+        }
+    }
+
+    [STATestMethod]
     public void Bug725_RedundantLowResSmtcRefreshPreservesCachedOnlineHdArtworkHashAndColors()
     {
         var lowBlueBytes = CreateSolidPngBytes(150, 150, Color.FromRgb(40, 140, 255));
@@ -498,8 +523,9 @@ public sealed class ArtworkRecoveryTests
             _ = builder.UpdateSmtcArtworkAndResolve(
                 loadingShell: false, refreshArtwork: true, sameArtworkIdentity: false, albumTitleChanged: true,
                 thumbnailPropertiesToken: new object(), thumbnail: lowStreamRef,
-                cacheId: "chrome.exe", enrichmentTitle: "Song B", enrichmentArtist: "Artist B", onlineAlbum: "Album B");
-            WaitUntil(() => !builder.HasInFlightSmtcArtworkRead);
+                cacheId: "chrome.exe", enrichmentTitle: "Song B", enrichmentArtist: "Artist B", onlineAlbum: "Album B", deferOnline: true);
+            // BUG-1450: the read flag clears before observers run. Wait for the notification itself.
+            WaitUntil(() => Volatile.Read(ref notifications) > 0 && !builder.HasInFlightSmtcArtworkRead);
             Assert.AreEqual(1, Volatile.Read(ref notifications));
 
             _ = builder.UpdateSmtcArtworkAndResolve(
@@ -507,6 +533,7 @@ public sealed class ArtworkRecoveryTests
                 thumbnailPropertiesToken: new object(), thumbnail: lowStreamRef,
                 cacheId: "chrome.exe", enrichmentTitle: "Song B", enrichmentArtist: "Artist B", onlineAlbum: "Album B");
             WaitUntil(() => Volatile.Read(ref notifications) >= 2);
+            Assert.AreEqual(2, Volatile.Read(ref notifications));
 
             var shownHd = builder.UpdateSmtcArtworkAndResolve(
                 loadingShell: false, refreshArtwork: false, sameArtworkIdentity: true, albumTitleChanged: false,
@@ -546,11 +573,13 @@ public sealed class ArtworkRecoveryTests
 
             // Step 3: Returning to Track B after Track C (sameArtworkIdentity == false) while Track B's online HD cover
             // is still cached must NOT get stuck on null — LoadSmtcArtworkAsync must still notify and restore HD cleanly.
+            var notificationsBeforeChange = Volatile.Read(ref notifications);
             _ = builder.UpdateSmtcArtworkAndResolve(
                 loadingShell: false, refreshArtwork: true, sameArtworkIdentity: false, albumTitleChanged: true,
                 thumbnailPropertiesToken: new object(), thumbnail: sharpStreamRef,
                 cacheId: "chrome.exe", enrichmentTitle: "Song C", enrichmentArtist: "Artist C", onlineAlbum: "Album C");
-            WaitUntil(() => !builder.HasInFlightSmtcArtworkRead);
+            WaitUntil(() => Volatile.Read(ref notifications) > notificationsBeforeChange && !builder.HasInFlightSmtcArtworkRead);
+            Assert.AreEqual(notificationsBeforeChange + 1, Volatile.Read(ref notifications));
             Assert.AreNotEqual(hdGreenHash, ReadGlobalThumbnailHash());
 
             var notificationsBeforeReturn = Volatile.Read(ref notifications);
@@ -558,7 +587,7 @@ public sealed class ArtworkRecoveryTests
                 loadingShell: false, refreshArtwork: true, sameArtworkIdentity: false, albumTitleChanged: true,
                 thumbnailPropertiesToken: new object(), thumbnail: lowStreamRef,
                 cacheId: "chrome.exe", enrichmentTitle: "Song B", enrichmentArtist: "Artist B", onlineAlbum: "Album B");
-            WaitUntil(() => !builder.HasInFlightSmtcArtworkRead);
+            WaitUntil(() => Volatile.Read(ref notifications) > notificationsBeforeReturn && !builder.HasInFlightSmtcArtworkRead);
             Assert.AreEqual(notificationsBeforeReturn + 1, Volatile.Read(ref notifications), "Returning to a track must still notify so cached HD cover displays.");
             var restoredHd = builder.UpdateSmtcArtworkAndResolve(
                 loadingShell: false, refreshArtwork: false, sameArtworkIdentity: true, albumTitleChanged: false,
@@ -573,7 +602,7 @@ public sealed class ArtworkRecoveryTests
                 loadingShell: false, refreshArtwork: true, sameArtworkIdentity: true, albumTitleChanged: false,
                 thumbnailPropertiesToken: new object(), thumbnail: sharpStreamRef,
                 cacheId: "chrome.exe", enrichmentTitle: "Song B", enrichmentArtist: "Artist B", onlineAlbum: "Album B");
-            WaitUntil(() => !builder.HasInFlightSmtcArtworkRead);
+            WaitUntil(() => Volatile.Read(ref notifications) > notificationsBeforeSharp && !builder.HasInFlightSmtcArtworkRead);
             Assert.AreEqual(notificationsBeforeSharp + 1, Volatile.Read(ref notifications));
             var sharpShown = builder.UpdateSmtcArtworkAndResolve(
                 loadingShell: false, refreshArtwork: false, sameArtworkIdentity: true, albumTitleChanged: false,
@@ -627,7 +656,7 @@ public sealed class ArtworkRecoveryTests
                 builder.SmtcArtworkGate.Release();
             }
 
-            WaitUntil(() => !builder.HasInFlightSmtcArtworkRead);
+            WaitUntil(() => Volatile.Read(ref notifications) > 0 && !builder.HasInFlightSmtcArtworkRead);
             Assert.AreEqual(1, Volatile.Read(ref notifications));
             var resolved = builder.UpdateSmtcArtworkAndResolve(
                 loadingShell: false, refreshArtwork: false, sameArtworkIdentity: true, albumTitleChanged: false,

@@ -15,8 +15,29 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class FullPanelDragTests
 {
-    private static string Source(string name, [CallerFilePath] string path = "") =>
-        File.ReadAllText(Path.Combine(Path.GetDirectoryName(path)!, "..", "..", "src", "AFMediaBar", "Views", "Windows", name));
+    private static string Source(string name)
+    {
+        // CI maps compiler paths to /_/. Locate the checkout from the running test assembly.
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            string app = Path.Combine(dir.FullName, "src", "AFMediaBar");
+            if (File.Exists(Path.Combine(app, "AFMediaBar.csproj")))
+                return File.ReadAllText(Path.Combine(app, "Views", "Windows", name));
+        }
+        throw new DirectoryNotFoundException($"Cannot locate Melos source from {AppContext.BaseDirectory}.");
+    }
+
+    [TestMethod]
+    public void Bug1449_MappedBuildReadsTheCompiledPanelAndHostSourceFromDisk()
+    {
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        foreach (Type window in new[] { typeof(TaskbarFullPanelWindow), typeof(MainWindow) })
+        {
+            var markup = XDocument.Parse(Source(window.Name + ".xaml"));
+            Assert.AreEqual(window.FullName, markup.Root?.Attribute(x + "Class")?.Value);
+            StringAssert.Contains(Source(window.Name + ".xaml.cs"), "partial class " + window.Name);
+        }
+    }
 
     [TestMethod]
     public void Bug1438_DragOnlyOwnsTheDedicatedHandleOnAnIdlePinnedPlayer()
