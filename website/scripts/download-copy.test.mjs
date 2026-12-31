@@ -9,6 +9,8 @@ import { createServer } from 'vite';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const current = JSON.parse(await readFile(new URL('../src/data/release.json', import.meta.url), 'utf8'));
 
+const supporters = JSON.parse(await readFile(new URL('../../docs/supporters.json', import.meta.url), 'utf8'));
+
 // Use complete filenames deliberately different from the project's default naming convention.
 const future = {
   version: 'V9.8.7',
@@ -52,7 +54,12 @@ for (const fixture of [future, legacy, current]) {
       for (const locale of ['zh', 'en']) {
         const footer = renderToString(createElement(CommunityFooter, { locale, sponsorTriggerRef: { current: null } }));
         assert.ok(footer.includes(locale === 'zh' ? 'href="./privacy/"' : 'href="./privacy/en/"'));
+        const thanks = footer.match(/<section class="sponsor-thanks">([\s\S]*?)<\/section>/)?.[1] ?? '';
+        const entries = [...thanks.matchAll(/<li>[\s\S]*?<\/li>/g)].map(match => match[0]);
+        assert.deepEqual(entries, supporters.map(name => renderToString(createElement('li', null, name))));
         const html = renderToString(createElement(DownloadSection, { locale, onOpenSponsor() {} }));
+        assert.ok(html.includes(locale === 'zh' ? '检查更新' : 'Check for updates'));
+        assert.ok(html.includes(locale === 'zh' ? '来不及写日志' : 'before it can write a log'));
         const descriptions = [...html.matchAll(/<p class="dl-col__detail">([^<]+)<\/p>/g)].map(match => match[1]);
         const steps = html.match(/class="dl-reassure__item"[\s\S]*?<p>([^<]+)<\/p>/)?.[1];
         const names = text => text?.match(/[\w.-]*Melos-[\w.-]+\.(?:exe|zip)/g);

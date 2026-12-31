@@ -326,6 +326,9 @@ function StartupHelp({ zh }: { zh: boolean }) {
           ? '也可以从任务栏右侧的隐藏图标打开设置。找不到 Melos 时，请确认便携版已完整解压，或联网重新运行官方安装包，补齐缺少的组件。如果 Windows 阻止运行，请保留防护，记下提示内容。'
           : 'You can also open Settings from the hidden icons in the system tray. If Melos is missing, extract the entire ZIP or rerun the official installer while online to add missing components. If Windows blocks it, keep protection on and note the warning.'}</p>
         <p>{zh
+          ? '如果 Melos 一启动就退出，在 Windows 设置里搜索「检查更新」，安装可用的系统更新，重启电脑后再试。退出过早时可能来不及写日志。'
+          : 'If Melos exits right away, search Windows Settings for “Check for updates”, install available system updates, restart your PC and try again. Melos may exit before it can write a log.'}</p>
+        <p>{zh
           ? '仍打不开时，按 Win + R，粘贴下方路径并回车。'
           : 'Still stuck? Press Win + R, paste this folder path and press Enter.'}</p>
         <div className="dl-startup__path">

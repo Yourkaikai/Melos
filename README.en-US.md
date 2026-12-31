@@ -114,6 +114,7 @@ A matching checksum confirms that the file contents agree. If the values differ 
 
 - **Requirements**: 64-bit Windows 11 or Windows 10 1809 (build 17763) or later. Only Focus Mode requires Microsoft Edge WebView2 Runtime ([Microsoft download](https://developer.microsoft.com/microsoft-edge/webview2/#download)).
 - **Offline installation and updates**: The setup wizard tries to download and install missing Microsoft Visual C++ (x64) or WebView2 components. Melos installation continues if a download fails. Silent updates skip both components. If Melos won't start, rerun Setup while online.
+- **Melos exits right away and leaves no tray icon?** Search Windows Settings for “Check for updates”, install available system updates, restart your PC and try again. Keep Windows protection on. If Melos exits before it can write a log, include your Windows version, Melos version and the time you tried to start it in your report.
 - **NetEase Cloud Music not detected / window popping up?**: Enable *Settings -> System -> Enable SMTC* in v3.x and skip a track; V1.4 fully fixes NetEase 3.1.44 multi-artist SMTC merge and silent background seeking without popping up the main window.
 - **QQ Music or Kugou lyrics stuck?** Update Melos and the desktop player. Use the standard Kugou desktop app 20.1 or later and run both apps without elevation.
 - **Capsule too narrow or changing width?** Choose **Fixed width** in **Settings → Capsule & cards** and adjust the slider. If the taskbar is crowded, try the floating desktop card.
