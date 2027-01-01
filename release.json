@@ -1,41 +1,39 @@
 {
-  "version": "V2.0.31",
-  "title": "Melos V2.0.31",
+  "version": "V2.0.32",
+  "title": "Melos V2.0.32",
   "changelog": [
-    "连接 Spotify 时，切换设置页或关闭设置窗口都能继续授权。重新打开设置就能查看进度和结果。",
-    "从浏览器返回后，Melos 会为 Spotify 连接留出更多时间。连接失败时会提示原因和下一步操作。",
-    "重新授权 Spotify 时，原设备仍可切歌和暂停。取消或授权失败也会保留原来的连接。",
-    "修复了点击「取消」可能误断开刚绑定设备的问题。若登录文件被占用，解除占用后可以再次点击「断开连接」。",
-    "改善了退出 Melos 后立即重启时偶尔打不开的问题。若旧进程的占用一直无法解除，Melos 会记录不含个人路径的诊断信息。"
+    "在 Windows 11 上打开开始菜单、搜索或控制中心时，胶囊会留在任务栏原位，不再跳到任务栏上方。",
+    "减少了打开开始菜单时的闪烁。连续开关菜单后，胶囊也能更快恢复响应。",
+    "菜单打开时，播放中的歌词和进度继续更新。可以直接点击暂停、继续、上一首和下一首，Windows 可能会同时收起菜单。",
+    "鼠标移到可点击的播放按钮上时会显示小手，移开后恢复原来的指针。"
   ],
   "englishChangelog": [
-    "Spotify sign-in now continues when you switch pages or close Settings. Reopen Settings to check progress and see the result.",
-    "Melos now allows more time to finish connecting after you return from the browser. If the connection fails, Settings shows what happened and what to try next.",
-    "You can still skip tracks and pause playback on your current device while signing in to Spotify again. If you cancel or sign-in fails, your existing connection stays active.",
-    "Fixed an issue where clicking Cancel could disconnect a device you had just linked. If the sign-in file is in use, you can click Disconnect again once the file is available.",
-    "Improved reliability when reopening Melos immediately after quitting. If the previous instance keeps the app locked, Melos now records diagnostics without personal file paths."
+    "On Windows 11, the capsule stays in its usual spot on the taskbar when you open Start, Search or Quick Settings. It no longer jumps above the taskbar.",
+    "Reduced flicker when opening Start and improved responsiveness after opening and closing menus in quick succession.",
+    "Lyrics and playback progress keep updating while a menu is open. You can click pause, play, previous or next. Windows may close the menu on the same click.",
+    "The pointer changes to a hand over available playback controls and returns to its previous shape when you move away."
   ],
-  "installerFilename": "Melos-Setup-V2.0.31.exe",
-  "portableFilename": "Melos-V2.0.31-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.31-source.zip",
+  "installerFilename": "Melos-Setup-V2.0.32.exe",
+  "portableFilename": "Melos-V2.0.32-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.32-source.zip",
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.31/Melos-Setup-V2.0.31.exe",
-      "size": 129360736,
-      "sha256": "4a24d24613c5fc99a88a88d894f014ec899a315a68fe0fd3c24f754db163c366",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.31/Melos-Setup-V2.0.31.exe"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.32/Melos-Setup-V2.0.32.exe",
+      "size": 129358424,
+      "sha256": "87573e38a4c32f053da0da12d27be34ad899dad8a35fb87a4187ef7c430dbda2",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.32/Melos-Setup-V2.0.32.exe"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.31/Melos-V2.0.31-win-x64.zip",
-      "size": 153815821,
-      "sha256": "48e694a746e7988082338b55ce6fc35695f00746f43bf66812567017a598e232",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.31/Melos-V2.0.31-win-x64.zip"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.32/Melos-V2.0.32-win-x64.zip",
+      "size": 153825736,
+      "sha256": "384c6e8e3b01833f08121be20cc99295ba022ec705c93b14a0ac5660d72cc493",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.32/Melos-V2.0.32-win-x64.zip"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.31/Melos-V2.0.31-source.zip",
-      "size": 84860350,
-      "sha256": "52757704df6cf1efa003e35064827fbf95f5b9997e3a8c728f18d3a58fceb879"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.32/Melos-V2.0.32-source.zip",
+      "size": 84894967,
+      "sha256": "2077406e3665e94de3c137004b353ab2810608ff0353311550645606ec086d7a"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.31/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.32/SHA256SUMS.txt"
   }
 }
