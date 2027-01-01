@@ -12,6 +12,31 @@ public sealed class ShellMenuDiagnosticsTests
     private const string Menu = "menu: band=6 hit=Tray preview=Shown";
 
     [TestMethod]
+    public void Bug1458_StartPressAndFailureStagesAreFixedAndPrivate()
+    {
+        foreach (string stage in Enum.GetNames<MenuFrameFailure>().Except(["Unknown"]).Append("StartPress").Append("Reserved").Append("Prepared"))
+        {
+            var data = Prefix + "frame: " + stage;
+            var events = SupportDiagnostics.RecentEvents([data, data + " pid=4", data + "\nprivate"], Now);
+            Assert.AreEqual("12-31 23:02:01  dock.frame  stage=" + stage, events.Single());
+        }
+    }
+
+    [TestMethod]
+    public void Bug1457_MenuFrameEventsDoNotExportContentOrHideFaults()
+    {
+        var lines = new[] { Prefix + "frame: Timeout", Prefix + "frame: Ready", Prefix + "frame: Shown title=private",
+            Prefix + "frame: Hidden\npath", Prefix + "frame: Failed pid=365", Prefix + "frame: Exited hwnd=16",
+            Prefix.Replace("[Taskbar]", "[App]") + "frame: Shown" };
+        var events = SupportDiagnostics.RecentEvents(lines, Now);
+        CollectionAssert.AreEqual(new[] { "12-31 23:02:01  dock.frame  stage=Timeout" }, events);
+        events = SupportDiagnostics.RecentEvents(lines.Concat(Enumerable.Repeat(Prefix + "frame: Shown", 20)), Now);
+        Assert.AreEqual(5, events.Length);
+        StringAssert.EndsWith(events[0], "stage=Timeout");
+        StringAssert.EndsWith(events[^1], "stage=Shown");
+    }
+
+    [TestMethod]
     public void Bug1451_ShortMenuNeedsNoWaitingSampleAndRetainsEventOrder()
     {
         var events = SupportDiagnostics.RecentEvents([
@@ -31,7 +56,7 @@ public sealed class ShellMenuDiagnosticsTests
     public void Bug1451_OnlyBoundedMenuFieldsFromTheTaskbarAreExported()
     {
         foreach (var hit in new[] { "Unknown", "Capsule", "Tray", "Other" })
-        foreach (var preview in new[] { "Shown", "Original", "NoSpace", "Unavailable", "Hidden" })
+        foreach (var preview in new[] { "InPlace", "Shown", "Original", "NoSpace", "Unavailable", "Hidden" })
         foreach (int band in new[] { 0, 6, 99 })
         {
             var fields = $"band={band} hit={hit} preview={preview}";

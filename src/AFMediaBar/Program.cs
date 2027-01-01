@@ -18,6 +18,8 @@ internal static class Program
 
         try
         {
+            if (args is ["--menu-frame"]) return MenuFrameHost.Run();
+
             bool interactive = !args.Contains(StartupRegistrationPolicy.BackgroundArgument, StringComparer.OrdinalIgnoreCase);
             using var instance = SingleInstanceActivation.StartOrNotify(interactive);
             if (instance is null)

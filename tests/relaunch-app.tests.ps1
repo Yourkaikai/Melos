@@ -23,7 +23,7 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
     $published = Join-Path $env:LOCALAPPDATA 'publish'
     $expectedExe = Join-Path $installed 'AFMediaBar.exe'
     $existing = $case -ne 'empty-install'
-    $success = $case -in @('success','graceful','retired-runtime','unrelated-runtime','legacy-rollback')
+    $success = $case -in @('success','graceful','parked-worker','retired-runtime','unrelated-runtime','legacy-rollback')
     foreach ($name in $files) {
         if ($name -ne $listener -or $case -notin @('no-listener','legacy-rollback')) {
             Write-Fixture (Join-Path $published $name) "new $name"
@@ -59,7 +59,7 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
             return [pscustomobject]@{ Id = $Id; Path = $expectedExe }
         }
         if ($Name -ne 'AFMediaBar' -or !$existing -or $trace.Closed -gt 0) { return }
-        $process = [pscustomobject]@{ Path = $expectedExe; HasExited = $false; Id = $PID }
+        $process = [pscustomobject]@{ Path = $expectedExe; HasExited = $false; Id = $PID; StartTime = [datetime]::Today }
         $process | Add-Member ScriptMethod CloseMainWindow {
             if ($trace.Signal) { throw 'Do not close a settings window to exit the process' }
             $trace.Closed++
@@ -72,8 +72,18 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
                 if ($case -eq 'unsaved') { return $false }
                 $trace.Closed++
                 $this.HasExited = $true
+                if ($case -eq 'parked-worker') { $trace.Worker.HasExited = $true }
             }
             return $true
+        }
+        if ($case -eq 'parked-worker') {
+            # Return the newer, non-interactive process first, as can happen after PID reuse.
+            $trace.Worker = [pscustomobject]@{
+                Path = $expectedExe; HasExited = $false; Id = 0; StartTime = [datetime]::Today.AddMinutes(1)
+                Threads = @()
+            }
+            $trace.Worker | Add-Member ScriptMethod CloseMainWindow { throw 'Do not close a worker as a legacy app' }
+            return @($trace.Worker, $process)
         }
         return $process
     }
@@ -96,7 +106,7 @@ function Invoke-RelaunchCase([string]$case, [string]$lockedRelative = '') {
     $held = $null
     $failure = $null
     try {
-        if ($case -in @('graceful','unsaved')) {
+        if ($case -in @('graceful','parked-worker','unsaved')) {
             $user = [Security.Principal.WindowsIdentity]::GetCurrent()
             try { $eventName = "Local\Melos.$($user.User.Value).ExitForUpdate.$PID" }
             finally { $user.Dispose() }
@@ -185,7 +195,7 @@ try {
         'executable' = 'AFMediaBar.exe'; 'mixed-install' = 'AFMediaBar.exe'
         'no-listener' = ''; 'empty-listener' = ''; 'listener-lock' = $listener; 'legacy-rollback' = ''
         'launch' = ''; 'early-exit' = ''; 'empty-install' = ''; 'recovery-lock' = ''; 'success' = ''
-        'graceful' = ''; 'unsaved' = ''; 'stale-runtime' = ''; 'retired-runtime' = ''; 'unrelated-runtime' = ''
+        'graceful' = ''; 'parked-worker' = ''; 'unsaved' = ''; 'stale-runtime' = ''; 'retired-runtime' = ''; 'unrelated-runtime' = ''
     }
     foreach ($item in $cases.GetEnumerator()) {
         try { Invoke-RelaunchCase $item.Key $item.Value }

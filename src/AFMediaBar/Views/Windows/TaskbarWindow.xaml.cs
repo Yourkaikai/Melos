@@ -944,6 +944,7 @@ public partial class TaskbarWindow : Window
             if (!IsNotificationOverflow(dock, target) || !IsWindowVisible(target) ||
                 !GetWindowRect(target, out overflow) || !DesktopPointerAvoidance.ContainsPointer(overflow, point)) return;
         }
+        var menuPress = ObserveMenuPress(dock, point, press.PressId);
         _mouseInputMonitor.WatchTaskbarRelease(press.PressId, (upX, upY) =>
         {
             var released = new POINT { X = upX, Y = upY };
@@ -951,10 +952,13 @@ public partial class TaskbarWindow : Window
                 (DesktopPointerAvoidance.ContainsPointer(_taskbarMotionState.LastRect, released) ||
                  DesktopPointerAvoidance.ContainsPointer(overflow, released)))
             {
+                if (menuPress != null)
+                    CompleteMenuPress(dock, menuPress, released, _mouseInputMonitor.LastLeftButtonPressId);
                 RecheckAfterShellChange(dock);
             }
         });
         RecheckAfterShellChange(dock);
+        PrepareMenuFrame(dock, point);
     }
 
     private TaskbarDockService.DockBinding? _wakeAfterShellChange;
@@ -1049,8 +1053,6 @@ public partial class TaskbarWindow : Window
 
     private void RecheckAfterShellChange(TaskbarDockService.DockBinding dock)
     {
-        // A click or a foreground change can replace an open flyout in the same band.
-        if (_shellBand.Holds(dock)) _nextMenuCheck = 0;
         // Never acquire the occupancy service lock inside the WinEvent callback.
         if (_independentDock == dock && (_nativePlacement.AwaitingOrder == dock ||
             _blockedDock == dock || _dockOrderDeferred))
@@ -1693,6 +1695,12 @@ public partial class TaskbarWindow : Window
 
     private IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == MenuFrameCursor.Query)
+        {
+            handled = true;
+            ReplyToMenuCursor(hwnd, wParam, lParam);
+            return IntPtr.Zero;
+        }
         // BUG-1410: after the tray has settled a later Z-order/region change
         // may reach only this popup. Post one coalesced check, never reposition
         // inside WM_WINDOWPOSCHANGED or feed our own repair back into the queue.
@@ -2230,6 +2238,7 @@ public partial class TaskbarWindow : Window
             // 首次占用区探测完成前宿主保持隐藏；发布事件会立即重跑定位并在安全几何落地后显示。
             // Keep the host hidden until its first occupancy probe completes; publication immediately repositions and reveals it after safe geometry lands.
             ApplyMediaBarVisibility();
+            ReserveMenuFrame(dock);
             ReportDockRecovery(dock);
         }
         finally
@@ -2262,7 +2271,7 @@ public partial class TaskbarWindow : Window
     internal static bool MatchesNativePaintRegion(
         (IntPtr WindowHandle, bool HasRect, int Left, int Top, int Right, int Bottom) cached)
     {
-        int shape = NativeMethods.GetWindowRgnBox(cached.WindowHandle, out var bounds);
+        int shape = NativeMethods.ReadCapsuleRegion(cached.WindowHandle, out var bounds);
         const int empty = 1, rectangle = 2;
         return !cached.HasRect ? shape == empty :
             shape == rectangle && bounds.Left == cached.Left && bounds.Top == cached.Top &&
@@ -2522,7 +2531,10 @@ public partial class TaskbarWindow : Window
         bool startedPlaying = snapshot.IsConnected && snapshot.IsPlaying && (!wasConnected || !_lastSnapshot.IsPlaying);
         bool spectrumSourceChanged = sourceChanged || wasConnected != snapshot.IsConnected ||
                                      _lastSnapshot.IsPlaying != snapshot.IsPlaying;
+        bool menuChange = appearanceChanged || trackChanged || spectrumSourceChanged ||
+            (!_lastSnapshot.IsPlaying && snapshot.Position != _lastSnapshot.Position);
         _lastSnapshot = snapshot;
+        if (menuChange) ScheduleMenuPlayback(settle: true);
         if (spectrumSourceChanged)
         {
             // All taskbars read the same selected player. Never let a retained
@@ -3088,7 +3100,7 @@ public partial class TaskbarWindow : Window
         var target = _independentDock.HasValue && CanPresentCapsule && _lastAppliedPaintRegion is { HasRect: true }
             ? Visibility.Visible
             : Visibility.Collapsed;
-        if (target != Visibility.Visible) DismissMenuPreview();
+        if (target != Visibility.Visible) DismissMenuFrame();
         var hwnd = _windowHandle;
         bool repair = Visibility == target && target == Visibility.Visible && verifyNative &&
             !IsWindowVisible(hwnd);
@@ -3138,6 +3150,7 @@ public partial class TaskbarWindow : Window
                 if (IsVisible && IsWindowVisible(shown.Child) &&
                     _lastAppliedPaintRegion is { HasRect: true } visibleClip && MatchesNativePaintRegion(visibleClip))
                     _nativePlacement.EndRegionRecovery();
+                ReserveMenuFrame(shown);
                 ReportDockRecovery(shown);
             }
             else if (!HoldForSystemMenu(shown))
@@ -4162,7 +4175,7 @@ public partial class TaskbarWindow : Window
 
     private void OnAudioHostVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (!IsVisible) DismissMenuPreview();
+        if (!IsVisible) DismissMenuFrame();
         UpdateAudioSampling();
     }
 
@@ -4415,7 +4428,10 @@ public partial class TaskbarWindow : Window
     {
         if (MediaControl.IsHoldingTrackGap) return;
         if (e.ChangedButton == MouseButton.Left)
+        {
             _mediaBarLeftPressId = _mouseInputMonitor.LastLeftButtonPressId;
+            _lastWpfPress = _mediaBarLeftPressId;
+        }
 
         var nonDraggableHit = e.OriginalSource is DependencyObject source && MediaControl.IsNonDraggableControl(source);
         BeginCardHold(e.OriginalSource as DependencyObject);
@@ -5630,7 +5646,7 @@ public partial class TaskbarWindow : Window
 
     private void SetSafePlacement(bool hasPlacement)
     {
-        if (!hasPlacement) DismissMenuPreview();
+        if (!hasPlacement) DismissMenuFrame();
         if (_hasSafePlacement == hasPlacement) return;
         _hasSafePlacement = hasPlacement;
         SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());

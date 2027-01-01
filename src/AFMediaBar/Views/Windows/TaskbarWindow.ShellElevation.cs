@@ -154,7 +154,7 @@ public partial class TaskbarWindow
     {
         if (_fullscreenCoversTaskbar || !dock.IsCurrent)
         {
-            if (_shellBand.Holds(dock)) ResetShellWatch();
+            if (_menuFrame != null || _shellBand.Holds(dock)) ResetShellWatch();
             return false;
         }
         if (_shellBand.TakeHide(dock) is { } hint)
@@ -164,10 +164,20 @@ public partial class TaskbarWindow
                 $"checkMs={Math.Clamp(Environment.TickCount64 - hint.At, 0, 99999)} band={TaskbarDockService.ObservedBand(dock.Tray)}");
         }
         var change = _shellBand.Observe(dock, TaskbarDockService.IsTrayElevatedBand(dock.Tray, dock.Child));
-        if (change is BandChange.None or BandChange.Returned) ResetMenuPreview();
         if (change == BandChange.None) return false;
+        if (change == BandChange.Returned || change == BandChange.Entered)
+        {
+            if (change == BandChange.Returned && _coveredCrop is { } prior && _lastStableSafeRange != null &&
+                TryReadFrame(dock, out var current) && current == prior &&
+                TaskbarDockService.ObservedBand(dock.Tray) == 1 && TaskbarDockService.ObservedBand(dock.Child) == 1)
+                _pendingRangeProbe.ExcludeCoveredInterval(_enteredShellAt, Environment.TickCount64);
+            StopMenuPlayback();
+            _delivery.Reset();
+            _coveredCrop = null;
+        }
         if (change == BandChange.Entered)
         {
+            _menuOpening++;
             _enteredShellAt = Environment.TickCount64;
             _waitingReport = 0;
             AppLogService.Current?.Info("Taskbar", "Dock band: held");
@@ -183,7 +193,16 @@ public partial class TaskbarWindow
         }
         if (change != BandChange.Returned)
         {
-            CheckMenuPreview(dock, change == BandChange.Entered);
+            // BUG-1456/1457: the original stays put. An elevated tray may show
+            // its exact crop, never an adjacent popup or a relocated input surface.
+            TryShowMenuFrame(dock);
+            if (change == BandChange.Entered)
+            {
+                var hit = IsVisible && _lastAppliedPaintRegion is { HasRect: true } active &&
+                    active.WindowHandle == dock.Child ? ReadShellHit(dock) : ShellHit.Unknown;
+                AppLogService.Current?.Info("Taskbar",
+                    $"Dock menu: band={TaskbarDockService.ObservedBand(dock.Tray)} hit={hit} preview=InPlace");
+            }
             // Use existing checks only. A long-open menu gets at most three
             // samples, even when the user keeps switching foreground windows.
             long held = Environment.TickCount64 - _enteredShellAt;

@@ -319,6 +319,17 @@ public static class TaskbarFreeRangeCalculator
         internal readonly bool ShouldRecheck(bool confirmed, bool stable) =>
             !confirmed && !stable && !_since.HasValue;
 
+        // BUG-1463. A second menu can interrupt the read requested by the first
+        // return. Only exclude time that this same crop was held by the shell.
+        // Keep all prior miss time. Never renew an already expired slot.
+        internal void ExcludeCoveredInterval(long entered, long returned)
+        {
+            if (_since is not { } since || since < 0 || entered < since || returned <= entered) return;
+            long elapsed = entered - since;
+            if (elapsed < TaskbarOccupiedAreaProbe.WorkerHardTimeoutMilliseconds)
+                _since = returned - elapsed;
+        }
+
         internal bool CanKeepPosition(bool confirmed, long now, long lastCompletedProbeId = 0)
         {
             // Identical results refresh silently. Only a newer *completed* measurement

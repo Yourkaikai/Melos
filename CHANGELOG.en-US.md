@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.32
+
+- On Windows 11, the capsule stays in its usual spot on the taskbar when you open Start, Search or Quick Settings. It no longer jumps above the taskbar.
+- Reduced flicker when opening Start and improved responsiveness after opening and closing menus in quick succession.
+- Lyrics and playback progress keep updating while a menu is open. You can click pause, play, previous or next. Windows may close the menu on the same click.
+- The pointer changes to a hand over available playback controls and returns to its previous shape when you move away.
+
 ## V2.0.31
 
 - Spotify sign-in now continues when you switch pages or close Settings. Reopen Settings to check progress and see the result.

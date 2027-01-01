@@ -436,11 +436,14 @@ public static partial class NativeMethods
     private static partial bool GetCursorInfo(ref CURSORINFO info);
 
     // A hidden or touch-suppressed pointer can be parked over the HUD for an entire match.
-    internal static bool TryGetVisibleCursor(out POINT point)
+    internal static bool TryGetVisibleCursor(out POINT point) => TryGetVisibleCursor(out point, out _);
+
+    internal static bool TryGetVisibleCursor(out POINT point, out nint shape)
     {
         var info = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
         bool visible = GetCursorInfo(ref info) && (info.flags & 3) == 1;
         point = info.screen;
+        shape = info.cursor;
         return visible;
     }
 
@@ -627,6 +630,18 @@ public static partial class NativeMethods
 
     [LibraryImport("user32.dll")]
     internal static partial int GetWindowRgnBox(IntPtr hWnd, out RECT bounds);
+
+    internal delegate int RegionQuery(nint window, out RECT bounds);
+
+    // BUG-1460. Simultaneous cross-process reads can return ERROR once.
+    // Retry only a failed read. Never reuse cached coordinates or retry a
+    // confirmed empty/changed crop, even when it would hide the capsule.
+    internal static int ReadCapsuleRegion(nint window, out RECT bounds, RegionQuery? query = null)
+    {
+        query ??= GetWindowRgnBox;
+        int shape = query(window, out bounds);
+        return shape == 0 ? query(window, out bounds) : shape;
+    }
 
     // Only for the current dispatcher's own HWND. The suggested rect lives through this call.
     [DllImport("user32.dll", EntryPoint = "SendMessageW", ExactSpelling = true)]

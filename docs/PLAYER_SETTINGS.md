@@ -8,11 +8,11 @@
 
 打开「跟随 Windows 系统风格」后，任务栏胶囊会使用系统明暗、强调色和透明效果。关闭即可恢复之前的外观。设置窗口右上角的「应用主题」单独调整窗口外观。
 
-## 打开开始菜单时，胶囊为什么会显示在旁边？
+## 打开开始菜单时，胶囊会留在哪里？
 
-如果开始菜单、搜索或控制中心挡住了任务栏上的胶囊，Melos 会在同一块屏幕上找空位，临时显示正在播放的内容。整条胶囊放不下时只显示封面。如果你已隐藏封面，或连封面也放不下，Melos 会给系统菜单让位。
+胶囊留在任务栏原位。打开开始菜单、搜索或控制中心时，如果任务栏挡住了胶囊，Melos 会尝试在原位继续显示播放进度和歌词。可以直接点击暂停、继续、上一首和下一首。Windows 可能会同时收起菜单。要拖动进度条或长按，请先收起菜单。
 
-临时显示的内容会跟着播放进度更新。点击会落到下方的窗口，要切歌或暂停，请先收起菜单，再用原位置的胶囊。这个过程不会改动你设置的位置和宽度。
+收起菜单后，胶囊应自动恢复显示和点击。如果必须再点一下桌面才能用，请在设置里复制诊断摘要，并注明打开的是哪个菜单、怎样关掉的。
 
 ## 如何把封面放到右边，或让歌词向上滚动？
 
@@ -49,11 +49,11 @@
 
 In Taskbar capsule, select Album tint. If the preview says the corner background is hidden, choose Show corner background to keep the capsule in place. Corner placement, height, background and fixed width are independent. The preview uses sample colors until artwork is available. Follow Windows style uses the system theme, accent and transparency. Turn it off to restore your choices. The app theme button changes the settings window separately.
 
-## Why does the capsule move when I open Start?
+## Where does the capsule stay when I open Start?
 
-If Start, Search or Quick Settings covers the capsule, Melos looks for space beside the taskbar on the same screen. When the full capsule won't fit, the temporary view shows just the cover. If the cover is hidden or won't fit either, Melos leaves the space to the system panel.
+The capsule stays in its usual spot on the taskbar. If Start, Search or Quick Settings covers it, Melos tries to keep the lyrics and progress moving in place. You can click pause, play, previous or next. Windows may also close the menu on that click. Close the menu before dragging the seek bar or pressing and holding.
 
-Clicks pass through the temporary view to the window underneath. Close the menu to use the controls at their usual location. Your saved position and width stay the same.
+When the menu closes, the capsule should become visible and clickable again automatically. If you have to click the desktop first, copy the diagnostic summary from settings and include which menu you opened and how you closed it.
 
 ## Layout and clicks
 

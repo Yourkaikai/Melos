@@ -126,7 +126,9 @@ try {
     foreach ($candidate in $running) {
         if (!$candidate.HasExited -and !$candidate.Path) { throw 'Cannot confirm the running Melos path. Close the elevated instance and retry.' }
     }
-    foreach ($instance in @($running | Where-Object Path -eq $targetExe)) {
+    # BUG-1462. The UI owns any same-executable menu workers in a private job.
+    # Shut down the older owner first so each worker can withdraw with the host.
+    foreach ($instance in @($running | Where-Object Path -eq $targetExe | Sort-Object StartTime)) {
         if ($instance.HasExited) { continue }
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
         try { $exitName = "Local\Melos.$($identity.User.Value).ExitForUpdate.$($instance.Id)" }

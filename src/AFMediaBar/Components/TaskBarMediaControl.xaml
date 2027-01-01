@@ -42,6 +42,7 @@
             </Setter>
         </Style>
         <Style x:Key="TaskbarHoverButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Width" Value="24" />
             <Setter Property="Height" Value="24" />
             <Setter Property="Padding" Value="0" />
@@ -117,6 +118,7 @@
                     not invisible; 0.32 nearly vanishes on the dark body.
                 -->
                 <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Cursor" Value="Arrow" />
                     <Setter Property="Opacity" Value="0.4" />
                 </Trigger>
             </Style.Triggers>
